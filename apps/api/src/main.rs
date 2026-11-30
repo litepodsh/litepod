@@ -488,6 +488,9 @@ async fn async_main(sentry_kind: Option<&'static str>) {
     if let Err(error) = crate::volume_backup::run::fail_interrupted(&shared_state).await {
         tracing::warn!(error = %error, "could not reconcile interrupted volume backups");
     }
+    if let Err(error) = crate::deployment::relocation::fail_interrupted(&shared_state).await {
+        tracing::warn!(error = %error, "could not reconcile interrupted application moves");
+    }
     crate::deployment::queue::start_coordinator(shared_state.clone()).await;
     crate::deployment::dns_validation::spawn_cdn_range_refresh();
 

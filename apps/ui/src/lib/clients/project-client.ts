@@ -2914,6 +2914,48 @@ export async function saveBuildServer(
 	return response.data!;
 }
 
+export type ApplicationMoveDto = {
+	id: string;
+	source_server_id: string;
+	source_server_name: string | null;
+	target_server_id: string;
+	target_server_name: string | null;
+	copy_volumes: boolean;
+	status: 'copying_volumes' | 'deploying' | 'retiring_source' | 'succeeded' | 'failed';
+	/** The deploy on the target, to follow its log. */
+	run_id: string | null;
+	error: string | null;
+	started_at: number;
+	finished_at: number | null;
+};
+
+/** The application's latest move to another server, finished or not. */
+export async function getApplicationMove(
+	organizationId: string,
+	projectId: string,
+	environmentId: string,
+	applicationId: string,
+): Promise<ApplicationMoveDto | null> {
+	const response = await api<ApplicationMoveDto | null>(
+		deploymentPath(organizationId, projectId, environmentId, applicationId, 'move'),
+	);
+	return response.data ?? null;
+}
+
+export async function moveApplication(
+	organizationId: string,
+	projectId: string,
+	environmentId: string,
+	applicationId: string,
+	input: { server_id: string; copy_volumes: boolean },
+): Promise<ApplicationMoveDto> {
+	const response = await api<ApplicationMoveDto>(
+		deploymentPath(organizationId, projectId, environmentId, applicationId, 'move'),
+		{ method: 'POST', body: JSON.stringify(input) },
+	);
+	return response.data!;
+}
+
 export async function stopApplication(
 	organizationId: string,
 	projectId: string,

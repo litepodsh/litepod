@@ -16,7 +16,7 @@ use crate::state::state::SharedState;
 /// `server_id` that belongs to a different tenant is indistinguishable from one
 /// that does not exist — an application can only ever land on a server its own
 /// organization owns, or on the shared `local` server of a self-hosted install.
-async fn ready_deployment_server(
+pub(crate) async fn ready_deployment_server(
     state: &SharedState,
     organization_id: &str,
     server_id: &str,
@@ -524,6 +524,24 @@ pub async fn update_application(
         .server_group_id
         .clone()
         .unwrap_or_else(|| existing.server_group_id.clone());
+    // Rewriting the placement of a live single-server app would leave its
+    // containers and routes behind on the old server; a move retires them.
+    if existing.server_id.is_some()
+        && (server_id != existing.server_id || server_group_id != existing.server_group_id)
+    {
+        let live: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM application_deployments WHERE application_id = ?1 AND status IN ('running', 'deploying')) OR EXISTS(SELECT 1 FROM application_moves WHERE application_id = ?1 AND finished_at IS NULL)",
+        )
+        .bind(application_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        if live {
+            return Err(AppError::ValidationError(
+                "This application is running. Use \"Move to another server\" so it never runs on both servers".into(),
+            ));
+        }
+    }
     let (server, server_group) = resolve_placement(
         state,
         organization_id,

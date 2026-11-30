@@ -43,6 +43,7 @@
 	import ApplicationAdvancedTab from '#lib/components/projects/application-advanced-tab.svelte';
 	import ApplicationBootPolicyCard from '#lib/components/projects/application-boot-policy-card.svelte';
 	import ApplicationBuildServerCard from '#lib/components/projects/application-build-server-card.svelte';
+	import ApplicationMoveCard from '#lib/components/projects/application-move-card.svelte';
 	import ApplicationMaintenanceCard from '#lib/components/projects/application-maintenance-card.svelte';
 	import ApplicationErrorPageCard from '#lib/components/projects/application-error-page-card.svelte';
 	import DatabaseBackupTab from '#lib/components/projects/database-backup-tab.svelte';
@@ -2591,6 +2592,21 @@
 									environmentId: environment.id,
 								})} />
 						</div>
+						{#if application.server}
+							<div class="mt-6">
+								<ApplicationMoveCard
+									{organizationId}
+									{projectId}
+									environmentId={environment.id}
+									{applicationId}
+									serverId={application.server.id}
+									canWrite={allowed('app.update', {
+										projectId,
+										environmentId: environment.id,
+									})}
+									onMoved={() => void refreshGeneral()} />
+							</div>
+						{/if}
 					{/if}
 				{:else if activeTab === 'advanced' && application.template_kind === 'postgres'}
 					<PostgresResourceDetail

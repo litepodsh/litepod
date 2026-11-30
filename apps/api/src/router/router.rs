@@ -896,6 +896,10 @@ pub fn create_router(state: SharedState) -> Router {
             get(deployments::get_build_server_handler).put(deployments::save_build_server_handler),
         )
         .route(
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/move",
+            get(deployments::get_move_handler).post(deployments::start_move_handler),
+        )
+        .route(
             "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment-runs",
             get(deployments::list_deployment_runs_handler).delete(deployments::delete_deployment_runs_handler),
         )
