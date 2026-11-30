@@ -73,6 +73,18 @@
 	let showPrivateUrl = $state(false);
 	let showPublicUrl = $state(false);
 	let image = $state('');
+	// Mirrors data_path() in api postgres.rs: 18+ images (and untagged/latest) use /var/lib/postgresql.
+	const usesNewDataLayout = (reference: string) => {
+		const tag = reference.split('@')[0].split(':').at(-1) ?? '';
+		const major = tag.includes('/') || !reference.includes(':') ? NaN : parseInt(tag, 10);
+		return Number.isNaN(major) || major >= 18;
+	};
+	const crossesDataLayout = $derived(
+		!!detail &&
+			detail.deployment_status !== 'not_deployed' &&
+			!!image.trim() &&
+			usesNewDataLayout(detail.docker_image) !== usesNewDataLayout(image.trim()),
+	);
 	let publicPort = $state<number | ''>('');
 	let cpu = $state<number | ''>('');
 	let memory = $state<number | ''>('');
@@ -493,6 +505,11 @@
 							<Label for="pg-image">{t('projects.resource_common.docker_image')}</Label><Input
 								id="pg-image"
 								bind:value={image} />
+							{#if crossesDataLayout}
+								<p class="text-sm text-destructive">
+									{t('projects.resource_postgres.major_data_layout_warning')}
+								</p>
+							{/if}
 						</div>
 						<div class="grid gap-2">
 							<Label for="pg-cpu">{t('projects.resource_common.cpu_cores')}</Label><Input

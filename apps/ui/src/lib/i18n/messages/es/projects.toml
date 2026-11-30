@@ -1359,6 +1359,7 @@ internal_hint = "Accesible desde las aplicaciones conectadas a la red propia de 
 internal_url = "URL de conexión interna"
 load_failed = "No se pudo cargar el recurso de PostgreSQL"
 loading = "Cargando recurso de PostgreSQL"
+major_data_layout_warning = "PostgreSQL 18 y versiones posteriores guardan los datos en otra ubicación y no pueden leer datos de versiones mayores anteriores, por lo que este cambio no se permite. Respalda esta base de datos con pg_dump, crea un nuevo recurso de PostgreSQL con la nueva imagen y restaura el respaldo en él."
 password = "Contraseña"
 reveal_external_url = "Mostrar cadena de conexión externa"
 reveal_internal_url = "Mostrar cadena de conexión interna"

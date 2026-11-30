@@ -23,7 +23,7 @@ use crate::{
     state::state::SharedState,
 };
 
-const DEFAULT_IMAGE: &str = "docker.io/clickhouse/clickhouse-server:24.8";
+const DEFAULT_IMAGE: &str = "docker.io/clickhouse/clickhouse-server:26.8";
 const DEFAULT_DATABASE: &str = "default";
 const DEFAULT_USER: &str = "default";
 const SERVICE_NAME: &str = "clickhouse";
@@ -842,7 +842,7 @@ mod tests {
         assert!(
             preview
                 .compose
-                .contains("image: docker.io/clickhouse/clickhouse-server:24.8")
+                .contains("image: docker.io/clickhouse/clickhouse-server:26.8")
         );
         let network_key =
             crate::deployment::resource_networks::network_key(&preview.template_instance_id);

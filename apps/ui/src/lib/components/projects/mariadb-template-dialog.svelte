@@ -41,7 +41,7 @@
 	let step = $state<'configure' | 'review'>('configure');
 	let applicationName = $state(suggestedResourceName('mariadb'));
 	let description = $state('');
-	let dockerImage = $state('mariadb:11.8');
+	let dockerImage = $state('mariadb:12.3');
 	let databaseName = $state('mariadb');
 	let databaseUser = $state('mariadb');
 	let password = $state('');
@@ -63,7 +63,7 @@
 		step = 'configure';
 		applicationName = suggestedResourceName('mariadb');
 		description = '';
-		dockerImage = 'mariadb:11.8';
+		dockerImage = 'mariadb:12.3';
 		databaseName = 'mariadb';
 		databaseUser = 'mariadb';
 		password = randomPassword();

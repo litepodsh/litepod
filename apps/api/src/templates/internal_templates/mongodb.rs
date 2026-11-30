@@ -23,7 +23,7 @@ use crate::{
     state::state::SharedState,
 };
 
-const DEFAULT_IMAGE: &str = "docker.io/library/mongo:8.0";
+const DEFAULT_IMAGE: &str = "docker.io/library/mongo:9.0";
 const DEFAULT_DATABASE: &str = "app";
 const DEFAULT_USER: &str = "root";
 const SERVICE_NAME: &str = "mongo";
@@ -849,7 +849,7 @@ mod tests {
         assert!(
             preview
                 .compose
-                .contains("image: docker.io/library/mongo:8.0")
+                .contains("image: docker.io/library/mongo:9.0")
         );
         // The resource sits on a network of its own and never on the network
         // every application on the host shares.
