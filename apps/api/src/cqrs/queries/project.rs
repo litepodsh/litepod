@@ -61,6 +61,8 @@ async fn application_dto(
         icon_url: row.icon_url,
         server,
         server_group,
+        preview_of: row.preview_of,
+        preview_number: row.preview_number,
         created_at: row.created_at,
         updated_at: row.updated_at,
     })

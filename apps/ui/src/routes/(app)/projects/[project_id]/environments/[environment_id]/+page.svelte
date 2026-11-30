@@ -1174,6 +1174,11 @@
 							<div class="min-w-0 flex-1">
 								<div class="flex min-w-0 items-center gap-2">
 									<h3 class="truncate font-semibold">{application.name}</h3>
+									{#if application.preview_number}
+										<span
+											class={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClass('warn')}`}
+											>{t('projects.previews.badge', { number: application.preview_number })}</span>
+									{/if}
 									{#if templateUpdates[application.id]}
 										<span
 											class={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClass('info')}`}

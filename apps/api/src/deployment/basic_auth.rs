@@ -31,7 +31,7 @@ use crate::{
 /// Bcrypt cost factor. Caddy reads this back to verify the hash, so it must
 /// match what `bcrypt::hash` produced. Cost 12 ≈ 250ms on a single core — the
 /// same ballpark as `utils::security::hash_password` (Argon2id).
-const BCRYPT_COST: u32 = 12;
+pub(crate) const BCRYPT_COST: u32 = 12;
 
 const MIN_PASSWORD_LEN: usize = 8;
 const MAX_PASSWORD_LEN: usize = 256;
@@ -48,7 +48,7 @@ fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
-fn validate_username(username: &str) -> Result<(), AppError> {
+pub(crate) fn validate_username(username: &str) -> Result<(), AppError> {
     if username.is_empty()
         || username.len() > MAX_USERNAME_LEN
         || !username
@@ -62,7 +62,7 @@ fn validate_username(username: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn validate_password(password: &str) -> Result<(), AppError> {
+pub(crate) fn validate_password(password: &str) -> Result<(), AppError> {
     if password.len() < MIN_PASSWORD_LEN {
         return Err(AppError::ValidationError(format!(
             "Password must be at least {MIN_PASSWORD_LEN} characters"
