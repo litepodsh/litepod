@@ -357,6 +357,7 @@ pub async fn confirm(
         CREATE_PROJECT => apply_create_project(state, &stored).await,
         UPDATE_PROJECT => apply_update_project(state, &stored).await,
         DELETE_PROJECT => apply_delete_project(state, &stored).await,
+        DELETE_APPLICATION => apply_delete_application(state, &stored).await,
         ADD_DOMAIN => apply_add_domain(state, &stored).await,
         UPDATE_DOMAIN => apply_update_domain(state, &stored).await,
         DELETE_DOMAIN => apply_delete_domain(state, &stored).await,

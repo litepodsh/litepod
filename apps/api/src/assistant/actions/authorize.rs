@@ -37,6 +37,7 @@ fn required(tool: &str, arguments: &Value, new_project: bool) -> (Vec<Permission
         CREATE_PROJECT => (vec![ProjectCreate], true),
         UPDATE_PROJECT => (vec![ProjectUpdate], false),
         DELETE_PROJECT => (vec![ProjectDelete], false),
+        DELETE_APPLICATION => (vec![AppDelete], false),
         DEPLOY_STATIC_SITE | CREATE_FROM_TEMPLATE | DEPLOY_COMPOSE | DEPLOY_ZIP
         | DEPLOY_REPOSITORY => {
             // Into an existing application, or a new one; then a deploy.
@@ -144,6 +145,7 @@ mod tests {
             CREATE_PROJECT,
             UPDATE_PROJECT,
             DELETE_PROJECT,
+            DELETE_APPLICATION,
             ADD_DOMAIN,
             UPDATE_DOMAIN,
             DELETE_DOMAIN,

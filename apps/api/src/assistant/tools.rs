@@ -291,6 +291,12 @@ const ACTION_HELP: &[(&str, &str)] = &[
         `get applications` first and say what goes with it)",
     ),
     (
+        "delete_application",
+        "`delete_application` (deletes the application with its containers, domains, variables and \
+        deployment history; this cannot be undone, so say which application and project first. It is \
+        never applied by this call: a person always has to confirm it in Litepod)",
+    ),
+    (
         "create_from_template",
         "`create_from_template` (one confirmation for the whole application: needs `template` - an \
         internal database like `postgres` or a catalog id from `get templates` - and `project`, an \
@@ -415,6 +421,7 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                 description: format!(
                     "Read something. `resource` picks what: {}. \
                     Start with `projects` when the user names something you have not seen. \
+                    To read the same thing for several applications or projects in one call, pass `applications` or `projects` (a list of names or ids) instead of `application` or `project`; each one comes back in `results` with its own answer or error. \
                     Every result also says where the application came from: an internal template, a catalog template, or the user.",
                     help_for(&resources, RESOURCE_HELP)
                 ),
@@ -426,6 +433,8 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                             "enum": resources
                         },
                         "project": { "type": "string", "description": "Project name or id." },
+                        "projects": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Several project names or ids: the same read once per project, in one call." },
+                        "applications": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Several application names or ids: the same read once per application, in one call." },
                         "environment": { "type": "string", "description": "Environment name or id, e.g. `qa`. Production when omitted; `all` lists every environment in `applications`. Also picks between same-named applications in different environments." },
                         "application": { "type": "string", "description": "Application name or id." },
                         "run": { "type": "string", "description": "Deployment run id. Omit for the latest run." },
@@ -990,10 +999,70 @@ pub async fn run(
     }
 
     match name {
-        GET => get(state, organization_id, actor, &arguments).await,
+        GET => get_many(state, organization_id, actor, &arguments).await,
         EXEC => exec(state, organization_id, conversation_id, actor, &arguments).await,
         other => ToolOutcome::failure(format!("`{other}` is not a tool this build has")),
     }
+}
+
+/// Most reads fan out when they name several applications or projects.
+const MAX_FAN_OUT: usize = 20;
+
+/// `get` with `applications` or `projects`: the same read once per name, run
+/// together, each answer kept next to the name it was for. Without either
+/// list it is a plain `get`.
+async fn get_many(
+    state: &SharedState,
+    organization_id: &str,
+    actor: &AuthUser,
+    arguments: &serde_json::Value,
+) -> ToolOutcome {
+    let Some((plural, singular)) = [("applications", "application"), ("projects", "project")]
+        .into_iter()
+        .find(|(plural, _)| arguments.get(*plural).is_some_and(|value| !value.is_null()))
+    else {
+        return get(state, organization_id, actor, arguments).await;
+    };
+    let Some(names) = arguments[plural].as_array().map(|items| {
+        items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::trim).filter(|name| !name.is_empty()))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    }) else {
+        return ToolOutcome::failure(format!("`{plural}` must be a list of names or ids"));
+    };
+    if names.is_empty() || names.len() > MAX_FAN_OUT {
+        return ToolOutcome::failure(format!(
+            "`{plural}` takes between 1 and {MAX_FAN_OUT} names"
+        ));
+    }
+    if arguments
+        .get(singular)
+        .is_some_and(|value| !value.is_null())
+    {
+        return ToolOutcome::failure(format!("pass `{singular}` or `{plural}`, not both"));
+    }
+
+    let reads = names.iter().map(|name| {
+        let mut one = arguments.clone();
+        one.as_object_mut().map(|object| {
+            object.remove(plural);
+            object.insert(singular.into(), json!(name));
+        });
+        async move { get(state, organization_id, actor, &one).await }
+    });
+    let outcomes = futures_util::future::join_all(reads).await;
+    let results = names
+        .iter()
+        .zip(outcomes)
+        .map(|(name, outcome)| {
+            let result = serde_json::from_str::<serde_json::Value>(&outcome.result)
+                .unwrap_or(serde_json::Value::String(outcome.result));
+            json!({ singular: name, "result": result })
+        })
+        .collect::<Vec<_>>();
+    ToolOutcome::data(json!({ "results": results }))
 }
 
 async fn get(
@@ -1633,6 +1702,24 @@ async fn exec(
             }
         }
 
+        "delete_application" => {
+            match actions::propose_delete_application(
+                state,
+                conversation_id,
+                actor,
+                &resolved.target,
+                reason,
+            )
+            .await
+            {
+                Ok(action) => ToolOutcome::proposed(
+                    action,
+                    "Nothing is deleted. A person has to confirm this in the Litepod assistant panel, and it cannot be undone.",
+                ),
+                Err(error) => ToolOutcome::failure(error.to_string()),
+            }
+        }
+
         "redeploy" => {
             match actions::propose_redeploy(state, conversation_id, actor, &resolved.target, reason)
                 .await
@@ -1758,7 +1845,7 @@ async fn exec(
         }
 
         other => ToolOutcome::failure(format!(
-            "`{other}` is not an action. Use set_environment_variable, delete_environment_variable, update_application, set_source, redeploy, restart, rollback, set_compose_file, add_domain, update_domain, delete_domain, set_maintenance, create_application, create_project, update_project or delete_project."
+            "`{other}` is not an action. Use set_environment_variable, delete_environment_variable, update_application, set_source, redeploy, restart, rollback, set_compose_file, add_domain, update_domain, delete_domain, set_maintenance, create_application, create_project, update_project, delete_project or delete_application."
         )),
     }
 }

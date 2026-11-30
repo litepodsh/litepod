@@ -552,6 +552,28 @@ pub(super) async fn apply_delete_project(
     })
 }
 
+pub(super) async fn apply_delete_application(
+    state: &SharedState,
+    stored: &StoredAction,
+) -> Result<Applied, AppError> {
+    crate::cqrs::commands::project::delete_application(
+        state,
+        &stored.organization_id,
+        &stored.project_id,
+        &stored.environment_id,
+        &stored.application_id,
+    )
+    .await?;
+    crate::handler::dashboard::invalidate_organization_dashboard(state, &stored.organization_id)
+        .await;
+
+    Ok(Applied {
+        audit_action: "application.deleted",
+        added: None,
+        removed: Some(stored.application_id.clone()),
+    })
+}
+
 pub(super) async fn apply_add_domain(
     state: &SharedState,
     stored: &StoredAction,

@@ -1724,6 +1724,7 @@ fn every_stored_proposal_is_an_allowed_action() {
         CREATE_PROJECT,
         UPDATE_PROJECT,
         DELETE_PROJECT,
+        DELETE_APPLICATION,
         ADD_DOMAIN,
         UPDATE_DOMAIN,
         DELETE_DOMAIN,

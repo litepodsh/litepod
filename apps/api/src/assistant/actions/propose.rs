@@ -1104,6 +1104,44 @@ domains and deployment history. This cannot be undone.{}",
     })
 }
 
+/// Stores the removal of one application without removing it.
+///
+/// Like a project delete, the confirm is not recoverable. Over MCP it is never
+/// confirmed by the agent's call: a person confirms it in Litepod.
+pub async fn propose_delete_application(
+    state: &SharedState,
+    conversation_id: &str,
+    actor: &AuthUser,
+    target: &ActionTarget,
+    reason: Option<String>,
+) -> Result<ActionDto, AppError> {
+    let title = format!("Delete the application {}", target.application_name);
+    let summary = format!(
+        "Deletes {} from {}, including its containers, domains, variables and deployment history. \
+This cannot be undone.{}",
+        target.application_name,
+        target.project_name,
+        reason
+            .map(|reason| format!(" {reason}"))
+            .unwrap_or_default()
+    );
+    let stored = store_action(
+        state,
+        conversation_id,
+        actor,
+        target,
+        DELETE_APPLICATION,
+        "{}",
+        title,
+        summary,
+    )
+    .await?;
+    Ok(ActionDto {
+        removed: Some(target.application_name.clone()),
+        ..stored
+    })
+}
+
 /// A project name, trimmed and bounded. Same ceiling as an application name.
 pub(super) fn project_name(name: Option<&str>) -> Result<String, AppError> {
     let name = name.map(str::trim).unwrap_or_default();
