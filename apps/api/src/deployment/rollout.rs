@@ -28,6 +28,7 @@ pub struct Rollout {
     pub previous_exists: bool,
     previous_containers: Vec<Value>,
     previous_endpoints: Vec<RuntimeEndpoint>,
+    vault_secrets: Vec<String>,
     compose: bool,
     keep_candidate: Arc<AtomicBool>,
 }
@@ -175,6 +176,7 @@ impl Rollout {
             previous_exists,
             previous_containers,
             previous_endpoints,
+            vault_secrets: Vec::new(),
             compose,
             keep_candidate: Arc::new(AtomicBool::new(false)),
         })
@@ -237,7 +239,7 @@ impl Rollout {
     ) -> Result<(), String> {
         super::history::step(state, "health_check").await;
         if let Err(error) = wait_running(runtime, containers).await {
-            log_unready_containers(state, app, runtime, containers).await;
+            log_unready_containers(state, app, runtime, containers, &self.vault_secrets).await;
             return Err(error);
         }
         let mut ports = HashMap::new();
@@ -504,6 +506,7 @@ async fn log_unready_containers(
     app: &str,
     runtime: &ServerRuntime,
     names: &[String],
+    vault_secrets: &[String],
 ) {
     let Ok(facts) = inspect(runtime, names).await else {
         return;
@@ -539,6 +542,8 @@ async fn log_unready_containers(
         };
         // Podman prints the container's stderr on its own stderr.
         let text = format!("{}{}", output.stdout, output.stderr);
+        let text = super::log_filter::strip_ansi_sequences(&text);
+        let text = super::secret_providers::redact(&text, vault_secrets);
         let text = crate::assistant::redaction::redact(&text, &values);
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             super::history::note(state, "error", line).await;
@@ -769,6 +774,14 @@ pub async fn deploy_image(
     {
         super::history::note(state, "warn", &format!("{image}: {issue}")).await;
     }
+    let mut environment = super::decrypted_environment(state, app, "runtime")
+        .await
+        .map_err(|error| error.to_string())?;
+    if runtime.is_remote() && super::secret_providers::has_references(&environment) {
+        return Err("Vault references require a local image deployment".into());
+    }
+    let vault_secrets =
+        super::secret_providers::resolve_runtime(state, app, &mut environment).await?;
     let mut rollout = Rollout::prepare(state, app, runtime, false).await?;
     let mounts = super::managed_volumes::runtime_mounts(state, app)
         .await
@@ -815,6 +828,7 @@ pub async fn deploy_image(
             return Err("Current runtime could not be stopped before recreation".into());
         }
     }
+    rollout.vault_secrets = vault_secrets;
     let _cleanup = rollout.cleanup_on_drop(runtime);
     let port = u16::try_from(
         source
@@ -825,9 +839,6 @@ pub async fn deploy_image(
     if port == 0 {
         return Err("Application port must be nonzero".into());
     }
-    let environment = super::decrypted_environment(state, app, "runtime")
-        .await
-        .map_err(|e| e.to_string())?;
     let networks = super::resource_networks::ensure_for_deploy(state, runtime, app)
         .await
         .map_err(|e| e.to_string())?;
@@ -950,13 +961,25 @@ pub async fn deploy_image(
                 .containers()
                 .create(&builder.build())
                 .await
-                .map_err(|e| format!("Could not create candidate: {e}"))?;
+                .map_err(|error| {
+                    if rollout.vault_secrets.is_empty() {
+                        format!("Could not create candidate: {error}")
+                    } else {
+                        "Could not create candidate with vault environment variables".to_owned()
+                    }
+                })?;
             podman
                 .containers()
                 .get(&rollout.name)
                 .start(None)
                 .await
-                .map_err(|e| format!("Could not start candidate: {e}"))?;
+                .map_err(|error| {
+                    if rollout.vault_secrets.is_empty() {
+                        format!("Could not start candidate: {error}")
+                    } else {
+                        "Could not start candidate with vault environment variables".to_owned()
+                    }
+                })?;
         }
         rollout
             .promote(
@@ -976,7 +999,10 @@ pub async fn deploy_image(
         if !error.contains("ingress rollback failed") {
             rollout.cleanup_candidate(runtime).await;
         }
-        return Err(error);
+        return Err(super::secret_providers::redact(
+            &error,
+            &rollout.vault_secrets,
+        ));
     }
     if runtime.is_remote() {
         if let Err(error) =
@@ -1173,6 +1199,7 @@ mod tests {
             previous_exists: true,
             previous_containers: vec![],
             previous_endpoints: vec![],
+            vault_secrets: vec![],
             compose: false,
             keep_candidate: Arc::new(AtomicBool::new(false)),
         };

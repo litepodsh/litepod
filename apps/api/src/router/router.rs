@@ -34,7 +34,7 @@ use crate::{
         compose, containers, dashboard, database_backup, debug, deployments, git_providers,
         github_app, icons, invitations, maintenance, maintenance_site, mcp, notifications, oauth,
         onboarding, organization_apps, organizations, permissions, personal_access_tokens,
-        podman_console, projects, runtime, scheduled_tasks, security_events, server_groups,
+        podman_console, projects, runtime, scheduled_tasks, secret_providers, security_events, server_groups,
         servers, sessions, settings, system, templates, users, volume_backup, webhooks,
     },
     podman::terminal,
@@ -575,6 +575,19 @@ pub fn create_router(state: SharedState) -> Router {
         .route(
             "/api/v1/organizations/{organization_id}/notifications/test",
             post(notifications::test_unsaved_handler),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/secret-providers",
+            get(secret_providers::list)
+                .post(secret_providers::create),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/secret-providers/{provider_id}",
+            delete(secret_providers::remove),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/secret-providers/test",
+            post(secret_providers::test),
         )
         .route(
             "/api/v1/organizations/{organization_id}/notifications/{provider_id}",

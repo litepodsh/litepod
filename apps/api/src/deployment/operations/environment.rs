@@ -95,6 +95,17 @@ pub async fn environment(
     Ok(out)
 }
 
+fn validate_vault_value(scope: &str, value: &str) -> Result<(), AppError> {
+    let reference = crate::deployment::secret_providers::SecretReference::parse(value)
+        .map_err(|_| AppError::ValidationError("Invalid vault reference".into()))?;
+    if scope == "build" && reference.is_some() {
+        return Err(AppError::ValidationError(
+            "Vault references only work in runtime variables".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn save_environment(
     state: &SharedState,
     application_id: &str,
@@ -144,6 +155,7 @@ pub(super) async fn save_environment_once(
             existing.remove(name);
             continue;
         }
+        validate_vault_value(scope, value)?;
         let encrypted = security::encrypt_data(value, &key).map_err(AppError::InternalError)?;
         sqlx::query("INSERT INTO application_environment_variables (application_id, scope, name, encrypted_value, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(application_id, scope, name) DO UPDATE SET encrypted_value = excluded.encrypted_value, updated_at = excluded.updated_at")
             .bind(application_id)
@@ -198,6 +210,7 @@ pub async fn set_environment_variable(
     // by the assistant becomes a real secret instead of reaching a container.
     let value = crate::templates::secrets::substitute_value(value);
     let value = value.as_str();
+    validate_vault_value(scope, value)?;
     let variable = [(name.to_owned(), value.to_owned())];
     if scope == "runtime" {
         crate::deployment::compose::marker_routes::validate_env(state, application_id, &variable)

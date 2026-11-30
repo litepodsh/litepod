@@ -37,6 +37,7 @@ pub mod podman_console;
 pub mod projects;
 pub mod runtime;
 pub mod scheduled_tasks;
+pub mod secret_providers;
 pub mod security_events;
 pub mod server_groups;
 pub mod servers;
