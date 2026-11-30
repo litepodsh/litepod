@@ -34,6 +34,7 @@ pub mod organizations;
 pub mod permissions;
 pub mod personal_access_tokens;
 pub mod podman_console;
+pub mod project_transfer;
 pub mod projects;
 pub mod runtime;
 pub mod scheduled_tasks;

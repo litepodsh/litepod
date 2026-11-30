@@ -125,7 +125,7 @@ pub async fn save_environment(
     environment(state, application_id, scope, false).await
 }
 
-pub(super) async fn save_environment_once(
+pub(crate) async fn save_environment_once(
     state: &SharedState,
     application_id: &str,
     scope: &str,
