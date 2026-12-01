@@ -62,18 +62,26 @@ pub async fn environment(
             "Environment scope must be runtime or build".into(),
         ));
     }
-    if reveal {
-        // Own rows only: a preview's inherited and preview variables are never shown.
-        return Ok(stored_environment(state, "application_environment_variables", application_id, scope)
+    if reveal
+        && super::super::previews::parent(state, application_id)
             .await?
-            .into_iter()
-            .map(|(name, value)| EnvironmentVariableDto {
-                scope: scope.into(),
-                name,
-                value,
-                masked: false,
-            })
-            .collect());
+            .is_none()
+    {
+        return Ok(stored_environment(
+            state,
+            "application_environment_variables",
+            application_id,
+            scope,
+        )
+        .await?
+        .into_iter()
+        .map(|(name, value)| EnvironmentVariableDto {
+            scope: scope.into(),
+            name,
+            value,
+            masked: false,
+        })
+        .collect());
     }
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT name FROM application_environment_variables WHERE application_id = ?1 AND scope = ?2 ORDER BY name")

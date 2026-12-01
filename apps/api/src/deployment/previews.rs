@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// Serializes create/teardown so two deliveries for one PR cannot both create it.
-static PREVIEW_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static PREVIEW_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Columns the copy sets itself instead of taking from the parent.
 const OWN_COLUMNS: &[&str] = &[
@@ -70,14 +70,17 @@ pub struct PullRequestEvent {
     pub from_fork: bool,
 }
 
-struct Settings {
+pub(super) struct Settings {
     enabled: bool,
     max_previews: i64,
-    auth_username: Option<String>,
-    auth_password_hash: Option<String>,
+    pub(super) auth_username: Option<String>,
+    pub(super) auth_password_hash: Option<String>,
 }
 
-async fn settings(state: &SharedState, application_id: &str) -> Result<Settings, AppError> {
+pub(super) async fn settings(
+    state: &SharedState,
+    application_id: &str,
+) -> Result<Settings, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query(
         "SELECT enabled, max_previews, auth_username, auth_password_hash FROM application_preview_settings WHERE application_id = ?1",
@@ -118,13 +121,19 @@ pub async fn on_pull_request(
     let conn = crate::git::repositories::db::get_conn(state).await;
     let parents: Vec<String> = sqlx::query_scalar(
         "SELECT a.id FROM applications a JOIN application_preview_settings s ON s.application_id = a.id \
-         WHERE s.enabled = 1 AND a.git_provider_id = ?1 AND a.deploy_type = 'git' AND a.git_branch = ?2 \
+         WHERE ?4 AND s.enabled = 1 AND a.git_provider_id = ?1 AND a.deploy_type = 'git' AND a.git_branch = ?2 \
            AND a.maintenance_for IS NULL AND a.preview_of IS NULL \
-           AND (a.git_repo_full_name = ?3 OR lower(a.git_url) LIKE '%/' || lower(?3) || '.git')",
+           AND (lower(a.git_repo_full_name) = lower(?3) OR substr(lower(a.git_url), -length(?3) - 5) = '/' || lower(?3) || '.git') \
+         UNION ALL \
+         SELECT a.preview_of FROM applications a \
+         WHERE NOT ?4 AND a.git_provider_id = ?1 AND a.preview_number = ?5 AND a.preview_of IS NOT NULL \
+           AND (lower(a.git_repo_full_name) = lower(?3) OR substr(lower(a.git_url), -length(?3) - 5) = '/' || lower(?3) || '.git')",
     )
     .bind(provider_id)
     .bind(&event.base_branch)
     .bind(&event.repo_full_name)
+    .bind(event.open)
+    .bind(event.number)
     .fetch_all(&conn)
     .await
     .map_err(db)?;
@@ -168,30 +177,39 @@ async fn upsert(
     number: i64,
     branch: &str,
 ) -> Result<(), AppError> {
+    let _guard = PREVIEW_LOCK.lock().await;
     let settings = settings(state, parent_id).await?;
-    let preview_id = {
-        let _guard = PREVIEW_LOCK.lock().await;
-        match find(state, parent_id, number).await? {
-            Some(id) => id,
-            None => {
-                let conn = crate::git::repositories::db::get_conn(state).await;
-                let count: i64 = sqlx::query_scalar(
+    if !settings.enabled {
+        return Ok(());
+    }
+    let preview_id = match find(state, parent_id, number).await? {
+        Some(id) => {
+            sqlx::query(
+                "UPDATE applications SET git_branch = ?2 WHERE id = ?1 AND git_branch <> ?2",
+            )
+            .bind(&id)
+            .bind(branch)
+            .execute(&crate::git::repositories::db::get_conn(state).await)
+            .await
+            .map_err(db)?;
+            id
+        }
+        None => {
+            let conn = crate::git::repositories::db::get_conn(state).await;
+            let count: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM applications WHERE preview_of = ?1 AND maintenance_for IS NULL",
                 )
                 .bind(parent_id)
                 .fetch_one(&conn)
                 .await
                 .map_err(db)?;
-                if count >= settings.max_previews {
-                    tracing::info!(%parent_id, number, count, "previews: limit reached, not creating");
-                    return Ok(());
-                }
-                create(state, parent_id, number, branch).await?
+            if count >= settings.max_previews {
+                tracing::info!(%parent_id, number, count, "previews: limit reached, not creating");
+                return Ok(());
             }
+            create(state, parent_id, number, branch).await?
         }
     };
-    // Every push re-applies the current credentials, so a password change reaches open previews.
-    protect(state, &preview_id, &settings).await?;
     crate::deployment::enqueue_for_application(state, &preview_id, "webhook", None).await?;
     Ok(())
 }
@@ -199,7 +217,7 @@ async fn upsert(
 async fn close(state: &SharedState, parent_id: &str, number: i64) -> Result<(), AppError> {
     let _guard = PREVIEW_LOCK.lock().await;
     if let Some(preview_id) = find(state, parent_id, number).await? {
-        teardown(state, &preview_id).await;
+        teardown(state, &preview_id).await?;
     }
     Ok(())
 }
@@ -253,7 +271,7 @@ async fn create(
     }
     .await;
     if let Err(error) = addressed {
-        teardown(state, &id).await;
+        teardown(state, &id).await?;
         return Err(error);
     }
     audit(state, &id, "preview.created", number, Some(branch)).await;
@@ -261,7 +279,7 @@ async fn create(
 }
 
 /// `pr-<n>.<parent primary host>`, same port and scheme. With no parent domain
-/// (or in development) it falls back to a generated address.
+/// it falls back to a generated hostname served by Caddy.
 async fn add_domain(
     state: &SharedState,
     parent_id: &str,
@@ -271,118 +289,95 @@ async fn add_domain(
     let parent_domains = super::domains::list(state, parent_id).await?;
     let primary = parent_domains
         .iter()
-        .find(|domain| domain.is_primary && domain.host != "localhost");
-    match primary {
-        Some(primary) if !state.dev_mode => {
-            super::domains::create(
-                state,
-                preview_id,
-                CreateDomainRequest {
-                    certificate: Default::default(),
-                    host: format!("pr-{number}.{}", primary.host),
-                    port: primary.port,
-                    https: Some(primary.https),
-                    https_redirect: None,
-                    is_primary: Some(true),
-                    path: None,
-                    server_id: None,
-                },
-            )
-            .await?;
+        .find(|domain| domain.is_primary && !domain.is_local);
+    let server_id = if super::domains::targets_server_group(state, preview_id).await? {
+        match primary.and_then(|domain| domain.server_id.clone()) {
+            Some(id) => Some(id),
+            None => Some(
+                crate::servers::groups::resolve_target_servers(state, preview_id)
+                    .await?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| {
+                        AppError::ValidationError("The server group has no preview target".into())
+                    })?
+                    .id,
+            ),
         }
-        _ => {
-            super::domains::generate(state, preview_id).await?;
-        }
-    }
-    Ok(())
-}
-
-/// Puts every domain of the preview behind basic auth with the preview credentials.
-async fn protect(
-    state: &SharedState,
-    preview_id: &str,
-    settings: &Settings,
-) -> Result<(), AppError> {
-    let (Some(username), Some(hash)) = (&settings.auth_username, &settings.auth_password_hash)
-    else {
-        // Settings refuse to enable previews without credentials; never deploy one unprotected.
-        return Err(AppError::ValidationError(
-            "Preview deployments need a basic auth username and password".into(),
-        ));
+    } else {
+        None
     };
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = now_ms();
-    let mut tx = conn.begin().await.map_err(db)?;
-    sqlx::query(
-        "INSERT INTO application_basic_auth (id, application_id, enabled, realm, created_at, updated_at) VALUES (?1, ?2, 1, 'Preview', ?3, ?3) \
-         ON CONFLICT(application_id) DO UPDATE SET enabled = 1, updated_at = excluded.updated_at",
+    let (host, port, https) = match primary {
+        Some(primary) => (
+            format!("pr-{number}.{}", primary.host),
+            primary.port,
+            primary.https,
+        ),
+        None => {
+            let hostname = if let Some(id) = &server_id {
+                crate::servers::replica::for_replica(
+                    id,
+                    super::domains::random_sslip_host(state, preview_id),
+                )
+                .await?
+            } else if state.dev_mode {
+                format!(
+                    "pr-{number}-{}.localhost",
+                    &preview_id[preview_id.len() - 8..]
+                )
+            } else {
+                super::domains::random_sslip_host(state, preview_id).await?
+            };
+            (
+                hostname,
+                super::app_container_port(state, preview_id).await?,
+                false,
+            )
+        }
+    };
+    super::domains::create(
+        state,
+        preview_id,
+        CreateDomainRequest {
+            certificate: Default::default(),
+            host,
+            port,
+            https: Some(https),
+            https_redirect: None,
+            is_primary: Some(true),
+            path: None,
+            server_id,
+        },
     )
-    .bind(Uuid::now_v7().to_string())
-    .bind(preview_id)
-    .bind(now)
-    .execute(&mut *tx)
-    .await
-    .map_err(db)?;
-    let auth_id: String =
-        sqlx::query_scalar("SELECT id FROM application_basic_auth WHERE application_id = ?1")
-            .bind(preview_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?;
-    sqlx::query("DELETE FROM application_basic_auth_users WHERE auth_id = ?1")
-        .bind(&auth_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-    sqlx::query(
-        "INSERT INTO application_basic_auth_users (id, auth_id, username, password_hash, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-    )
-    .bind(Uuid::now_v7().to_string())
-    .bind(&auth_id)
-    .bind(username)
-    .bind(hash)
-    .bind(now)
-    .execute(&mut *tx)
-    .await
-    .map_err(db)?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO application_basic_auth_domains (auth_id, domain_id) SELECT ?1, id FROM application_domains WHERE application_id = ?2",
-    )
-    .bind(&auth_id)
-    .bind(preview_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(db)?;
-    tx.commit().await.map_err(db)?;
-    for domain in super::domains::list(state, preview_id).await? {
-        super::reconcile_caddy_basicauth(state, &domain.id).await;
-    }
+    .await?;
     Ok(())
 }
 
 /// Removes a preview: container, routes, files and row.
-pub async fn teardown(state: &SharedState, preview_id: &str) {
+async fn teardown(state: &SharedState, preview_id: &str) -> Result<(), AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
     let number: Option<i64> = sqlx::query_scalar(
         "SELECT preview_number FROM applications WHERE id = ?1 AND preview_of IS NOT NULL",
     )
     .bind(preview_id)
-    .fetch_optional(&crate::git::repositories::db::get_conn(state).await)
+    .fetch_optional(&conn)
     .await
-    .ok()
+    .map_err(db)?
     .flatten();
-    let Some(number) = number else { return };
-    // Logged before the row goes; the entry needs the names.
+    let Some(number) = number else { return Ok(()) };
+    super::queue::cancel_for_preview(state, preview_id).await?;
     audit(state, preview_id, "preview.deleted", number, None).await;
     super::cleanup(state, preview_id).await;
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    let _ = sqlx::query("DELETE FROM applications WHERE id = ?1 AND preview_of IS NOT NULL")
+    sqlx::query("DELETE FROM applications WHERE id = ?1 AND preview_of IS NOT NULL")
         .bind(preview_id)
         .execute(&conn)
-        .await;
+        .await
+        .map_err(db)?;
+    Ok(())
 }
 
 /// Tears down every preview of `parent_id`; the SQL cascade alone would leave containers running.
-pub async fn teardown_all(state: &SharedState, parent_id: &str) {
+pub async fn teardown_all(state: &SharedState, parent_id: &str) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let ids: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM applications WHERE preview_of = ?1 AND maintenance_for IS NULL",
@@ -390,10 +385,11 @@ pub async fn teardown_all(state: &SharedState, parent_id: &str) {
     .bind(parent_id)
     .fetch_all(&conn)
     .await
-    .unwrap_or_default();
+    .map_err(db)?;
     for id in ids {
-        teardown(state, &id).await;
+        teardown(state, &id).await?;
     }
+    Ok(())
 }
 
 /// Audit entry with no user behind it, attributed to the pull request.
@@ -440,6 +436,19 @@ async fn audit(
     .await;
 }
 
+pub(crate) async fn parent(
+    state: &SharedState,
+    application_id: &str,
+) -> Result<Option<String>, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query_scalar("SELECT preview_of FROM applications WHERE id = ?1")
+        .bind(application_id)
+        .fetch_optional(&conn)
+        .await
+        .map_err(db)
+        .map(Option::flatten)
+}
+
 /// The variables a preview runs and builds with: its parent's, then the preview
 /// variables, then anything set on the preview itself. `own` is returned as is
 /// for an application that is not a preview.
@@ -449,15 +458,9 @@ pub(crate) async fn overlay(
     scope: &str,
     own: Vec<(String, String)>,
 ) -> Result<Vec<(String, String)>, AppError> {
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    let parent: Option<String> =
-        sqlx::query_scalar("SELECT preview_of FROM applications WHERE id = ?1")
-            .bind(application_id)
-            .fetch_optional(&conn)
-            .await
-            .map_err(db)?
-            .flatten();
-    let Some(parent) = parent else { return Ok(own) };
+    let Some(parent) = parent(state, application_id).await? else {
+        return Ok(own);
+    };
     let mut merged = BTreeMap::new();
     merged.extend(
         super::stored_environment(state, "application_environment_variables", &parent, scope)
@@ -569,12 +572,7 @@ pub async fn get(
             .into_iter()
             .find(|d| d.is_primary);
         previews.push(PreviewDto {
-            // In development the address is a published localhost port; elsewhere Caddy serves the host.
-            url: domain.map(|d| match (d.host.as_str(), d.https) {
-                ("localhost", _) => format!("http://localhost:{}", d.port),
-                (host, true) => format!("https://{host}"),
-                (host, false) => format!("http://{host}"),
-            }),
+            url: domain.map(|domain| domain.url),
             id,
             number: row.try_get(1).map_err(db)?,
             branch: row
@@ -619,6 +617,7 @@ pub async fn save(
             "The preview limit must be between 1 and 20".into(),
         ));
     }
+    let _guard = PREVIEW_LOCK.lock().await;
     let current = settings(state, application_id).await?;
     let username = request.auth_username.trim();
     let hash = match request.auth_password.as_deref().filter(|p| !p.is_empty()) {
@@ -642,6 +641,9 @@ pub async fn save(
     // Validate both documents before writing either.
     super::parse_environment_content(&request.runtime_variables)?;
     super::parse_environment_content(&request.build_variables)?;
+    if !request.enabled {
+        teardown_all(state, application_id).await?;
+    }
     sqlx::query(
         "INSERT INTO application_preview_settings (application_id, enabled, max_previews, auth_username, auth_password_hash, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(application_id) DO UPDATE SET enabled = excluded.enabled, \
@@ -659,6 +661,18 @@ pub async fn save(
     .map_err(db)?;
     save_variables(state, application_id, "runtime", &request.runtime_variables).await?;
     save_variables(state, application_id, "build", &request.build_variables).await?;
+    if request.enabled {
+        let domains: Vec<String> = sqlx::query_scalar(
+            "SELECT d.id FROM application_domains d JOIN applications a ON a.id = d.application_id WHERE a.preview_of = ?1",
+        )
+        .bind(application_id)
+        .fetch_all(&conn)
+        .await
+        .map_err(db)?;
+        for domain in domains {
+            super::reconcile_domain_route(state, &domain).await?;
+        }
+    }
     get(state, application_id).await
 }
 
@@ -733,13 +747,126 @@ mod tests {
                 ("KEEP".into(), "1".into())
             ]
         );
-        // The preview's own editor reveals only its own (empty) variables.
-        assert!(
-            crate::deployment::environment(&state, &preview, "runtime", true)
+        crate::deployment::save_environment(&state, &preview, "runtime", "API_KEY=preview-7")
+            .await
+            .unwrap();
+        let env = crate::deployment::decrypted_environment(&state, &preview, "runtime")
+            .await
+            .unwrap();
+        assert_eq!(env[0], ("API_KEY".into(), "preview-7".into()));
+        let shown = crate::deployment::environment(&state, &preview, "runtime", true)
+            .await
+            .unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].name, "API_KEY");
+        assert_eq!(shown[0].value, super::super::MASK);
+        assert!(shown[0].masked);
+    }
+
+    #[tokio::test]
+    async fn preview_has_protected_ingress_and_closes_after_parent_branch_changes() {
+        let data_dir = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        let (state, _path) = crate::testing::test_state_with_network("192.0.2.5", data_dir).await;
+        let (_, _, parent) = crate::testing::seed_application(&state, "organization-a").await;
+        sqlx::query(
+            "INSERT INTO git_providers (id, organization_id, name, provider_type, host_url, username, password_encrypted, created_at, updated_at)
+             VALUES ('gh', 'organization-a', 'GitHub', 'github', 'https://github.com', 'user', 'encrypted', 1, 1)",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE applications SET server_id = 'local', deploy_type = 'git', build_method = 'docker',
+             git_provider_id = 'gh', git_url = 'https://github.com/team/demo.git', git_branch = 'main',
+             dockerfile_path = 'Dockerfile', container_port = 8080 WHERE id = ?1",
+        )
+        .bind(&parent)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        save(
+            &state,
+            &parent,
+            UpdatePreviewSettingsRequest {
+                enabled: true,
+                max_previews: 1,
+                auth_username: "team".into(),
+                auth_password: Some("a-long-password".into()),
+                runtime_variables: String::new(),
+                build_variables: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+        upsert(&state, &parent, 7, "feature").await.unwrap();
+        upsert(&state, &parent, 8, "other").await.unwrap();
+        upsert(&state, &parent, 7, "renamed-feature").await.unwrap();
+        let previews = get(&state, &parent).await.unwrap().previews;
+        assert_eq!(previews.len(), 1);
+        assert_eq!(previews[0].branch, "renamed-feature");
+        let domains = super::super::domains::list(&state, &previews[0].id)
+            .await
+            .unwrap();
+        assert_eq!(domains.len(), 1);
+        assert!(!domains[0].is_local);
+        let auth = super::super::basic_auth::load_payload_for_domain(&state, &domains[0].id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(auth.accounts[0].0, "team");
+        assert!(bcrypt::verify("a-long-password", &auth.accounts[0].1).unwrap());
+        let direct_domain = super::super::domains::create(
+            &state,
+            &previews[0].id,
+            CreateDomainRequest {
+                host: "localhost".into(),
+                port: 8081,
+                https: Some(false),
+                certificate: Default::default(),
+                https_redirect: None,
+                is_primary: None,
+                path: None,
+                server_id: None,
+            },
+        )
+        .await;
+        assert!(matches!(direct_domain, Err(AppError::ValidationError(_))));
+
+        sqlx::query("UPDATE applications SET git_branch = 'next' WHERE id = ?1")
+            .bind(&parent)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let matched = on_pull_request(
+            &state,
+            "gh",
+            PullRequestEvent {
+                repo_full_name: "team/demo".into(),
+                base_branch: "main".into(),
+                head_branch: "renamed-feature".into(),
+                number: 7,
+                open: false,
+                from_fork: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(matched, 1);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while find(&state, &parent, 7).await.unwrap().is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let branch: String =
+            sqlx::query_scalar("SELECT git_branch FROM applications WHERE id = ?1")
+                .bind(&parent)
+                .fetch_one(&state.db)
                 .await
-                .unwrap()
-                .is_empty()
-        );
+                .unwrap();
+        assert_eq!(branch, "next");
     }
 
     #[tokio::test]

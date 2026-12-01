@@ -519,6 +519,27 @@ pub(crate) async fn load_payload_for_domain(
     domain_id: &str,
 ) -> Result<Option<BasicAuthPayload>, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
+    let preview_of: Option<String> = sqlx::query_scalar(
+        "SELECT a.preview_of FROM application_domains d JOIN applications a ON a.id = d.application_id WHERE d.id = ?1",
+    )
+    .bind(domain_id)
+    .fetch_optional(&conn)
+    .await
+    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .flatten();
+    if let Some(parent_id) = preview_of {
+        let settings = super::previews::settings(state, &parent_id).await?;
+        let (Some(username), Some(hash)) = (settings.auth_username, settings.auth_password_hash)
+        else {
+            return Err(AppError::ValidationError(
+                "Preview domains require basic authentication".into(),
+            ));
+        };
+        return Ok(Some(BasicAuthPayload {
+            realm: "Preview".into(),
+            accounts: vec![(username, hash)],
+        }));
+    }
     let row = sqlx::query(
         "SELECT ab.enabled, ab.realm \
          FROM application_basic_auth ab \

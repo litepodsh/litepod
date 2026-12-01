@@ -1664,6 +1664,7 @@
 				await refreshDomainMarkers();
 			} else buildEnvironmentContent = saved;
 			toast.success('Environment saved');
+			return saved;
 		} catch (caught) {
 			toast.error(caught instanceof Error ? caught.message : 'Could not save environment');
 			throw caught;
@@ -2858,7 +2859,7 @@
 						buildContent={buildEnvironmentContent}
 						{busy}
 						onSave={saveEnvironment}
-						onReveal={revealEnvironment}
+						onReveal={application.preview_of ? undefined : revealEnvironment}
 						{domainMarkers} />{:else if activeTab === 'containers'}<div class="flex flex-col gap-6">
 						<ApplicationContainersTab
 							{containerStatus}
