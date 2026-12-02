@@ -1,3 +1,4 @@
+pub(crate) mod azure_key_vault;
 pub(crate) mod infisical;
 
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", content = "settings", rename_all = "snake_case")]
 pub(crate) enum ProviderConfig {
     Infisical(infisical::Config),
+    AzureKeyVault(azure_key_vault::Config),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +29,7 @@ impl ProviderConfig {
     pub(crate) async fn connect(&self) -> Result<Box<dyn SecretSession>, ProviderError> {
         match self {
             Self::Infisical(config) => Ok(Box::new(config.connect().await?)),
+            Self::AzureKeyVault(config) => Ok(Box::new(config.connect().await?)),
         }
     }
 }

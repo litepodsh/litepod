@@ -37,6 +37,10 @@
 		`ftp -o - https://litepod.sh/install-openbsd.sh | sh${info?.state.channel === 'next' ? ' -s -- --next' : ''}`,
 	);
 
+	const switchCommand = $derived(
+		`curl -fsSL https://litepod.sh/install.sh | bash -s -- --${info?.state.channel === 'next' ? 'stable' : 'next'}`,
+	);
+
 	/** One pill for the updater: same precedence the badges always had. */
 	const updateStatus = $derived.by((): { tone: StatusTone; label: string } => {
 		if (!info || info.update_interval_secs === 0)
@@ -136,6 +140,17 @@
 	</span>
 {/snippet}
 
+{#snippet commandBox(command: string)}
+	<div class="lp-well relative mt-1.5 rounded-lg bg-muted/60 p-3 pr-10">
+		<code class="block font-mono text-xs leading-relaxed break-all">{command}</code>
+		<CopyButton
+			value={command}
+			label={null}
+			revealOnHover={false}
+			class="absolute top-1.5 right-1.5 size-7 justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground" />
+	</div>
+{/snippet}
+
 <div class="flex flex-col gap-4">
 	<div>
 		<h2 class="text-lg font-semibold tracking-tight">{t('menu.user_menu.system_info')}</h2>
@@ -204,15 +219,23 @@
 				{#if info.panel_only}
 					<div class="min-w-0">
 						<p class="text-sm text-muted-foreground">{t('operations.system.update_native_hint')}</p>
-						<div class="lp-well relative mt-1.5 rounded-lg bg-muted/60 p-3 pr-10">
-							<code class="block font-mono text-xs leading-relaxed break-all">{nativeUpdateCommand}</code>
-							<CopyButton
-								value={nativeUpdateCommand}
-								label={null}
-								revealOnHover={false}
-								class="absolute top-1.5 right-1.5 size-7 justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground" />
-						</div>
+						{@render commandBox(nativeUpdateCommand)}
 					</div>
+				{:else if info.channel_switch_supported}
+					<details class="min-w-0">
+						<summary class="w-fit cursor-pointer text-sm font-medium">
+							{info.state.channel === 'next'
+								? t('operations.system.channel_return')
+								: t('operations.system.channel_try')}
+						</summary>
+						<p class="mt-2 text-sm text-muted-foreground">{t('operations.system.channel_command')}</p>
+						<p class="mt-1 text-sm text-muted-foreground">
+							{info.state.channel === 'next'
+								? t('operations.system.channel_return_hint')
+								: t('operations.system.channel_try_hint')}
+						</p>
+						{@render commandBox(switchCommand)}
+					</details>
 				{/if}
 				<dl class="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
 					{@render fact(t('operations.system.check_interval'), checkIntervalLabel)}

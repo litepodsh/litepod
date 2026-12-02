@@ -5,7 +5,9 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::deployment::secret_providers::{ProviderConfig, infisical, valid_alias};
+use crate::deployment::secret_providers::{
+    ProviderConfig, azure_key_vault, infisical, valid_alias,
+};
 use crate::{
     dtos::response::{AppError, created, ok},
     git::repositories::db::get_conn,
@@ -46,10 +48,58 @@ impl InfisicalInput {
 }
 
 #[derive(Deserialize)]
+pub struct AzureKeyVaultInput {
+    vault_uri: String,
+    tenant_id: String,
+    client_id: String,
+    client_secret: String,
+}
+
+impl AzureKeyVaultInput {
+    async fn tested_config(self) -> Result<ProviderConfig, AppError> {
+        let config = azure_key_vault::Config {
+            vault_uri: self.vault_uri,
+            tenant_id: self.tenant_id,
+            client_id: self.client_id,
+            encrypted_client_secret: encrypt_data(&self.client_secret, &get_encryption_key())
+                .map_err(AppError::InternalError)?,
+        };
+        let map_error = |error| {
+            AppError::ValidationError(format!("Azure Key Vault connection test failed: {error:?}"))
+        };
+        config
+            .connect()
+            .await
+            .map_err(map_error)?
+            .check()
+            .await
+            .map_err(map_error)?;
+        Ok(ProviderConfig::AzureKeyVault(config))
+    }
+}
+
+/// Azure first: `vault_uri` tells it apart, and Infisical payloads keep working without a `kind`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum ProviderInput {
+    AzureKeyVault(AzureKeyVaultInput),
+    Infisical(InfisicalInput),
+}
+
+impl ProviderInput {
+    async fn tested_config(self) -> Result<(ProviderConfig, &'static str), AppError> {
+        match self {
+            Self::AzureKeyVault(input) => Ok((input.tested_config().await?, "azure_key_vault")),
+            Self::Infisical(input) => Ok((input.tested_config().await?, "infisical")),
+        }
+    }
+}
+
+#[derive(Deserialize)]
 pub struct CreateProvider {
     alias: String,
     #[serde(flatten)]
-    infisical: InfisicalInput,
+    provider: ProviderInput,
     grants: Vec<Grant>,
 }
 
@@ -86,7 +136,7 @@ pub async fn list(
 
 pub async fn test(
     RequireOrg(_, _): RequireOrg<perm::OrgUpdate>,
-    Json(input): Json<InfisicalInput>,
+    Json(input): Json<ProviderInput>,
 ) -> Result<impl IntoResponse, AppError> {
     input.tested_config().await?;
     Ok(ok(true))
@@ -102,7 +152,7 @@ pub async fn create(
             "A valid provider alias and at least one project grant are required".into(),
         ));
     }
-    let config = input.infisical.tested_config().await?;
+    let (config, kind) = input.provider.tested_config().await?;
     let encoded = serde_json::to_string(&config)
         .map_err(|_| AppError::InternalError("Could not encode provider configuration".into()))?;
     let pool = get_conn(&state).await;
@@ -143,7 +193,7 @@ pub async fn create(
     Ok(created(Summary {
         id,
         alias: input.alias,
-        kind: "infisical".into(),
+        kind: kind.into(),
     }))
 }
 
@@ -173,5 +223,26 @@ fn db_error(error: sqlx::Error) -> AppError {
         AppError::AlreadyExists
     } else {
         AppError::DatabaseError("Could not save or load secret provider configuration".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_payloads_pick_their_own_kind() {
+        let azure: ProviderInput = serde_json::from_value(serde_json::json!({
+            "vault_uri": "https://contoso.vault.azure.net/",
+            "tenant_id": "t", "client_id": "c", "client_secret": "s",
+        }))
+        .unwrap();
+        assert!(matches!(azure, ProviderInput::AzureKeyVault(_)));
+        let infisical: ProviderInput = serde_json::from_value(serde_json::json!({
+            "base_url": "https://app.infisical.com", "client_id": "c", "client_secret": "s",
+            "project_id": "p", "environment_slug": "prod", "test_selector": "X",
+        }))
+        .unwrap();
+        assert!(matches!(infisical, ProviderInput::Infisical(_)));
     }
 }
