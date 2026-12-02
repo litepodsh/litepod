@@ -42,7 +42,7 @@
 	let step = $state<'configure' | 'review'>('configure');
 	let applicationName = $state(suggestedResourceName('clickhouse'));
 	let description = $state('');
-	let dockerImage = $state('clickhouse/clickhouse-server:24.8');
+	let dockerImage = $state('clickhouse/clickhouse-server:26.8');
 	let databaseName = $state('default');
 	let databaseUser = $state('default');
 	let password = $state('');
@@ -59,7 +59,7 @@
 		step = 'configure';
 		applicationName = suggestedResourceName('clickhouse');
 		description = '';
-		dockerImage = 'clickhouse/clickhouse-server:24.8';
+		dockerImage = 'clickhouse/clickhouse-server:26.8';
 		databaseName = 'default';
 		databaseUser = 'default';
 		password = randomPassword();
@@ -200,7 +200,7 @@
 					<Input
 						id="clickhouse-image"
 						bind:value={dockerImage}
-						placeholder="clickhouse/clickhouse-server:25.3" />
+						placeholder="clickhouse/clickhouse-server:26.3" />
 				</div>
 				<div class="grid gap-2 sm:col-span-2">
 					<Label for="clickhouse-server">{t('organizations.common.server')}</Label>

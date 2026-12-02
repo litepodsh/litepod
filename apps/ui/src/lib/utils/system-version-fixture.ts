@@ -11,6 +11,7 @@ export function systemVersion(overrides: Partial<SystemVersion['state']> = {}): 
 		container_name: 'litepod',
 		is_cloud: false,
 		panel_only: false,
+		channel_switch_supported: true,
 		state: {
 			channel: 'stable',
 			current_version: 'v0.1.21',

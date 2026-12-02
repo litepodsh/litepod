@@ -34,6 +34,9 @@ fake_manifest_fails() {
 }
 
 assert_eq stable "$(parse_channel)"
+assert_eq stable "$(parse_channel --stable)"
+assert_fails parse_channel --stable --wipe
+assert_fails parse_channel --next --stable
 assert_eq next "$(parse_channel --next)"
 assert_eq stable "$(parse_channel --wipe)"
 assert_eq next "$(parse_channel --next --wipe)"
@@ -44,12 +47,12 @@ assert_fails has_wipe_flag --next
 can_change_channel stable stable false
 can_change_channel stable next true
 can_change_channel stable next false
-assert_fails can_change_channel next stable false
-can_change_channel next stable true
+can_change_channel next stable false
+assert_fails can_change_channel next stable true
 assert_fails parse_channel --unknown
-assert_eq 'Usage: bash install.sh [--next] [--wipe]' \
+assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe]' \
 	"$(bash -s -- --help < "${script_dir}/install.sh")"
-assert_eq 'Usage: bash install.sh [--next] [--wipe]' \
+assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe]' \
 	"$(bash "${script_dir}/install.sh" --help)"
 should_run_installer_main '' bash
 should_run_installer_main scripts/install.sh scripts/install.sh

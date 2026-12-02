@@ -42,7 +42,7 @@
 	let step = $state<'configure' | 'review'>('configure');
 	let applicationName = $state(suggestedResourceName('postgres'));
 	let description = $state('');
-	let dockerImage = $state('postgres:17.2');
+	let dockerImage = $state('postgres:19');
 	let databaseName = $state('postgres');
 	let databaseUser = $state('postgres');
 	let password = $state('');
@@ -59,7 +59,7 @@
 		step = 'configure';
 		applicationName = suggestedResourceName('postgres');
 		description = '';
-		dockerImage = 'postgres:17.2';
+		dockerImage = 'postgres:19';
 		databaseName = 'postgres';
 		databaseUser = 'postgres';
 		password = randomPassword();

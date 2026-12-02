@@ -1404,6 +1404,7 @@ internal_hint = "Reachable from the applications linked to this database's own n
 internal_url = "Internal connection URL"
 load_failed = "Unable to load PostgreSQL resource"
 loading = "Loading PostgreSQL resource"
+major_data_layout_warning = "PostgreSQL 18 and later store data in a different location and cannot read data from older major versions, so this change is rejected. Back up this database with pg_dump, create a new PostgreSQL resource with the new image, and restore the dump into it."
 password = "Password"
 reveal_external_url = "Reveal external connection string"
 reveal_internal_url = "Reveal internal connection string"

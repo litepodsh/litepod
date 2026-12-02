@@ -30,6 +30,7 @@ pub mod replicas;
 pub mod resource_networks;
 pub mod rollout;
 pub mod runtime_endpoints;
+pub(crate) mod secret_providers;
 pub mod source;
 pub mod source_archive;
 pub mod static_deploy;

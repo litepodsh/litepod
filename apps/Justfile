@@ -891,6 +891,8 @@ test-install-scripts:
     #!/usr/bin/env bash
     set -euo pipefail
     bash scripts/test-install-channel.sh
+    bash scripts/test-channel-database.sh
+    bash scripts/test-channel-retry.sh
     bash scripts/test-uninstall.sh
     bash scripts/test-distro.sh
 

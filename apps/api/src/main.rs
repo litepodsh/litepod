@@ -35,6 +35,7 @@ mod migrations;
 mod notifications;
 mod onboarding;
 mod podman;
+mod project_transfer;
 mod router;
 mod scheduled_tasks;
 mod security;

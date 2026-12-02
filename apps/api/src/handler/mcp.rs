@@ -537,6 +537,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_reads_several_applications_in_one_call() {
+        let (router, path) = router("editor", true).await;
+        let params = json!({
+            "name": "get",
+            "arguments": { "resource": "source", "applications": ["organization-a-app", "no-such-app"] }
+        });
+        let (_, reply) = send(&router, "organization-a", call(3, "tools/call", params)).await;
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        let value: Value = serde_json::from_str(text).unwrap();
+        let results = value["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2, "{text}");
+        assert_eq!(results[0]["application"], "organization-a-app");
+        assert!(results[0]["result"].get("error").is_none(), "{text}");
+        assert_eq!(results[1]["application"], "no-such-app");
+        assert!(results[1]["result"].get("error").is_some(), "{text}");
+
+        let params = json!({
+            "name": "get",
+            "arguments": { "resource": "source", "application": "a", "applications": ["b"] }
+        });
+        let (_, reply) = send(&router, "organization-a", call(4, "tools/call", params)).await;
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_application_waits_for_a_person_and_deletes_nothing() {
+        let (router, path) = router("editor", true).await;
+        let params = json!({
+            "name": "exec",
+            "arguments": { "action": "delete_application", "application": "organization-a-app", "reason": "test" }
+        });
+        let (_, reply) = send(&router, "organization-a", call(5, "tools/call", params)).await;
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("\"proposed\":true"), "{text}");
+        assert!(!text.contains("\"done\":true"), "{text}");
+
+        let params = json!({ "name": "get", "arguments": { "resource": "applications", "environment": "all" } });
+        let (_, reply) = send(&router, "organization-a", call(6, "tools/call", params)).await;
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("organization-a-app"), "{text}");
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[tokio::test]
     async fn a_static_site_without_its_upload_still_waits() {
         let (router, path) = router("editor", true).await;
         let params = json!({

@@ -19,7 +19,7 @@
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { suggestedResourceName } from '#lib/utils/suggested-resource-name.js';
 
-	const DEFAULT_IMAGE = 'docker.io/library/mongo:8.0';
+	const DEFAULT_IMAGE = 'docker.io/library/mongo:9.0';
 	const DEFAULT_DATABASE = 'app';
 	const DEFAULT_USER = 'root';
 

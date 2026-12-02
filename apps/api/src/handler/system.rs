@@ -18,6 +18,8 @@ pub struct SystemVersionResponse {
     pub is_cloud: bool,
     /// Native OpenBSD install: no containers, so it upgrades by re-running its installer.
     pub panel_only: bool,
+    /// The host installer can switch channels on self-hosted Linux stacks.
+    pub channel_switch_supported: bool,
     pub state: updater::UpdateState,
     pub uptime_secs: ServiceUptimes,
 }
@@ -79,6 +81,9 @@ pub async fn get_version_handler(
             container_name: state.container_name.clone(),
             is_cloud: state.is_cloud,
             panel_only: crate::state::state::PANEL_ONLY,
+            channel_switch_supported: cfg!(target_os = "linux")
+                && !state.is_cloud
+                && state.stack_env_file.is_some(),
             state: snapshot,
             uptime_secs: service_uptimes(&state).await,
         }
@@ -93,6 +98,7 @@ pub async fn get_version_handler(
             container_name: String::new(),
             is_cloud: state.is_cloud,
             panel_only: crate::state::state::PANEL_ONLY,
+            channel_switch_supported: false,
             state: snapshot,
             uptime_secs: ServiceUptimes::default(),
         }

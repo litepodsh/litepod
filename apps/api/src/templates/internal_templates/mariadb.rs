@@ -29,7 +29,7 @@ use crate::{
     state::state::SharedState,
 };
 
-const DEFAULT_IMAGE: &str = "docker.io/library/mariadb:11.8";
+const DEFAULT_IMAGE: &str = "docker.io/library/mariadb:12.3";
 const DEFAULT_DATABASE: &str = "mariadb";
 const DEFAULT_USER: &str = "mariadb";
 const SERVICE_NAME: &str = "mariadb";
@@ -989,7 +989,7 @@ mod tests {
         assert!(
             preview
                 .compose
-                .contains("image: docker.io/library/mariadb:11.8")
+                .contains("image: docker.io/library/mariadb:12.3")
         );
         // The resource sits on a network of its own and never on the network
         // every application on the host shares.

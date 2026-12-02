@@ -578,7 +578,7 @@ async fn run_source(
     let _ = crate::deployment::history::plan_steps(state, run_id, steps).await;
     crate::deployment::history::for_run(
         run_id,
-        run_source_pipeline(state, source_type, application_id, run_id),
+        run_source_pipeline(state, source_type, build_method, application_id, run_id),
     )
     .await
 }
@@ -586,9 +586,18 @@ async fn run_source(
 async fn run_source_pipeline(
     state: &SharedState,
     source_type: &str,
+    build_method: &str,
     application_id: &str,
     run_id: &str,
 ) -> Result<(), String> {
+    if source_type == "compose" || source_type == "static" || build_method == "compose" {
+        let environment = super::decrypted_environment(state, application_id, "runtime")
+            .await
+            .map_err(|error| error.to_string())?;
+        if super::secret_providers::has_references(&environment) {
+            return Err("Vault references require a local image deployment".into());
+        }
+    }
     match source_type {
         "git" => {
             crate::deployment::git::run(

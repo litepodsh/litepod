@@ -33,6 +33,8 @@ pub const UPDATE_PROJECT: &str = "update_project";
 
 pub const DELETE_PROJECT: &str = "delete_project";
 
+pub const DELETE_APPLICATION: &str = "delete_application";
+
 pub const ADD_DOMAIN: &str = "add_domain";
 
 pub const UPDATE_DOMAIN: &str = "update_domain";
@@ -463,9 +465,9 @@ impl ActionTarget {
             | CREATE_FROM_TEMPLATE | DEPLOY_COMPOSE | DEPLOY_ZIP | DEPLOY_REPOSITORY => {
                 "/projects".into()
             }
-            // The application does not exist yet, so the environment it lands
-            // in is the closest page there is.
-            CREATE_APPLICATION => format!(
+            // The application does not exist yet (or is about to stop existing),
+            // so the environment it lands in is the closest page there is.
+            CREATE_APPLICATION | DELETE_APPLICATION => format!(
                 "/projects/{}/environments/{}",
                 self.project_id, self.environment_id
             ),

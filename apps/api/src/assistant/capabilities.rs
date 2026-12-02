@@ -22,6 +22,7 @@ pub const RESOURCES: &[&str] = &[
     "source_archive",
     "domains",
     "servers",
+    "usage",
     "git_providers",
     "repositories",
     "url",
@@ -51,6 +52,7 @@ pub const ACTIONS: &[&str] = &[
     "create_application",
     "update_project",
     "delete_project",
+    "delete_application",
     "deploy_static_site",
     "create_from_template",
     "deploy_compose",
@@ -87,8 +89,13 @@ pub fn mcp_direct(action: &str) -> bool {
 /// validation and permissions are unchanged. A `deploy_static_site` or `deploy_zip` whose
 /// files were not sent inline stay pending: there is nothing to apply until upload.
 pub fn mcp_auto_confirm(action: &str) -> bool {
-    action_allowed(action) && !mcp_direct(action)
+    action_allowed(action) && !mcp_direct(action) && !MCP_PERSON_CONFIRMS.contains(&action)
 }
+
+/// The `exec` actions that stay pending over MCP until a person confirms them in
+/// Litepod, whatever the agent's client already asked: deleting an application
+/// takes its data with it, so one tool call must never be enough.
+pub const MCP_PERSON_CONFIRMS: &[&str] = &["delete_application"];
 
 #[cfg(test)]
 mod tests {
@@ -119,8 +126,15 @@ mod tests {
     #[test]
     fn mcp_confirms_every_allowed_action_it_does_not_run_directly() {
         for action in ACTIONS {
-            assert_eq!(mcp_auto_confirm(action), !mcp_direct(action), "{action}");
+            assert_eq!(
+                mcp_auto_confirm(action),
+                !mcp_direct(action) && !MCP_PERSON_CONFIRMS.contains(action),
+                "{action}"
+            );
         }
+        assert!(action_allowed("delete_application"));
+        assert!(!mcp_auto_confirm("delete_application"));
+        assert!(!mcp_direct("delete_application"));
         assert!(!mcp_auto_confirm("run_shell"));
     }
 

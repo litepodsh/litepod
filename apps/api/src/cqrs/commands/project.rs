@@ -57,7 +57,7 @@ fn now_ms() -> i64 {
 
 /// Resolves an application's placement to exactly one of a single server or a
 /// server group. Both `None` and both `Some` are rejected.
-async fn resolve_placement(
+pub(crate) async fn resolve_placement(
     state: &SharedState,
     organization_id: &str,
     server_id: Option<&str>,

@@ -23,11 +23,14 @@ use crate::{
     state::state::SharedState,
 };
 
-const DEFAULT_IMAGE: &str = "docker.io/library/postgres:17.2";
+const DEFAULT_IMAGE: &str = "docker.io/library/postgres:19";
 const DEFAULT_DATABASE: &str = "postgres";
 const DEFAULT_USER: &str = "postgres";
 const SERVICE_NAME: &str = "postgres";
-const POSTGRES_DATA_PATH: &str = "/var/lib/postgresql/data";
+// postgres:18+ images keep the cluster in a versioned subdirectory of /var/lib/postgresql and
+// refuse to start with a volume on the old /var/lib/postgresql/data, which 17 and older use.
+const POSTGRES_DATA_PATH: &str = "/var/lib/postgresql";
+const LEGACY_POSTGRES_DATA_PATH: &str = "/var/lib/postgresql/data";
 
 #[derive(serde::Deserialize)]
 struct PersistedCompose {
@@ -122,9 +125,25 @@ fn generate_password() -> String {
     URL_SAFE_NO_PAD.encode(rand::rng().random::<[u8; 24]>())
 }
 
+/// Mount path for the image's major version; tags without one (`latest`, `alpine`) are 18+.
+fn data_path(image: &str) -> &'static str {
+    let reference = image.split('@').next().unwrap_or(image);
+    let major = reference
+        .rsplit_once(':')
+        .map(|(_, tag)| tag)
+        .filter(|tag| !tag.contains('/'))
+        .and_then(|tag| tag.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|digits| digits.parse::<u32>().ok());
+    match major {
+        Some(major) if major < 18 => LEGACY_POSTGRES_DATA_PATH,
+        _ => POSTGRES_DATA_PATH,
+    }
+}
+
 fn compose(image: &str, volume: &str, application_id: &str) -> String {
+    let data_path = data_path(image);
     format!(
-        "services:\n  {SERVICE_NAME}:\n    image: {image}\n    environment:\n      POSTGRES_DB: ${{POSTGRES_DB}}\n      POSTGRES_USER: ${{POSTGRES_USER}}\n      POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD}}\n    # By default this database is reachable only from apps linked to it in the\n    # same project. To reach it from another app in this litepod that is NOT\n    # linked (different project/environment), publish the port and connect via\n    # the server public IP or the podman host gateway. Uncomment:\n    #   ports:\n    #     - \"5432:5432\"\n    volumes:\n      - {volume}:{POSTGRES_DATA_PATH}\n{service_networks}volumes:\n  {volume}: {{}}\n{networks}",
+        "services:\n  {SERVICE_NAME}:\n    image: {image}\n    environment:\n      POSTGRES_DB: ${{POSTGRES_DB}}\n      POSTGRES_USER: ${{POSTGRES_USER}}\n      POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD}}\n    # By default this database is reachable only from apps linked to it in the\n    # same project. To reach it from another app in this litepod that is NOT\n    # linked (different project/environment), publish the port and connect via\n    # the server public IP or the podman host gateway. Uncomment:\n    #   ports:\n    #     - \"5432:5432\"\n    volumes:\n      - {volume}:{data_path}\n{service_networks}volumes:\n  {volume}: {{}}\n{networks}",
         service_networks = crate::templates::resource_service_networks(application_id),
         networks = crate::templates::resource_network_compose(application_id),
     )
@@ -140,7 +159,11 @@ fn persisted_compose(content: &str) -> Result<(String, String), AppError> {
     let volume = service
         .volumes
         .iter()
-        .find_map(|mount| mount.strip_suffix(&format!(":{POSTGRES_DATA_PATH}")))
+        .find_map(|mount| {
+            mount
+                .strip_suffix(&format!(":{LEGACY_POSTGRES_DATA_PATH}"))
+                .or_else(|| mount.strip_suffix(&format!(":{POSTGRES_DATA_PATH}")))
+        })
         .filter(|name| !name.is_empty())
         .ok_or_else(|| AppError::ValidationError("PostgreSQL data volume is missing".into()))?;
     Ok((service.image.clone(), volume.to_string()))
@@ -252,6 +275,7 @@ pub async fn resource_detail(
             })
         })
         .flatten();
+    let mount_path = data_path(&docker_image);
     Ok(PostgresResourceDetailDto {
         application,
         docker_image,
@@ -259,7 +283,7 @@ pub async fn resource_detail(
         database_user,
         volume: TemplateVolumeDto {
             name: volume_name,
-            mount_path: POSTGRES_DATA_PATH.into(),
+            mount_path: mount_path.into(),
             service: SERVICE_NAME.into(),
         },
         private_alias,
@@ -304,7 +328,7 @@ pub async fn update_resource(
 ) -> Result<PostgresResourceDetailDto, AppError> {
     let (
         application,
-        _,
+        current_image,
         volume_name,
         current_database_name,
         current_database_user,
@@ -323,6 +347,14 @@ pub async fn update_resource(
     if credentials_changed && deployment_state.status != "not_deployed" {
         return Err(AppError::ValidationError(
             "Database credentials can only be edited before the first PostgreSQL deployment".into(),
+        ));
+    }
+    // Moving across 18 would remount the volume at another path and start an empty cluster.
+    if deployment_state.status != "not_deployed"
+        && data_path(&current_image) != data_path(input.docker_image.trim())
+    {
+        return Err(AppError::ValidationError(
+            "PostgreSQL 18 and later store data in a different location and cannot read data from older major versions. Back up this database with pg_dump, create a new PostgreSQL resource with the new image, and restore the dump into it".into(),
         ));
     }
     let database_name = input.database_name.unwrap_or(current_database_name);
@@ -673,7 +705,7 @@ pub fn preview(
         ],
         volumes: vec![TemplateVolumeDto {
             name: volume_name,
-            mount_path: POSTGRES_DATA_PATH.into(),
+            mount_path: data_path(&image).into(),
             service: SERVICE_NAME.into(),
         }],
     })
@@ -839,8 +871,9 @@ mod tests {
         assert!(
             preview
                 .compose
-                .contains("image: docker.io/library/postgres:17.2")
+                .contains("image: docker.io/library/postgres:19")
         );
+        assert!(preview.compose.contains(":/var/lib/postgresql\n"));
         // The resource sits on a network of its own and never on the network
         // every application on the host shares.
         let network_key =
@@ -910,6 +943,7 @@ mod tests {
         .unwrap();
 
         assert!(preview.compose.contains("image: supabase/postgres:17.2.3"));
+        assert!(preview.compose.contains(":/var/lib/postgresql/data\n"));
         assert_eq!(
             preview.public_connection_string.as_deref(),
             Some("postgresql://postgres:pa%3Ass%2F%40word@db.example.com:25432/postgres")
@@ -919,5 +953,32 @@ mod tests {
                 .private_connection_string
                 .contains("store-prod-postgres-main-a3f91c-postgres:5432")
         );
+    }
+
+    #[test]
+    fn data_path_follows_the_image_major_and_reads_back_both_layouts() {
+        assert_eq!(
+            data_path("docker.io/library/postgres:17.12"),
+            LEGACY_POSTGRES_DATA_PATH
+        );
+        assert_eq!(data_path("postgres:16-alpine"), LEGACY_POSTGRES_DATA_PATH);
+        assert_eq!(data_path("postgres:18"), POSTGRES_DATA_PATH);
+        assert_eq!(data_path("postgres:19.0-trixie"), POSTGRES_DATA_PATH);
+        assert_eq!(data_path("postgres"), POSTGRES_DATA_PATH);
+        assert_eq!(data_path("postgres:alpine"), POSTGRES_DATA_PATH);
+        assert_eq!(
+            data_path("registry.local:5000/postgres"),
+            POSTGRES_DATA_PATH
+        );
+        assert_eq!(
+            data_path("postgres:17@sha256:abc"),
+            LEGACY_POSTGRES_DATA_PATH
+        );
+
+        let id = Uuid::now_v7().to_string();
+        for image in ["postgres:17.12", "postgres:19"] {
+            let (read_image, volume) = persisted_compose(&compose(image, "pg-data", &id)).unwrap();
+            assert_eq!((read_image.as_str(), volume.as_str()), (image, "pg-data"));
+        }
     }
 }

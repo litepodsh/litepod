@@ -34,7 +34,7 @@ use crate::{
         compose, containers, dashboard, database_backup, debug, deployments, git_providers,
         github_app, icons, invitations, maintenance, maintenance_site, mcp, notifications, oauth,
         onboarding, organization_apps, organizations, permissions, personal_access_tokens,
-        podman_console, projects, runtime, scheduled_tasks, security_events, server_groups,
+        podman_console, project_transfer, projects, runtime, scheduled_tasks, secret_providers, security_events, server_groups,
         servers, sessions, settings, system, templates, users, volume_backup, webhooks,
     },
     podman::terminal,
@@ -126,6 +126,8 @@ const METRICS_ALLOWED_PATHS: &[&str] = &["/api/v1/{*path}", "/deploy/{*path}", "
     sso::get_settings_handler,
     sso::set_enforcement_handler,
     projects::create_project_handler,
+    project_transfer::export_project_handler,
+    project_transfer::import_project_handler,
     projects::get_project_handler,
     projects::update_project_handler,
     projects::delete_project_handler,
@@ -577,6 +579,19 @@ pub fn create_router(state: SharedState) -> Router {
             post(notifications::test_unsaved_handler),
         )
         .route(
+            "/api/v1/organizations/{organization_id}/secret-providers",
+            get(secret_providers::list)
+                .post(secret_providers::create),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/secret-providers/{provider_id}",
+            delete(secret_providers::remove),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/secret-providers/test",
+            post(secret_providers::test),
+        )
+        .route(
             "/api/v1/organizations/{organization_id}/notifications/{provider_id}",
             put(notifications::update_handler).delete(notifications::delete_handler),
         )
@@ -655,6 +670,14 @@ pub fn create_router(state: SharedState) -> Router {
         .route(
             "/api/v1/organizations/{organization_id}/projects",
             get(projects::list_projects_handler).post(projects::create_project_handler),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/projects/import",
+            post(project_transfer::import_project_handler),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/export",
+            post(project_transfer::export_project_handler),
         )
         .route("/api/v1/organizations/{organization_id}/dashboard", get(dashboard::organization_dashboard_handler))
         .route(
