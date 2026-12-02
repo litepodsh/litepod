@@ -603,6 +603,50 @@ pub struct BuildServerDto {
     pub delivery: String,
 }
 
+/// Preview deployments of a Git application, one per open pull request.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PreviewSettingsDto {
+    pub enabled: bool,
+    /// Open pull requests past this many get no preview.
+    pub max_previews: i64,
+    /// Basic auth every preview sits behind; the password is never returned.
+    pub auth_username: Option<String>,
+    pub has_password: bool,
+    /// `NAME=••••••` lines layered over the application's variables in previews.
+    /// Values are write-only.
+    pub runtime_variables: String,
+    pub build_variables: String,
+    pub previews: Vec<PreviewDto>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PreviewDto {
+    /// The preview's own application id.
+    pub id: String,
+    /// Pull request number.
+    pub number: i64,
+    pub branch: String,
+    pub url: Option<String>,
+    pub status: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdatePreviewSettingsRequest {
+    pub enabled: bool,
+    pub max_previews: i64,
+    #[serde(default)]
+    pub auth_username: String,
+    /// Empty or absent keeps the stored password.
+    #[serde(default)]
+    pub auth_password: Option<String>,
+    /// `.env` content; a line still holding the mask keeps its stored value.
+    #[serde(default)]
+    pub runtime_variables: String,
+    #[serde(default)]
+    pub build_variables: String,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateBuildServerRequest {
     /// `None` or empty clears the build server, so the application builds where it runs.

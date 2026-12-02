@@ -254,8 +254,9 @@ pub async fn begin_manifest(
         "setup_url": format!("{public_url}/api/v1/github-app/install/callback"),
         "setup_on_update": true,
         "public": false,
-        "default_permissions": { "contents": "read", "metadata": "read" },
-        "default_events": ["push"],
+        // pull_requests:read + the pull_request event drive preview deployments.
+        "default_permissions": { "contents": "read", "metadata": "read", "pull_requests": "read" },
+        "default_events": ["push", "pull_request"],
     });
 
     let post_url = match organization {

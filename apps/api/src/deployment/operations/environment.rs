@@ -62,17 +62,26 @@ pub async fn environment(
             "Environment scope must be runtime or build".into(),
         ));
     }
-    if reveal {
-        return Ok(decrypted_environment(state, application_id, scope)
+    if reveal
+        && super::super::previews::parent(state, application_id)
             .await?
-            .into_iter()
-            .map(|(name, value)| EnvironmentVariableDto {
-                scope: scope.into(),
-                name,
-                value,
-                masked: false,
-            })
-            .collect());
+            .is_none()
+    {
+        return Ok(stored_environment(
+            state,
+            "application_environment_variables",
+            application_id,
+            scope,
+        )
+        .await?
+        .into_iter()
+        .map(|(name, value)| EnvironmentVariableDto {
+            scope: scope.into(),
+            name,
+            value,
+            masked: false,
+        })
+        .collect());
     }
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT name FROM application_environment_variables WHERE application_id = ?1 AND scope = ?2 ORDER BY name")
@@ -285,14 +294,32 @@ pub fn is_environment_name(name: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// Decrypted KEY=VALUE pairs for container creation.
+/// Decrypted KEY=VALUE pairs for container creation. A preview deployment also
+/// gets its parent's variables and the preview variables, read at deploy time.
 pub(crate) async fn decrypted_environment(
     state: &SharedState,
     application_id: &str,
     scope: &str,
 ) -> Result<Vec<(String, String)>, AppError> {
+    let own =
+        stored_environment(state, "application_environment_variables", application_id, scope)
+            .await?;
+    crate::deployment::previews::overlay(state, application_id, scope, own).await
+}
+
+/// Decrypted rows of `table` (`application_environment_variables` or
+/// `application_preview_variables`, same shape) for one application and scope.
+pub(crate) async fn stored_environment(
+    state: &SharedState,
+    table: &'static str,
+    application_id: &str,
+    scope: &str,
+) -> Result<Vec<(String, String)>, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let variable_rows = sqlx::query("SELECT name, encrypted_value FROM application_environment_variables WHERE application_id = ?1 AND scope = ?2 ORDER BY name")
+    let sql = format!(
+        "SELECT name, encrypted_value FROM {table} WHERE application_id = ?1 AND scope = ?2 ORDER BY name"
+    );
+    let variable_rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(application_id)
         .bind(scope)
         .fetch_all(&conn)

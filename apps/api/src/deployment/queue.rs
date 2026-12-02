@@ -528,6 +528,33 @@ pub async fn request_cancel(
     Ok(job)
 }
 
+/// Cancel queued and active work before removing a preview's runtime.
+pub(crate) async fn cancel_for_preview(
+    state: &SharedState,
+    application_id: &str,
+) -> Result<(), AppError> {
+    let conn = get_conn(state).await;
+    loop {
+        let jobs: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT id, cancel_requested FROM deployment_jobs WHERE application_id = ?1 AND status IN ('queued', 'building', 'deploying')",
+        )
+        .bind(application_id)
+        .fetch_all(&conn)
+        .await
+        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        for (job, cancel_requested) in jobs {
+            if !cancel_requested {
+                request_cancel(state, &job).await?;
+            }
+        }
+        // The worker still has to clean up the build before teardown can remove the runtime.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 pub async fn recover_interrupted(state: &SharedState) -> Result<(), AppError> {
     let conn = get_conn(state).await;
     sqlx::query("UPDATE deployment_jobs SET status = 'failed', finished_at = ?1, sanitized_error = 'Deployment was interrupted because the server restarted' WHERE status IN ('building', 'deploying')")
@@ -623,6 +650,16 @@ async fn execute_claimed(state: SharedState, job: DeploymentJobSnapshot) {
         .get(&job.id)
         .cloned()
         .unwrap_or_else(CancellationToken::new);
+    // A cancellation can be recorded between claiming the job and registering its token.
+    if matches!(
+        sqlx::query_scalar::<_, bool>("SELECT cancel_requested FROM deployment_jobs WHERE id = ?1")
+            .bind(&job.id)
+            .fetch_one(&conn)
+            .await,
+        Ok(true)
+    ) {
+        cancellation.cancel();
+    }
     // Boxed so every branch can be raced against cancellation and wrapped in
     // catch_unwind through one shared path below, instead of tripling the
     // panic-handling code across the git/compose/static branches.
@@ -810,6 +847,8 @@ async fn execute_claimed(state: SharedState, job: DeploymentJobSnapshot) {
     // per application, block every future deploy for it.
     let mut panicked = false;
     let result = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err("Deployment canceled by user".to_string()),
         outcome = AssertUnwindSafe(pipeline).catch_unwind() => match outcome {
             Ok(result) => result,
             Err(payload) => {
@@ -819,7 +858,6 @@ async fn execute_claimed(state: SharedState, job: DeploymentJobSnapshot) {
                 Err(format!("Deployment failed: internal error ({message})"))
             }
         },
-        _ = cancellation.cancelled() => Err("Deployment canceled by user".to_string()),
     };
     let (status, error) = match result {
         Ok(()) => ("succeeded", None),
