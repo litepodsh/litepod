@@ -1177,6 +1177,30 @@ pub async fn save_build_server_handler(
     .await?))
 }
 
+pub async fn get_move_handler(
+    State(state): State<SharedState>,
+    RequireApp(app, _): RequireApp<perm::AppRead>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(deployment::relocation::latest(
+        &state,
+        &app.application_id,
+    )
+    .await?))
+}
+
+/// Moves the application to another server; it runs in the background and
+/// `get_move_handler` reports its progress.
+pub async fn start_move_handler(
+    State(state): State<SharedState>,
+    RequireApp(app, _): RequireApp<perm::AppUpdate>,
+    Json(request): Json<deployment::relocation::MoveApplicationRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let started = deployment::relocation::start(&state, &app, &request).await?;
+    crate::handler::dashboard::invalidate_organization_dashboard(&state, &app.organization_id)
+        .await;
+    Ok(created(started))
+}
+
 pub async fn get_previews_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppRead>,

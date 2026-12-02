@@ -25,6 +25,7 @@ pub mod network_observability;
 pub mod operations;
 pub mod previews;
 pub mod queue;
+pub mod relocation;
 pub mod replicas;
 pub mod resource_networks;
 pub mod rollout;

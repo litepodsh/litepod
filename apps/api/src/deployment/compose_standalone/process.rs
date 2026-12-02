@@ -233,13 +233,57 @@ pub(super) async fn spawn_remote_compose(
     }
 }
 
+/// The project label each Compose provider puts on what it creates: podman-compose,
+/// and docker-compose, which `podman compose` runs instead when it is installed.
+const PROJECT_LABELS: [&str; 2] = ["io.podman.compose.project", "com.docker.compose.project"];
+
+/// `podman <kind> ls|ps` names (or ids) carrying either provider's project label.
+async fn project_resources(
+    runtime: &crate::servers::runtime::ServerRuntime,
+    command: &[&str],
+    format: &str,
+    project: &str,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for key in PROJECT_LABELS {
+        let mut args: Vec<std::ffi::OsString> = command.iter().map(Into::into).collect();
+        args.extend([
+            "--filter".into(),
+            format!("label={key}={project}").into(),
+            "--format".into(),
+            format.into(),
+        ]);
+        if let Ok(output) = runtime.podman(&args).await {
+            found.extend(
+                output
+                    .stdout
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !found.iter().any(|seen| seen == line))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    found
+}
+
+/// The project's containers, running or not, by name.
+pub(crate) async fn project_containers(
+    runtime: &crate::servers::runtime::ServerRuntime,
+    project: &str,
+) -> Vec<String> {
+    project_resources(runtime, &["ps", "--all"], "{{.Names}}", project).await
+}
+
 /// Best-effort forced teardown of one app's whole Compose project - its pod(s),
 /// every container still carrying the project label (including ones an earlier
 /// container-naming scheme orphaned inside the pod), and the project's private
 /// bridge network. Runs over `runtime`, so it reaches a remote host exactly as
 /// it does the local socket.
 ///
-/// Called only for a failed candidate or the old project after promotion.
+/// Called only for a failed candidate, the old project after promotion, or
+/// the source server's project once a move to another server succeeded.
 /// The explicit release project prevents a failed deployment from deleting
 /// the application's serving project.
 ///
@@ -250,82 +294,27 @@ pub(crate) async fn teardown_project(
     runtime: &crate::servers::runtime::ServerRuntime,
     project: &str,
 ) {
-    let label = format!("label=io.podman.compose.project={project}");
-
-    if let Ok(output) = runtime
-        .podman(&[
-            "pod".into(),
-            "ps".into(),
-            "--filter".into(),
-            label.clone().into(),
-            "--format".into(),
-            "{{.Name}}".into(),
-        ])
-        .await
-    {
-        for pod in output
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
-            let _ = runtime
-                .podman(&[
-                    "pod".into(),
-                    "rm".into(),
-                    "--force".into(),
-                    "--ignore".into(),
-                    pod.into(),
-                ])
-                .await;
-        }
+    for pod in project_resources(runtime, &["pod", "ps"], "{{.Name}}", project).await {
+        let _ = runtime
+            .podman(&[
+                "pod".into(),
+                "rm".into(),
+                "--force".into(),
+                "--ignore".into(),
+                pod.into(),
+            ])
+            .await;
     }
-
-    if let Ok(output) = runtime
-        .podman(&[
-            "ps".into(),
-            "--all".into(),
-            "--filter".into(),
-            label.into(),
-            "--format".into(),
-            "{{.ID}}".into(),
-        ])
-        .await
-    {
-        for id in output
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-        {
-            let _ = runtime
-                .podman(&["rm".into(), "--force".into(), "--ignore".into(), id.into()])
-                .await;
-        }
+    for id in project_resources(runtime, &["ps", "--all"], "{{.ID}}", project).await {
+        let _ = runtime
+            .podman(&["rm".into(), "--force".into(), "--ignore".into(), id.into()])
+            .await;
     }
-
-    if let Ok(output) = runtime
-        .podman(&[
-            "network".into(),
-            "ls".into(),
-            "--filter".into(),
-            format!("label=io.podman.compose.project={project}").into(),
-            "--format".into(),
-            "{{.Name}}".into(),
-        ])
-        .await
-    {
-        for network in output
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-        {
-            // No force: a network still serving another container must survive.
-            let _ = runtime
-                .podman(&["network".into(), "rm".into(), network.into()])
-                .await;
-        }
+    for network in project_resources(runtime, &["network", "ls"], "{{.Name}}", project).await {
+        // No force: a network still serving another container must survive.
+        let _ = runtime
+            .podman(&["network".into(), "rm".into(), network.into()])
+            .await;
     }
 }
 
