@@ -520,7 +520,8 @@ pub(crate) async fn load_payload_for_domain(
 ) -> Result<Option<BasicAuthPayload>, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let preview_of: Option<String> = sqlx::query_scalar(
-        "SELECT a.preview_of FROM application_domains d JOIN applications a ON a.id = d.application_id WHERE d.id = ?1",
+        "SELECT a.preview_of FROM application_domains d JOIN applications a ON a.id = d.application_id \
+         WHERE d.id = ?1 AND a.maintenance_for IS NULL",
     )
     .bind(domain_id)
     .fetch_optional(&conn)

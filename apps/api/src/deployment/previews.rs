@@ -663,7 +663,8 @@ pub async fn save(
     save_variables(state, application_id, "build", &request.build_variables).await?;
     if request.enabled {
         let domains: Vec<String> = sqlx::query_scalar(
-            "SELECT d.id FROM application_domains d JOIN applications a ON a.id = d.application_id WHERE a.preview_of = ?1",
+            "SELECT d.id FROM application_domains d JOIN applications a ON a.id = d.application_id \
+             WHERE a.preview_of = ?1 AND a.maintenance_for IS NULL",
         )
         .bind(application_id)
         .fetch_all(&conn)
