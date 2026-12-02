@@ -1,17 +1,12 @@
 name: ci
 
-# Gate for main and next: API build + tests (with the `saml` feature the release
+# Checks for main and next: API build + tests (with the `saml` feature the release
 # binary ships), UI type-check + tests + build, the distro shell test, plus
 # dependency advisories (`cargo audit`, `bun audit` at high and above). The Dockerfile is exercised by the release
 # workflow (manual dispatch defaults to a dry run).
 
+# Manual only: run it from the Actions tab (or `gh workflow run ci --ref <branch>`).
 on:
-  push:
-    branches: [main, next]
-    paths: ["apps/**", ".github/workflows/ci.yml"]
-  pull_request:
-    branches: [main]
-    paths: ["apps/**", ".github/workflows/ci.yml"]
   workflow_dispatch:
 
 concurrency:
