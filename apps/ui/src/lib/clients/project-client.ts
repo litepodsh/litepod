@@ -25,6 +25,9 @@ export type ApplicationDto = {
 	server: ServerSummaryDto | null;
 	/** `null` for a single-server application. */
 	server_group: ServerGroupSummaryDto | null;
+	/** Set on a preview deployment: the application it previews and its pull request. */
+	preview_of?: string | null;
+	preview_number?: number | null;
 	created_at: number;
 	updated_at: number;
 };
@@ -2909,6 +2912,64 @@ export async function saveBuildServer(
 ): Promise<BuildServerDto> {
 	const response = await api<BuildServerDto>(
 		deploymentPath(organizationId, projectId, environmentId, applicationId, 'source/build-server'),
+		{ method: 'PUT', body: JSON.stringify(input) },
+	);
+	return response.data!;
+}
+
+export type PreviewDto = {
+	/** The preview's own application id. */
+	id: string;
+	/** Pull request number. */
+	number: number;
+	branch: string;
+	url: string | null;
+	status: string | null;
+	created_at: number;
+};
+
+export type PreviewSettingsDto = {
+	enabled: boolean;
+	max_previews: number;
+	auth_username: string | null;
+	has_password: boolean;
+	/** `NAME=••••••` lines; values are write-only. */
+	runtime_variables: string;
+	build_variables: string;
+	previews: PreviewDto[];
+};
+
+export type UpdatePreviewSettingsInput = {
+	enabled: boolean;
+	max_previews: number;
+	auth_username: string;
+	/** Empty keeps the stored password. */
+	auth_password: string;
+	runtime_variables: string;
+	build_variables: string;
+};
+
+export async function getPreviews(
+	organizationId: string,
+	projectId: string,
+	environmentId: string,
+	applicationId: string,
+): Promise<PreviewSettingsDto> {
+	const response = await api<PreviewSettingsDto>(
+		deploymentPath(organizationId, projectId, environmentId, applicationId, 'previews'),
+	);
+	return response.data!;
+}
+
+export async function savePreviews(
+	organizationId: string,
+	projectId: string,
+	environmentId: string,
+	applicationId: string,
+	input: UpdatePreviewSettingsInput,
+): Promise<PreviewSettingsDto> {
+	const response = await api<PreviewSettingsDto>(
+		deploymentPath(organizationId, projectId, environmentId, applicationId, 'previews'),
 		{ method: 'PUT', body: JSON.stringify(input) },
 	);
 	return response.data!;

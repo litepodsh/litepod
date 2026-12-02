@@ -10,7 +10,7 @@ use crate::{
     state::state::SharedState,
 };
 
-pub(super) const MASK: &str = "••••••";
+pub(crate) const MASK: &str = "••••••";
 
 pub(super) const CONTAINER_PORT: i64 = 80;
 

@@ -463,6 +463,8 @@ pub async fn create_application_with_id(
         icon_url: None,
         server,
         server_group,
+        preview_of: None,
+        preview_number: None,
         created_at: timestamp,
         updated_at: timestamp,
     })
@@ -558,6 +560,8 @@ pub async fn update_application(
         icon_url,
         server,
         server_group,
+        preview_of: existing.preview_of,
+        preview_number: existing.preview_number,
         created_at: existing.created_at,
         updated_at,
     })
@@ -610,6 +614,14 @@ pub async fn delete_application(
     .map_err(AppError::DatabaseError)?
     .ok_or(AppError::ApplicationNotFound)?;
     crate::deployment::maintenance_companion::teardown(state, application_id).await;
+    let _previews = crate::deployment::previews::PREVIEW_LOCK.lock().await;
+    crate::deployment::previews::teardown_all(state, application_id).await?;
+    if crate::deployment::previews::parent(state, application_id)
+        .await?
+        .is_some()
+    {
+        crate::deployment::queue::cancel_for_preview(state, application_id).await?;
+    }
     crate::deployment::cleanup(state, application_id).await;
     project::delete_application(
         state,

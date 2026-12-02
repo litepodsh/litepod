@@ -12,6 +12,7 @@ mod identity;
 mod lifecycle;
 mod queue_ops;
 mod resources;
+pub(crate) use resources::MASK;
 
 #[cfg(test)]
 mod tests;

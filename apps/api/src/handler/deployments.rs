@@ -1177,6 +1177,38 @@ pub async fn save_build_server_handler(
     .await?))
 }
 
+pub async fn get_previews_handler(
+    State(state): State<SharedState>,
+    RequireApp(app, _): RequireApp<perm::AppRead>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(deployment::previews::get(&state, &app.application_id).await?))
+}
+
+pub async fn save_previews_handler(
+    State(state): State<SharedState>,
+    RequireApp(app, _): RequireApp<perm::AppUpdate>,
+    Json(request): Json<UpdatePreviewSettingsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let enabled = request.enabled;
+    let saved = deployment::previews::save(&state, &app.application_id, request).await?;
+    audit_log::record(
+        &state,
+        &app.organization_id,
+        &app.user,
+        "application.previews_updated",
+        Some("application"),
+        Some(&app.application_id),
+        Some(&app.application_name),
+        Some(&serde_json::json!({ "enabled": enabled }).to_string()),
+        None,
+        None,
+        None,
+    )
+    .await
+    .ok();
+    Ok(ok(saved))
+}
+
 pub async fn stop_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppDeploy>,

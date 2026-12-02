@@ -31,7 +31,7 @@ use crate::{
 /// Bcrypt cost factor. Caddy reads this back to verify the hash, so it must
 /// match what `bcrypt::hash` produced. Cost 12 ≈ 250ms on a single core — the
 /// same ballpark as `utils::security::hash_password` (Argon2id).
-const BCRYPT_COST: u32 = 12;
+pub(crate) const BCRYPT_COST: u32 = 12;
 
 const MIN_PASSWORD_LEN: usize = 8;
 const MAX_PASSWORD_LEN: usize = 256;
@@ -48,7 +48,7 @@ fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
-fn validate_username(username: &str) -> Result<(), AppError> {
+pub(crate) fn validate_username(username: &str) -> Result<(), AppError> {
     if username.is_empty()
         || username.len() > MAX_USERNAME_LEN
         || !username
@@ -62,7 +62,7 @@ fn validate_username(username: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn validate_password(password: &str) -> Result<(), AppError> {
+pub(crate) fn validate_password(password: &str) -> Result<(), AppError> {
     if password.len() < MIN_PASSWORD_LEN {
         return Err(AppError::ValidationError(format!(
             "Password must be at least {MIN_PASSWORD_LEN} characters"
@@ -519,6 +519,28 @@ pub(crate) async fn load_payload_for_domain(
     domain_id: &str,
 ) -> Result<Option<BasicAuthPayload>, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
+    let preview_of: Option<String> = sqlx::query_scalar(
+        "SELECT a.preview_of FROM application_domains d JOIN applications a ON a.id = d.application_id \
+         WHERE d.id = ?1 AND a.maintenance_for IS NULL",
+    )
+    .bind(domain_id)
+    .fetch_optional(&conn)
+    .await
+    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .flatten();
+    if let Some(parent_id) = preview_of {
+        let settings = super::previews::settings(state, &parent_id).await?;
+        let (Some(username), Some(hash)) = (settings.auth_username, settings.auth_password_hash)
+        else {
+            return Err(AppError::ValidationError(
+                "Preview domains require basic authentication".into(),
+            ));
+        };
+        return Ok(Some(BasicAuthPayload {
+            realm: "Preview".into(),
+            accounts: vec![(username, hash)],
+        }));
+    }
     let row = sqlx::query(
         "SELECT ab.enabled, ab.realm \
          FROM application_basic_auth ab \

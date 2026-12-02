@@ -43,6 +43,7 @@
 	import ApplicationAdvancedTab from '#lib/components/projects/application-advanced-tab.svelte';
 	import ApplicationBootPolicyCard from '#lib/components/projects/application-boot-policy-card.svelte';
 	import ApplicationBuildServerCard from '#lib/components/projects/application-build-server-card.svelte';
+	import ApplicationPreviewsCard from '#lib/components/projects/application-previews-card.svelte';
 	import ApplicationMaintenanceCard from '#lib/components/projects/application-maintenance-card.svelte';
 	import ApplicationErrorPageCard from '#lib/components/projects/application-error-page-card.svelte';
 	import DatabaseBackupTab from '#lib/components/projects/database-backup-tab.svelte';
@@ -1663,6 +1664,7 @@
 				await refreshDomainMarkers();
 			} else buildEnvironmentContent = saved;
 			toast.success('Environment saved');
+			return saved;
 		} catch (caught) {
 			toast.error(caught instanceof Error ? caught.message : 'Could not save environment');
 			throw caught;
@@ -2374,6 +2376,13 @@
 					{applicationId}
 					onApplied={() => refreshTab(activeTab)} />
 			{/if}
+			{#if application.preview_number}
+				<p class="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm">
+					<span class="font-medium"
+						>{t('projects.previews.badge', { number: application.preview_number })}</span>
+					· {t('projects.previews.banner', { number: application.preview_number })}
+				</p>
+			{/if}
 			<div class="mt-2 min-w-0 max-w-full">
 				<!-- Containers stays mounted while loading: a shorter skeleton collapses the page and moves the scroll. -->
 				{#if refreshingTab && !['general', 'deployment', 'containers'].includes(activeTab)}
@@ -2591,6 +2600,20 @@
 									environmentId: environment.id,
 								})} />
 						</div>
+						{#if !application.preview_of}
+							<div class="mt-6">
+								<ApplicationPreviewsCard
+									{organizationId}
+									{projectId}
+									environmentId={environment.id}
+									{applicationId}
+									deployType={source.deploy_type}
+									canWrite={allowed('app.update', {
+										projectId,
+										environmentId: environment.id,
+									})} />
+							</div>
+						{/if}
 					{/if}
 				{:else if activeTab === 'advanced' && application.template_kind === 'postgres'}
 					<PostgresResourceDetail
@@ -2836,7 +2859,7 @@
 						buildContent={buildEnvironmentContent}
 						{busy}
 						onSave={saveEnvironment}
-						onReveal={revealEnvironment}
+						onReveal={application.preview_of ? undefined : revealEnvironment}
 						{domainMarkers} />{:else if activeTab === 'containers'}<div class="flex flex-col gap-6">
 						<ApplicationContainersTab
 							{containerStatus}

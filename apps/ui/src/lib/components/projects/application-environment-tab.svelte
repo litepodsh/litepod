@@ -116,8 +116,8 @@
 		busy?: boolean;
 		/** `{{url}}`-style markers in the runtime scope and their current addresses. */
 		domainMarkers?: DomainMarkersDto | null;
-		onSave: (scope: Scope, value: string) => Promise<void>;
-		onReveal: (scope: Scope) => Promise<string>;
+		onSave: (scope: Scope, value: string) => Promise<string | undefined>;
+		onReveal?: (scope: Scope) => Promise<string>;
 	} = $props();
 	let element = $state<HTMLDivElement | null>(null);
 	let editor = $state<Editor | null>(null);
@@ -425,6 +425,11 @@
 	}
 
 	async function loadRevealedContent(nextEditing: boolean) {
+		if (!onReveal) {
+			editing = nextEditing;
+			syncPresentation();
+			return;
+		}
 		const requestedScope = scope;
 		const request = ++revealRequest;
 		revealing = true;
@@ -475,15 +480,18 @@
 		const savedScope = scope;
 		const value = editorValue();
 		saving = true;
+		let savedContent: string;
 		try {
-			await onSave(savedScope, value);
+			const masked = await onSave(savedScope, value);
+			if (masked === undefined) return;
+			savedContent = onReveal ? value : masked;
 		} catch {
 			return;
 		} finally {
 			saving = false;
 		}
-		if (savedScope === 'runtime') savedRuntimeContent = value;
-		else savedBuildContent = value;
+		if (savedScope === 'runtime') savedRuntimeContent = savedContent;
+		else savedBuildContent = savedContent;
 		if (scope !== savedScope) return;
 		editing = false;
 		revealed = false;
@@ -582,19 +590,21 @@
 						{t('projects.application_env_tab.save_scope', { scope })}
 					</Button>
 				{:else}
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={operationBusy}
-						onclick={() => (revealed ? hideValues() : loadRevealedContent(false))}
-						aria-label={revealed
-							? t('projects.application_env_tab.hide_scope_aria', { scope })
-							: t('projects.application_env_tab.reveal_scope_aria', { scope })}>
-						{#if revealed}<EyeOffIcon class="size-4" />{:else}<EyeIcon class="size-4" />{/if}
-						{revealed
-							? t('projects.application_env_tab.hide_values')
-							: t('projects.application_env_tab.reveal_values')}
-					</Button>
+					{#if onReveal}
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={operationBusy}
+							onclick={() => (revealed ? hideValues() : loadRevealedContent(false))}
+							aria-label={revealed
+								? t('projects.application_env_tab.hide_scope_aria', { scope })
+								: t('projects.application_env_tab.reveal_scope_aria', { scope })}>
+							{#if revealed}<EyeOffIcon class="size-4" />{:else}<EyeIcon class="size-4" />{/if}
+							{revealed
+								? t('projects.application_env_tab.hide_values')
+								: t('projects.application_env_tab.reveal_values')}
+						</Button>
+					{/if}
 					<Button
 						size="sm"
 						disabled={operationBusy}

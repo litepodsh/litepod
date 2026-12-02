@@ -36,6 +36,8 @@ pub struct ApplicationRow {
     pub icon_url: Option<String>,
     pub server_id: Option<String>,
     pub server_group_id: Option<String>,
+    pub preview_of: Option<String>,
+    pub preview_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -44,7 +46,7 @@ const PROJECT_COLUMNS: &str =
     "id, organization_id, name, description, created_at, updated_at, icon_url";
 const QUALIFIED_ENVIRONMENT_COLUMNS: &str =
     "e.id, e.project_id, e.name, e.description, e.is_production, e.created_at, e.updated_at";
-const QUALIFIED_APPLICATION_COLUMNS: &str = "a.id, a.environment_id, a.name, a.description, a.template_kind, a.catalog_template_id, a.catalog_icon_url, a.server_id, a.created_at, a.updated_at, a.icon_url, a.server_group_id";
+const QUALIFIED_APPLICATION_COLUMNS: &str = "a.id, a.environment_id, a.name, a.description, a.template_kind, a.catalog_template_id, a.catalog_icon_url, a.server_id, a.created_at, a.updated_at, a.icon_url, a.server_group_id, a.preview_of, a.preview_number";
 
 fn project_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ProjectRow, String> {
     Ok(ProjectRow {
@@ -87,6 +89,8 @@ fn application_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ApplicationRow,
         updated_at: row.try_get(9).map_err(|error| error.to_string())?,
         icon_url: row.try_get(10).map_err(|error| error.to_string())?,
         server_group_id: row.try_get(11).map_err(|error| error.to_string())?,
+        preview_of: row.try_get(12).map_err(|error| error.to_string())?,
+        preview_number: row.try_get(13).map_err(|error| error.to_string())?,
     })
 }
 
