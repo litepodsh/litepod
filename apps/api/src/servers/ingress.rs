@@ -68,10 +68,12 @@ async fn relay_endpoint(
 ) -> Result<RelayEndpoint, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let existing = sqlx::query(
-        "SELECT server_id, relay_port FROM application_relay_endpoints WHERE application_id = ?1 AND container_port = ?2",
+        // Per server: a move holds the source's tunnel until the target serves.
+        "SELECT server_id, relay_port FROM application_relay_endpoints WHERE application_id = ?1 AND container_port = ?2 AND server_id = ?3",
     )
     .bind(application_id)
     .bind(container_port as i64)
+    .bind(server_id)
     .fetch_optional(&conn)
     .await
     .map_err(|error| AppError::DatabaseError(error.to_string()))?;
@@ -250,7 +252,7 @@ fn loopback_publisher(listing: &str, host_port: u16) -> Option<(String, u16)> {
     })
 }
 
-async fn remove_relay(relay_port: u16) {
+pub(crate) async fn remove_relay(relay_port: u16) {
     let mut relays = RELAYS.lock().await;
     if let Some(live) = relays.remove(&relay_port) {
         live.relay.stop().await;
