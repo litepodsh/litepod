@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import ApplicationTasksTab from './application-tasks-tab.svelte';
 
@@ -47,7 +47,11 @@ vi.mock('#lib/utils/load-monaco.js', () => ({
 }));
 vi.mock('#lib/utils/lazy-nerd-font.js', () => ({ loadNerdFont: () => Promise.resolve() }));
 
-afterEach(cleanup);
+afterEach(async () => {
+	cleanup();
+	// The dialog restores body scrolling asynchronously after unmounting.
+	await waitFor(() => expect(document.body.style.overflow).not.toBe('hidden'));
+});
 
 const props = {
 	organizationId: 'org',

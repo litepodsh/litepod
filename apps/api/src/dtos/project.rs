@@ -41,6 +41,9 @@ pub struct ApplicationDto {
     pub icon_url: Option<String>,
     pub server: Option<ServerSummaryDto>,
     pub server_group: Option<ServerGroupSummaryDto>,
+    /// Set on a preview deployment: the application it previews, and its pull request.
+    pub preview_of: Option<String>,
+    pub preview_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -198,7 +198,7 @@ async fn trigger_push_deploys(
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query(
         "SELECT a.id, a.watch_paths FROM applications a \
-         WHERE a.git_provider_id = ?1 AND a.auto_deploy = 1 AND a.deploy_type = 'git' AND a.git_branch = ?2 AND a.maintenance_for IS NULL \
+         WHERE a.git_provider_id = ?1 AND a.auto_deploy = 1 AND a.deploy_type = 'git' AND a.git_branch = ?2 AND a.maintenance_for IS NULL AND a.preview_of IS NULL \
            AND (a.git_repo_full_name = ?3 OR lower(a.git_url) LIKE '%/' || lower(?3) || '.git')",
     )
     .bind(provider_id)
@@ -271,6 +271,74 @@ async fn trigger_push_deploys(
     Ok(triggered)
 }
 
+/// Normalizes a `pull_request` payload. GitHub and Gitea/Forgejo send the same
+/// shape; only the "new commits" action is spelled differently. `None` for an
+/// action that changes nothing a preview cares about (edited, labeled, ...).
+fn pull_request_event(payload: &serde_json::Value) -> Option<crate::deployment::previews::PullRequestEvent> {
+    let open = match payload.get("action")?.as_str()? {
+        "opened" | "reopened" | "synchronize" | "synchronized" => true,
+        "closed" => false,
+        _ => return None,
+    };
+    let pull = payload.get("pull_request")?;
+    let text = |value: Option<&serde_json::Value>| value.and_then(|v| v.as_str()).map(String::from);
+    let repo_full_name = text(payload.get("repository").and_then(|r| r.get("full_name")))?;
+    let head_repo = text(pull.get("head").and_then(|h| h.get("repo")).and_then(|r| r.get("full_name")));
+    Some(crate::deployment::previews::PullRequestEvent {
+        from_fork: head_repo.as_deref() != Some(repo_full_name.as_str()),
+        base_branch: text(pull.get("base").and_then(|b| b.get("ref")))?,
+        head_branch: text(pull.get("head").and_then(|h| h.get("ref")))?,
+        number: payload.get("number").and_then(|v| v.as_i64())?,
+        repo_full_name,
+        open,
+    })
+}
+
+/// A `pull_request` delivery: creates, redeploys or tears down previews.
+async fn handle_pull_request(
+    state: &SharedState,
+    provider_id: &str,
+    event: &str,
+    delivery_id: &str,
+    body: &Bytes,
+) -> Result<axum::Json<serde_json::Value>, AppError> {
+    let payload: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|_| AppError::ValidationError("Malformed webhook payload".into()))?;
+    let Some(pull_request) = pull_request_event(&payload) else {
+        return Ok(axum::Json(serde_json::json!({ "ignored": "pull_request action" })));
+    };
+    let git_ref = format!("refs/heads/{}", pull_request.head_branch);
+    if !record_delivery(
+        state,
+        provider_id,
+        delivery_id,
+        event,
+        Some(&pull_request.repo_full_name),
+        Some(&git_ref),
+        None,
+        "received",
+        None,
+    )
+    .await
+    {
+        return Ok(axum::Json(serde_json::json!({ "duplicate": true })));
+    }
+    let number = pull_request.number;
+    let matched = crate::deployment::previews::on_pull_request(state, provider_id, pull_request).await?;
+    tracing::info!(%provider_id, number, %matched, "webhook: pull request handled");
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let _ = sqlx::query(
+        "UPDATE webhook_deliveries SET result = ?1, detail = ?2 WHERE git_provider_id = ?3 AND delivery_id = ?4",
+    )
+    .bind(if matched > 0 { "triggered" } else { "no_match" })
+    .bind(format!("preview pull_request=#{number} applications={matched}"))
+    .bind(provider_id)
+    .bind(delivery_id)
+    .execute(&conn)
+    .await;
+    Ok(axum::Json(serde_json::json!({ "previews": matched })))
+}
+
 /// Unified git webhook entry point. Dispatches to the right signature scheme based on the
 /// provider's `provider_type`, then parses the push event and enqueues every matching app.
 pub async fn git_webhook_handler(
@@ -328,6 +396,9 @@ async fn handle_github(
     tracing::info!(%provider_id, %event, %delivery_id, "webhook: github event received");
     if event == "ping" {
         return Ok(axum::Json(serde_json::json!({ "pong": true })));
+    }
+    if event == "pull_request" {
+        return handle_pull_request(state, provider_id, &event, &delivery_id, body).await;
     }
     if event != "push" {
         tracing::info!(%provider_id, %event, %delivery_id, "webhook: ignoring non-push event");
@@ -618,6 +689,9 @@ async fn handle_gitea(
             serde_json::json!({ "ignored": "missing event" }),
         ));
     }
+    if event == "pull_request" {
+        return handle_pull_request(state, provider_id, &event, &delivery_id, body).await;
+    }
     if event != "push" {
         tracing::info!(%provider_id, %event, %delivery_id, "webhook: ignoring non-push event");
         return Ok(axum::Json(serde_json::json!({ "ignored": event })));
@@ -756,6 +830,30 @@ pub async fn assistant_download_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pull_request_payloads_are_normalized() {
+        let payload = |action: &str, head_repo: &str| {
+            serde_json::json!({
+                "action": action,
+                "number": 12,
+                "repository": { "full_name": "team/web" },
+                "pull_request": {
+                    "head": { "ref": "feature", "repo": { "full_name": head_repo } },
+                    "base": { "ref": "main" },
+                },
+            })
+        };
+        let opened = pull_request_event(&payload("synchronized", "team/web")).unwrap();
+        assert!(opened.open && !opened.from_fork);
+        assert_eq!(
+            (opened.number, opened.head_branch.as_str(), opened.base_branch.as_str()),
+            (12, "feature", "main")
+        );
+        assert!(!pull_request_event(&payload("closed", "team/web")).unwrap().open);
+        assert!(pull_request_event(&payload("opened", "someone/web")).unwrap().from_fork);
+        assert!(pull_request_event(&payload("labeled", "team/web")).is_none());
+    }
 
     #[tokio::test]
     async fn a_source_download_link_works_once() {

@@ -376,6 +376,23 @@ pub async fn validate_host_dns(
     Ok(crate::deployment::dns_validation::validate(&host, &targets).await)
 }
 
+async fn reject_unproxied_preview(
+    state: &SharedState,
+    application_id: &str,
+    host: &str,
+) -> Result<(), AppError> {
+    if is_local(host)
+        && super::super::previews::parent(state, application_id)
+            .await?
+            .is_some()
+    {
+        return Err(AppError::ValidationError(
+            "Preview domains must use Caddy so they can require basic authentication".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn create(
     state: &SharedState,
     application_id: &str,
@@ -409,6 +426,7 @@ async fn create_with_origin_locked(
     let path = normalize_path(request.path.as_deref())?;
     let mut https = request.https.unwrap_or(false);
     validate(state, &host, request.port, https)?;
+    reject_unproxied_preview(state, application_id, &host).await?;
     let server_id = resolve_domain_server(state, application_id, request.server_id.clone()).await?;
     let effective_server_id =
         effective_domain_server(state, application_id, server_id.clone()).await?;
@@ -521,6 +539,7 @@ pub async fn update(
     };
     let mut https = request.https.unwrap_or(current.https);
     validate(state, &host, port, https)?;
+    reject_unproxied_preview(state, application_id, &host).await?;
     // A pin omitted on update keeps the existing pin; an explicit one is validated.
     let server_id = match request.server_id.clone() {
         Some(_) => resolve_domain_server(state, application_id, request.server_id).await?,
@@ -824,7 +843,10 @@ pub async fn needs_default_domain(
 /// Whether the application deploys to a server group instead of a single
 /// server. Group apps have no `applications.server_id` and are the only ones
 /// that require an explicit per-server domain pin.
-async fn targets_server_group(state: &SharedState, application_id: &str) -> Result<bool, AppError> {
+pub(crate) async fn targets_server_group(
+    state: &SharedState,
+    application_id: &str,
+) -> Result<bool, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query("SELECT server_group_id FROM applications WHERE id = ?1")
         .bind(application_id)
