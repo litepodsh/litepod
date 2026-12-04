@@ -143,6 +143,73 @@ pub async fn delete_recovery_codes(state: &SharedState, user_id: &str) -> Result
     Ok(())
 }
 
+/// A stored passkey: (id, name, credential JSON, created_at, last_used_at).
+pub type PasskeyRow = (String, String, String, String, Option<String>);
+
+/// The user's passkeys, oldest first.
+pub async fn list_passkeys(state: &SharedState, user_id: &str) -> Result<Vec<PasskeyRow>, String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query_as(
+        "SELECT id, name, credential, created_at, last_used_at FROM passkeys WHERE user_id = ?1 ORDER BY created_at, id",
+    )
+    .bind(user_id)
+    .fetch_all(&conn)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub async fn insert_passkey(
+    state: &SharedState,
+    id: &str,
+    user_id: &str,
+    name: &str,
+    credential: &str,
+) -> Result<(), String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query("INSERT INTO passkeys (id, user_id, name, credential) VALUES (?1, ?2, ?3, ?4)")
+        .bind(id)
+        .bind(user_id)
+        .bind(name)
+        .bind(credential)
+        .execute(&conn)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Store the credential after a login (its signature counter moved) and stamp its use.
+pub async fn touch_passkey(
+    state: &SharedState,
+    id: &str,
+    user_id: &str,
+    credential: &str,
+) -> Result<(), String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query(
+        "UPDATE passkeys SET credential = ?1, last_used_at = datetime('now') WHERE id = ?2 AND user_id = ?3",
+    )
+    .bind(credential)
+    .bind(id)
+    .bind(user_id)
+    .execute(&conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// `true` when the passkey existed and belonged to the user.
+pub async fn delete_passkey(state: &SharedState, id: &str, user_id: &str) -> Result<bool, String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let affected = sqlx::query("DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2")
+        .bind(id)
+        .bind(user_id)
+        .execute(&conn)
+        .await
+        .map_err(|e| e.to_string())?
+        .rows_affected();
+    Ok(affected > 0)
+}
+
 /// List all sessions for a user (most recent first).
 /// Returns (id, token, created_at, expires_at, user_agent).
 pub async fn list_sessions(

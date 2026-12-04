@@ -56,6 +56,8 @@ const METRICS_ALLOWED_PATHS: &[&str] = &["/api/v1/{*path}", "/deploy/{*path}", "
     auth::invited_register_handler,
     auth::login_handler,
     auth::login_totp_handler,
+    auth::login_passkey_options_handler,
+    auth::login_passkey_handler,
     auth::password_reset_request_handler,
     auth::password_reset_confirm_handler,
     auth::logout_handler,
@@ -165,6 +167,10 @@ const METRICS_ALLOWED_PATHS: &[&str] = &["/api/v1/{*path}", "/deploy/{*path}", "
     account::totp_verify_handler,
     account::totp_disable_handler,
     account::regenerate_codes_handler,
+    account::list_passkeys_handler,
+    account::passkey_options_handler,
+    account::register_passkey_handler,
+    account::delete_passkey_handler,
     account::get_sessions_handler,
     account::delete_session_handler,
     account::delete_other_sessions_handler,
@@ -294,6 +300,12 @@ pub fn create_router(state: SharedState) -> Router {
         // session yet; the single-use challenge token issued by `/auth/login` is
         // the authorization, and it caps its own wrong-code attempts.
         .route("/api/v1/auth/login/totp", post(auth::login_totp_handler))
+        // Same challenge token, a passkey instead of a code.
+        .route(
+            "/api/v1/auth/login/passkey/options",
+            post(auth::login_passkey_options_handler),
+        )
+        .route("/api/v1/auth/login/passkey", post(auth::login_passkey_handler))
         .route(
             "/api/v1/auth/password-reset/request",
             post(auth::password_reset_request_handler),
@@ -1326,6 +1338,18 @@ pub fn create_router(state: SharedState) -> Router {
         .route(
             "/api/v1/account/recovery-codes",
             post(account::regenerate_codes_handler),
+        )
+        .route(
+            "/api/v1/account/passkeys",
+            get(account::list_passkeys_handler).post(account::register_passkey_handler),
+        )
+        .route(
+            "/api/v1/account/passkeys/options",
+            post(account::passkey_options_handler),
+        )
+        .route(
+            "/api/v1/account/passkeys/{id}",
+            delete(account::delete_passkey_handler),
         )
         .route(
             "/api/v1/account/sessions",

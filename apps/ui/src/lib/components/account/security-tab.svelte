@@ -17,8 +17,16 @@
 		verifyTotp,
 		disableTotp,
 		regenerateCodes,
+		listPasskeys,
+		addPasskey,
+		deletePasskey,
 	} from '#lib/clients/account-client.js';
-	import type { AccountProfile, TotpSetupResponse } from '#lib/clients/account-client.js';
+	import type {
+		AccountProfile,
+		PasskeyDto,
+		TotpSetupResponse,
+	} from '#lib/clients/account-client.js';
+	import { passkeysSupported } from '#lib/utils/passkey.js';
 	import QRCode from 'qrcode';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -56,9 +64,57 @@
 	let regenCode = $state('');
 	let regenerating = $state(false);
 
+	// Passkeys
+	let passkeys = $state<PasskeyDto[]>([]);
+	let passkeyDialogOpen = $state(false);
+	let passkeyCode = $state('');
+	let passkeyName = $state('');
+	let addingPasskey = $state(false);
+	const canUsePasskeys = passkeysSupported();
+
 	onMount(async () => {
-		await refreshProfile();
+		await Promise.all([refreshProfile(), refreshPasskeys()]);
 	});
+
+	async function refreshPasskeys() {
+		try {
+			passkeys = await listPasskeys();
+		} catch {
+			// silent: the section just stays empty
+		}
+	}
+
+	async function handleAddPasskey() {
+		if (!passkeyName.trim() || passkeyCode.length < 6) return;
+		addingPasskey = true;
+		try {
+			await addPasskey(passkeyCode, passkeyName.trim());
+			toast.success(t('account.passkeys.added'));
+			passkeyDialogOpen = false;
+			passkeyCode = '';
+			passkeyName = '';
+			await refreshPasskeys();
+		} catch (err) {
+			toastError(err, t('account.passkeys.add_failed'));
+		} finally {
+			addingPasskey = false;
+		}
+	}
+
+	async function handleRemovePasskey(id: string) {
+		try {
+			await deletePasskey(id);
+			toast.success(t('account.passkeys.removed'));
+			await refreshPasskeys();
+		} catch (err) {
+			toastError(err, t('account.passkeys.remove_failed'));
+		}
+	}
+
+	/** SQLite stores UTC without a zone marker. */
+	function formatDate(value: string) {
+		return new Date(value.replace(' ', 'T') + 'Z').toLocaleDateString();
+	}
 
 	async function refreshProfile() {
 		try {
@@ -276,7 +332,100 @@
 			</div>
 		</SettingsSection>
 	{/if}
+
+	{#if setupState === 'enabled' || passkeys.length > 0}
+		<SettingsSection
+			title={t('account.passkeys.title')}
+			description={t('account.passkeys.description')}>
+			<div class="flex flex-col gap-3">
+				{#if setupState !== 'enabled'}
+					<p class="text-muted-foreground">{t('account.passkeys.inactive')}</p>
+				{:else if !canUsePasskeys}
+					<p class="text-muted-foreground">{t('account.passkeys.unsupported')}</p>
+				{/if}
+				{#if passkeys.length === 0}
+					<p class="text-muted-foreground">{t('account.passkeys.empty')}</p>
+				{/if}
+				{#each passkeys as passkey (passkey.id)}
+					<div
+						class="flex flex-col gap-3 rounded-[10px] border border-foreground/9 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+						<div class="min-w-0">
+							<p class="truncate font-medium">{passkey.name}</p>
+							<p class="text-muted-foreground text-sm">
+								{t('account.passkeys.created', { date: formatDate(passkey.created_at) })}
+								{#if passkey.last_used_at}
+									· {t('account.passkeys.last_used', { date: formatDate(passkey.last_used_at) })}
+								{/if}
+							</p>
+						</div>
+						<Button
+							variant="outline"
+							size="sm"
+							class="shrink-0 self-start sm:self-auto"
+							onclick={() => handleRemovePasskey(passkey.id)}>
+							{t('account.passkeys.remove')}
+						</Button>
+					</div>
+				{/each}
+				{#if setupState === 'enabled' && canUsePasskeys}
+					<div>
+						<Button variant="outline" onclick={() => (passkeyDialogOpen = true)}>
+							{t('account.passkeys.add')}
+						</Button>
+					</div>
+				{/if}
+			</div>
+		</SettingsSection>
+	{/if}
 {/if}
+
+<!-- Add passkey dialog -->
+<Dialog.Root bind:open={passkeyDialogOpen}>
+	<Dialog.DialogContent>
+		<Dialog.DialogHeader>
+			<Dialog.DialogTitle>{t('account.passkeys.add_title')}</Dialog.DialogTitle>
+			<Dialog.DialogDescription>{t('account.passkeys.add_description')}</Dialog.DialogDescription>
+		</Dialog.DialogHeader>
+		<form
+			class="grid gap-4 py-4"
+			id="add-passkey-form"
+			onsubmit={(event) => {
+				event.preventDefault();
+				handleAddPasskey();
+			}}>
+			<div class="grid gap-2">
+				<Label for="passkey-name">{t('account.passkeys.name')}</Label>
+				<Input
+					id="passkey-name"
+					maxlength={64}
+					bind:value={passkeyName}
+					placeholder={t('account.passkeys.name_placeholder')} />
+			</div>
+			<div class="grid gap-2">
+				<Label for="passkey-code">{t('account.security.totp_code')}</Label>
+				<Input
+					id="passkey-code"
+					name="totp"
+					autocomplete="one-time-code"
+					inputmode="numeric"
+					bind:value={passkeyCode}
+					placeholder="000000"
+					maxlength={6}
+					class="w-32 font-mono text-lg tracking-[0.3em]" />
+			</div>
+		</form>
+		<Dialog.DialogFooter>
+			<Button variant="outline" onclick={() => (passkeyDialogOpen = false)}
+				>{t('account.common.cancel')}</Button>
+			<Button
+				type="submit"
+				form="add-passkey-form"
+				disabled={addingPasskey || !passkeyName.trim() || passkeyCode.length < 6}>
+				{addingPasskey ? t('account.passkeys.adding') : t('account.passkeys.add')}
+			</Button>
+		</Dialog.DialogFooter>
+	</Dialog.DialogContent>
+</Dialog.Root>
 
 <!-- Disable TOTP dialog -->
 <Dialog.Root bind:open={disableDialogOpen}>

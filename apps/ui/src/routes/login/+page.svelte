@@ -15,10 +15,13 @@
 	import EyeIcon from '@lucide/svelte/icons/eye';
 	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
+	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import { passkeysSupported } from '#lib/utils/passkey.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		login,
 		completeTotpLogin,
+		completePasskeyLogin,
 		isTotpChallenge,
 		checkSetup,
 		getRegistrationStatus,
@@ -65,6 +68,8 @@
 	let totpInput = $state<HTMLInputElement | null>(null);
 	// Plain (non-reactive): a complete code auto-submits only once per challenge; retries go through the button.
 	let totpAutoSubmitted = false;
+	// The account has a passkey and this browser can use one: offer it beside the code.
+	let passkeyOffered = $state(false);
 
 	onMount(async () => {
 		// The SSO callback lands here with the reason when sign-in failed.
@@ -143,6 +148,7 @@
 			if (isTotpChallenge(result)) {
 				totpChallenge = result.challenge_token;
 				totpAutoSubmitted = false;
+				passkeyOffered = result.passkey_available && passkeysSupported();
 				error = '';
 				// The code may already be on the clipboard from the authenticator app.
 				detectClipboardCode();
@@ -195,6 +201,30 @@
 			loading = false;
 			// Re-focus only after the input is re-enabled so a failed code can be
 			// retyped immediately. On the 401 path the form unmounts and this no-ops.
+			await tick();
+			totpInput?.focus();
+		}
+	}
+
+	async function submitPasskey() {
+		if (!totpChallenge || loading) return;
+		error = '';
+		loading = true;
+		try {
+			await completePasskeyLogin(totpChallenge);
+			afterLogin();
+		} catch (err) {
+			// The challenge is still good for a code unless it expired (401).
+			if (err instanceof ApiError && err.status === 401) {
+				totpChallenge = null;
+				totpCode = '';
+				password = '';
+				error = t('auth.login.too_long');
+			} else {
+				error = t('auth.login.passkey_failed');
+			}
+		} finally {
+			loading = false;
 			await tick();
 			totpInput?.focus();
 		}
@@ -348,6 +378,23 @@
 								{loading ? t('auth.login.verifying') : t('auth.login.verify')}
 							</Button>
 						</Field>
+
+						{#if passkeyOffered}
+							<FieldSeparator class="*:data-[slot=field-separator-content]:bg-background">
+								{t('auth.login.or')}
+							</FieldSeparator>
+							<Field>
+								<Button
+									type="button"
+									variant="outline"
+									class="w-full rounded-sm"
+									disabled={loading}
+									onclick={submitPasskey}>
+									<KeyRoundIcon />
+									{t('auth.login.use_passkey')}
+								</Button>
+							</Field>
+						{/if}
 
 						<FieldDescription>
 							<button

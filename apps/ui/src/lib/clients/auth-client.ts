@@ -1,5 +1,6 @@
 import { api } from './base-client';
 import { invalidateOrganizationsCache } from './organization-client';
+import { getPasskey } from '../utils/passkey';
 
 export type SetupCheckResponse = {
 	setup_required: boolean;
@@ -115,6 +116,8 @@ export async function confirmEmailVerification(
 export type TotpChallenge = {
 	totp_required: true;
 	challenge_token: string;
+	/** The account has a passkey it may use instead of the code. */
+	passkey_available: boolean;
 };
 
 export type LoginResult = AuthResponse | TotpChallenge;
@@ -143,6 +146,21 @@ export async function completeTotpLogin(
 	const resp = await api<AuthResponse>('/api/v1/auth/login/totp', {
 		method: 'POST',
 		body: JSON.stringify({ challenge_token: challengeToken, code }),
+	});
+	return resp.data!;
+}
+
+/** Second half of a 2FA login with a passkey. Throws if the browser prompt is
+ *  cancelled or the key is refused; the challenge stays usable for a code. */
+export async function completePasskeyLogin(challengeToken: string): Promise<AuthResponse> {
+	const options = await api<{ publicKey: Record<string, unknown> }>(
+		'/api/v1/auth/login/passkey/options',
+		{ method: 'POST', body: JSON.stringify({ challenge_token: challengeToken }) },
+	);
+	const credential = await getPasskey(options.data!);
+	const resp = await api<AuthResponse>('/api/v1/auth/login/passkey', {
+		method: 'POST',
+		body: JSON.stringify({ challenge_token: challengeToken, credential }),
 	});
 	return resp.data!;
 }

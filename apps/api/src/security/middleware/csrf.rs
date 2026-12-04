@@ -126,6 +126,12 @@ pub async fn allowed_origins(state: &SharedState) -> Vec<String> {
     allowed
 }
 
+/// Whether `origin` is one this install serves its UI from.
+pub async fn origin_allowed(state: &SharedState, origin: &str) -> bool {
+    let origin = normalize_origin(origin);
+    allowed_origins(state).await.iter().any(|a| a == &origin)
+}
+
 /// Whether a WebSocket upgrade's `Origin` is trustworthy. WebSocket upgrades
 /// arrive as GET, which `origin_guard` deliberately skips (GET is normally
 /// safe) — but a cross-site page can open a WebSocket to a terminal endpoint
@@ -144,8 +150,7 @@ pub async fn websocket_origin_allowed(
     else {
         return true;
     };
-    let origin = normalize_origin(origin);
-    allowed_origins(state).await.iter().any(|a| a == &origin)
+    origin_allowed(state, origin).await
 }
 
 pub async fn origin_guard(

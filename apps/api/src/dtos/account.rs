@@ -58,6 +58,30 @@ pub struct TotpDisableRequest {
     pub code: String,
 }
 
+/// A passkey registered as a second factor, from GET /api/v1/account/passkeys.
+#[derive(Serialize, ToSchema)]
+pub struct PasskeyDto {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+}
+
+/// Request for POST /api/v1/account/passkeys/options: a live TOTP code.
+#[derive(Deserialize, ToSchema)]
+pub struct PasskeyOptionsRequest {
+    pub code: String,
+}
+
+/// Request for POST /api/v1/account/passkeys
+#[derive(Deserialize, ToSchema)]
+pub struct PasskeyRegisterRequest {
+    pub name: String,
+    /// The browser's `navigator.credentials.create()` result, base64url fields.
+    #[schema(value_type = Object)]
+    pub credential: webauthn_rs::prelude::RegisterPublicKeyCredential,
+}
+
 /// Request for POST /api/v1/account/recovery-codes
 #[derive(Deserialize, ToSchema)]
 pub struct RegenerateCodesRequest {

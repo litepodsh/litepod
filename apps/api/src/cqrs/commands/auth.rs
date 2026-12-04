@@ -160,6 +160,12 @@ fn totp_challenge_key(digest: &str) -> String {
     format!("login:v1:totp-challenge:{digest}")
 }
 
+/// The passkey ceremony started against a login challenge, kept apart so it can
+/// be taken (used once) without touching the challenge itself.
+fn passkey_challenge_key(digest: &str) -> String {
+    format!("login:v1:passkey-challenge:{digest}")
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct TotpChallenge {
     user_id: String,
@@ -170,7 +176,10 @@ struct TotpChallenge {
 /// factor. Password-only callers cannot turn the second into the first.
 pub enum LoginOutcome {
     Authenticated(Box<(AuthResponse, String)>),
-    TotpRequired { challenge_token: String },
+    TotpRequired {
+        challenge_token: String,
+        passkey_available: bool,
+    },
 }
 
 pub async fn login(
@@ -228,7 +237,12 @@ pub async fn login(
             )
             .await
             .map_err(AppError::InternalError)?;
-        return Ok(LoginOutcome::TotpRequired { challenge_token });
+        let passkey_available =
+            crate::cqrs::commands::passkey::usable(state, &user_row.id).await?;
+        return Ok(LoginOutcome::TotpRequired {
+            challenge_token,
+            passkey_available,
+        });
     }
 
     let is_sysadmin = user::is_sysadmin(state, &user_row.id).await;
@@ -260,49 +274,69 @@ pub async fn complete_totp_login(
     user_agent: Option<&str>,
 ) -> Result<(AuthResponse, String, &'static str), AppError> {
     let key = totp_challenge_key(&security::digest_token(challenge_token));
-    let challenge: TotpChallenge = state
-        .ephemeral
-        .get_json(&key)
-        .await
-        .map_err(AppError::InternalError)?
-        // Expired, already used, or never existed — all the same answer, so a
-        // caller cannot tell a stale challenge from a forged one.
-        .ok_or(AppError::InvalidCredentials)?;
+    let challenge = load_challenge(state, &key).await?;
 
     let Ok(mfa_method) =
         crate::cqrs::commands::account::verify_second_factor(state, &challenge.user_id, code).await
     else {
-        let attempts = challenge.attempts + 1;
-        if attempts >= TOTP_CHALLENGE_MAX_ATTEMPTS {
-            let _ = state.ephemeral.delete(&key).await;
-        } else {
-            // Keep the original deadline rather than extending it: a wrong code
-            // must not buy more time.
-            let ttl = state
-                .ephemeral
-                .remaining_ttl(&key)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or(TOTP_CHALLENGE_TTL_SECS);
-            let _ = state
-                .ephemeral
-                .set_json(
-                    &key,
-                    &TotpChallenge {
-                        user_id: challenge.user_id,
-                        attempts,
-                    },
-                    ttl,
-                )
-                .await;
-        }
+        record_failed_attempt(state, &key, challenge).await;
         return Err(AppError::TotpInvalidCode);
     };
 
-    let _ = state.ephemeral.delete(&key).await;
+    let (resp, session_token) = finish_challenge(state, &key, &challenge.user_id, user_agent).await?;
+    Ok((resp, session_token, mfa_method))
+}
 
-    let user_row = user::get_user_by_id(state, &challenge.user_id)
+async fn load_challenge(state: &SharedState, key: &str) -> Result<TotpChallenge, AppError> {
+    state
+        .ephemeral
+        .get_json(key)
+        .await
+        .map_err(AppError::InternalError)?
+        // Expired, already used, or never existed — all the same answer, so a
+        // caller cannot tell a stale challenge from a forged one.
+        .ok_or(AppError::InvalidCredentials)
+}
+
+/// Count a wrong second factor against the challenge, dropping it at the cap.
+async fn record_failed_attempt(state: &SharedState, key: &str, challenge: TotpChallenge) {
+    let attempts = challenge.attempts + 1;
+    if attempts >= TOTP_CHALLENGE_MAX_ATTEMPTS {
+        let _ = state.ephemeral.delete(key).await;
+        return;
+    }
+    // Keep the original deadline rather than extending it: a wrong code
+    // must not buy more time.
+    let ttl = state
+        .ephemeral
+        .remaining_ttl(key)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(TOTP_CHALLENGE_TTL_SECS);
+    let _ = state
+        .ephemeral
+        .set_json(
+            key,
+            &TotpChallenge {
+                user_id: challenge.user_id,
+                attempts,
+            },
+            ttl,
+        )
+        .await;
+}
+
+/// Second factor accepted: spend the challenge and issue the session.
+async fn finish_challenge(
+    state: &SharedState,
+    key: &str,
+    user_id: &str,
+    user_agent: Option<&str>,
+) -> Result<(AuthResponse, String), AppError> {
+    let _ = state.ephemeral.delete(key).await;
+
+    let user_row = user::get_user_by_id(state, user_id)
         .await
         .ok_or(AppError::InvalidCredentials)?;
     if !user::is_active(&user_row) {
@@ -321,8 +355,70 @@ pub async fn complete_totp_login(
             },
         },
         session_token,
-        mfa_method,
     ))
+}
+
+/// Start a passkey second factor against a pending login challenge. The TOTP
+/// path stays open on the same challenge if the passkey never comes back.
+pub async fn start_passkey_login(
+    state: &SharedState,
+    challenge_token: &str,
+    origin: Option<&str>,
+) -> Result<webauthn_rs::prelude::RequestChallengeResponse, AppError> {
+    let digest = security::digest_token(challenge_token);
+    let key = totp_challenge_key(&digest);
+    let challenge = load_challenge(state, &key).await?;
+    let (options, authentication) =
+        crate::cqrs::commands::passkey::start_login(state, &challenge.user_id, origin).await?;
+    // Dies with the login challenge, never after it.
+    let ttl = state
+        .ephemeral
+        .remaining_ttl(&key)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(TOTP_CHALLENGE_TTL_SECS);
+    state
+        .ephemeral
+        .set_json(&passkey_challenge_key(&digest), &authentication, ttl)
+        .await
+        .map_err(AppError::InternalError)?;
+    Ok(options)
+}
+
+/// Second half of a 2FA login with a passkey instead of a code.
+pub async fn complete_passkey_login(
+    state: &SharedState,
+    challenge_token: &str,
+    credential: &webauthn_rs::prelude::PublicKeyCredential,
+    origin: Option<&str>,
+    user_agent: Option<&str>,
+) -> Result<(AuthResponse, String), AppError> {
+    let digest = security::digest_token(challenge_token);
+    let key = totp_challenge_key(&digest);
+    let challenge = load_challenge(state, &key).await?;
+    // Taken, so one signed answer can never be presented twice.
+    let authentication: webauthn_rs::prelude::PasskeyAuthentication = state
+        .ephemeral
+        .take_json(&passkey_challenge_key(&digest))
+        .await
+        .map_err(AppError::InternalError)?
+        .ok_or(AppError::InvalidCredentials)?;
+
+    if let Err(error) = crate::cqrs::commands::passkey::verify_login(
+        state,
+        &challenge.user_id,
+        &authentication,
+        credential,
+        origin,
+    )
+    .await
+    {
+        record_failed_attempt(state, &key, challenge).await;
+        return Err(error);
+    }
+
+    finish_challenge(state, &key, &challenge.user_id, user_agent).await
 }
 
 pub async fn logout(state: &SharedState, token: &str) -> Result<(), AppError> {

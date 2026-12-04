@@ -1,4 +1,5 @@
 import { api } from './base-client';
+import { createPasskey } from '../utils/passkey';
 
 export type AccountProfile = {
 	user_id: string;
@@ -102,6 +103,36 @@ export async function regenerateCodes(totpCode: string): Promise<TotpEnabledResp
 		body: JSON.stringify({ code: totpCode }),
 	});
 	return resp.data!;
+}
+
+export type PasskeyDto = {
+	id: string;
+	name: string;
+	created_at: string;
+	last_used_at: string | null;
+};
+
+export async function listPasskeys(): Promise<PasskeyDto[]> {
+	const resp = await api<PasskeyDto[]>('/api/v1/account/passkeys');
+	return resp.data!;
+}
+
+/** Asks the browser for a new passkey. `totpCode` is a live authenticator code. */
+export async function addPasskey(totpCode: string, name: string): Promise<PasskeyDto> {
+	const options = await api<{ publicKey: Record<string, unknown> }>(
+		'/api/v1/account/passkeys/options',
+		{ method: 'POST', body: JSON.stringify({ code: totpCode }) },
+	);
+	const credential = await createPasskey(options.data!);
+	const resp = await api<PasskeyDto>('/api/v1/account/passkeys', {
+		method: 'POST',
+		body: JSON.stringify({ name, credential }),
+	});
+	return resp.data!;
+}
+
+export async function deletePasskey(id: string): Promise<void> {
+	await api(`/api/v1/account/passkeys/${id}`, { method: 'DELETE' });
 }
 
 export async function listSessions(): Promise<SessionDto[]> {

@@ -71,6 +71,21 @@ pub struct LoginErrorResponse {
 pub struct TotpChallengeResponse {
     pub totp_required: bool,
     pub challenge_token: String,
+    /// The account has a passkey it may use instead of typing a code.
+    pub passkey_available: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct PasskeyLoginOptionsRequest {
+    pub challenge_token: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CompletePasskeyLoginRequest {
+    pub challenge_token: String,
+    /// The browser's `navigator.credentials.get()` result, base64url fields.
+    #[schema(value_type = Object)]
+    pub credential: webauthn_rs::prelude::PublicKeyCredential,
 }
 
 #[derive(Deserialize, ToSchema)]

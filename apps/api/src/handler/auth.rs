@@ -16,6 +16,7 @@ use crate::dtos::auth::{
     EmailVerificationPendingResponse, LoginErrorResponse, LoginRequest,
     PasswordResetConfirmRequest, PasswordResetRequest, RegisterRequest, RegistrationStatusResponse,
     ResendEmailVerificationRequest, SetupCheckResponse, SetupRequest, TotpChallengeResponse,
+    CompletePasskeyLoginRequest, PasskeyLoginOptionsRequest,
 };
 use crate::dtos::invitation::AcceptInvitationRequest;
 use crate::dtos::response::{AppError, accepted, created, ok};
@@ -454,7 +455,10 @@ pub async fn login_handler(
         }
         // Password accepted, second factor still owed. Deliberately no cookie on
         // this path — the jar goes back untouched.
-        Ok(auth::LoginOutcome::TotpRequired { challenge_token }) => {
+        Ok(auth::LoginOutcome::TotpRequired {
+            challenge_token,
+            passkey_available,
+        }) => {
             // First factor was correct, so the password is not being brute-forced:
             // clear the account counter, same as a full login.
             clear_account_login(&state, &req.email).await;
@@ -463,6 +467,7 @@ pub async fn login_handler(
                 ok(TotpChallengeResponse {
                     totp_required: true,
                     challenge_token,
+                    passkey_available,
                 })
                 .into_response(),
             ))
@@ -513,6 +518,71 @@ pub async fn login_totp_handler(
     let user_agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
     let (resp, token, mfa_method) =
         auth::complete_totp_login(&state, &req.challenge_token, &req.code, user_agent).await?;
+    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, mfa_method).await)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login/passkey/options",
+    request_body = PasskeyLoginOptionsRequest,
+    responses(
+        (status = 200, description = "WebAuthn request options for `navigator.credentials.get`"),
+        (status = 401, description = "Challenge expired, already spent, or unknown"),
+        (status = 422, description = "No usable passkey on this account or address"),
+    ),
+    tag = "auth"
+)]
+pub async fn login_passkey_options_handler(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(req): Json<PasskeyLoginOptionsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    Ok(ok(
+        auth::start_passkey_login(&state, &req.challenge_token, origin).await?
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login/passkey",
+    request_body = CompletePasskeyLoginRequest,
+    responses(
+        (status = 200, description = "Passkey accepted; session issued"),
+        (status = 401, description = "Challenge expired, already spent, or unknown"),
+        (status = 422, description = "The passkey could not be verified"),
+    ),
+    tag = "auth"
+)]
+pub async fn login_passkey_handler(
+    State(state): State<SharedState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    context: Option<Extension<RequestContext>>,
+    Json(req): Json<CompletePasskeyLoginRequest>,
+) -> Result<(CookieJar, axum::response::Response), AppError> {
+    let user_agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let (resp, token) = auth::complete_passkey_login(
+        &state,
+        &req.challenge_token,
+        &req.credential,
+        origin,
+        user_agent,
+    )
+    .await?;
+    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "passkey").await)
+}
+
+/// Record a login finished with a second factor and set its session cookie.
+async fn second_factor_login(
+    state: &SharedState,
+    jar: CookieJar,
+    context: Option<&RequestContext>,
+    resp: crate::dtos::auth::AuthResponse,
+    token: String,
+    mfa_method: &str,
+) -> (CookieJar, axum::response::Response) {
     let actor = crate::security::middleware::auth::AuthUser {
         user_id: resp.user.user_id.clone(),
         email: resp.user.email.clone(),
@@ -522,7 +592,7 @@ pub async fn login_totp_handler(
         token_name: None,
     };
     let _ = crate::security::security_events::record(
-        &state,
+        state,
         Some(&actor.user_id),
         &actor,
         "auth.login",
@@ -532,18 +602,11 @@ pub async fn login_totp_handler(
     let metadata =
         serde_json::json!({ "method": "password", "mfa": true, "mfa_method": mfa_method })
             .to_string();
-    audit_auth_event(
-        &state,
-        &actor,
-        "auth.login",
-        Some(&metadata),
-        context.as_deref(),
-    )
-    .await;
-    Ok((
-        add_session_cookie(&state, jar, token).await,
+    audit_auth_event(state, &actor, "auth.login", Some(&metadata), context).await;
+    (
+        add_session_cookie(state, jar, token).await,
         ok(resp).into_response(),
-    ))
+    )
 }
 
 #[utoipa::path(

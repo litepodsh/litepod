@@ -9,8 +9,9 @@ use axum_extra::extract::cookie::CookieJar;
 use crate::cqrs::commands::account as account_commands;
 use crate::cqrs::queries::account as account_queries;
 use crate::dtos::account::{
-    ChangePasswordRequest, DeactivateAccountRequest, RegenerateCodesRequest, TotpDisableRequest,
-    TotpVerifyRequest, UpdateAccountRequest,
+    ChangePasswordRequest, DeactivateAccountRequest, PasskeyOptionsRequest,
+    PasskeyRegisterRequest, RegenerateCodesRequest, TotpDisableRequest, TotpVerifyRequest,
+    UpdateAccountRequest,
 };
 use crate::dtos::response::{AppError, created, ok};
 use crate::git::repositories::user;
@@ -228,6 +229,105 @@ pub async fn regenerate_codes_handler(
     )
     .await;
     Ok(ok(resp))
+}
+
+/// GET /api/v1/account/passkeys
+#[utoipa::path(
+    get, path = "/api/v1/account/passkeys", tag = "account",
+    responses((status = 200, description = "Passkeys registered as a second factor", body = Vec<crate::dtos::account::PasskeyDto>))
+)]
+pub async fn list_passkeys_handler(
+    State(state): State<SharedState>,
+    Extension(auth_user): Extension<AuthUser>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(
+        crate::cqrs::commands::passkey::list(&state, &auth_user.user_id).await?
+    ))
+}
+
+/// POST /api/v1/account/passkeys/options
+#[utoipa::path(
+    post, path = "/api/v1/account/passkeys/options", tag = "account", request_body = PasskeyOptionsRequest,
+    responses(
+        (status = 200, description = "WebAuthn creation options for `navigator.credentials.create`"),
+        (status = 400, description = "Wrong TOTP code"),
+        (status = 409, description = "TOTP is not enabled"),
+    )
+)]
+pub async fn passkey_options_handler(
+    State(state): State<SharedState>,
+    Extension(auth_user): Extension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Json(req): Json<PasskeyOptionsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let options = crate::cqrs::commands::passkey::start_registration(
+        &state,
+        &auth_user.user_id,
+        &auth_user.email,
+        &req.code,
+        origin,
+    )
+    .await?;
+    Ok(ok(options))
+}
+
+/// POST /api/v1/account/passkeys
+#[utoipa::path(
+    post, path = "/api/v1/account/passkeys", tag = "account", request_body = PasskeyRegisterRequest,
+    responses(
+        (status = 201, description = "Passkey added", body = crate::dtos::account::PasskeyDto),
+        (status = 409, description = "TOTP is not enabled"),
+        (status = 422, description = "Setup expired or the passkey could not be verified"),
+    )
+)]
+pub async fn register_passkey_handler(
+    State(state): State<SharedState>,
+    Extension(auth_user): Extension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Json(req): Json<PasskeyRegisterRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let passkey = crate::cqrs::commands::passkey::finish_registration(
+        &state,
+        &auth_user.user_id,
+        &req.name,
+        &req.credential,
+        origin,
+    )
+    .await?;
+    let _ = crate::security::security_events::record(
+        &state,
+        Some(&auth_user.user_id),
+        &auth_user,
+        "passkey.added",
+        None,
+    )
+    .await;
+    Ok(created(passkey))
+}
+
+/// DELETE /api/v1/account/passkeys/{id}
+#[utoipa::path(
+    delete, path = "/api/v1/account/passkeys/{id}", tag = "account",
+    params(("id" = String, Path, description = "Passkey id")),
+    responses((status = 200, description = "Passkey removed"), (status = 404, description = "Not found"))
+)]
+pub async fn delete_passkey_handler(
+    State(state): State<SharedState>,
+    Extension(auth_user): Extension<AuthUser>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    crate::cqrs::commands::passkey::delete(&state, &auth_user.user_id, &id).await?;
+    let _ = crate::security::security_events::record(
+        &state,
+        Some(&auth_user.user_id),
+        &auth_user,
+        "passkey.removed",
+        None,
+    )
+    .await;
+    Ok(ok(serde_json::json!({})))
 }
 
 /// GET /api/v1/account/sessions
