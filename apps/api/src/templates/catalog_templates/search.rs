@@ -341,6 +341,7 @@ mod tests {
             version: "1".into(),
             categories: categories.iter().map(|value| (*value).into()).collect(),
             tags: tags.iter().map(|value| (*value).into()).collect(),
+            platforms: Vec::new(),
             ports: vec![],
             icon: None,
             ui: None,

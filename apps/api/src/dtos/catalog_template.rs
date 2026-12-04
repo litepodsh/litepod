@@ -22,6 +22,8 @@ pub struct CatalogTemplateDto {
     pub version: String,
     pub categories: Vec<String>,
     pub tags: Vec<String>,
+    /// OCI platforms every image publishes (`linux/amd64`, `linux/arm64`); empty means unknown.
+    pub platforms: Vec<String>,
     pub ports: Vec<CatalogPortDto>,
     pub icon_url: Option<String>,
     pub ui_url: Option<String>,

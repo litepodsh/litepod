@@ -27,6 +27,7 @@ fn dto(template: CatalogTemplate) -> Result<CatalogTemplateDto, AppError> {
         version: template.version,
         categories: template.categories,
         tags: template.tags,
+        platforms: template.platforms,
         ports: template
             .ports
             .into_iter()
