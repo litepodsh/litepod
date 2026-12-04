@@ -1,4 +1,8 @@
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::Utc;
@@ -61,6 +65,9 @@ pub struct CatalogTemplate {
     pub categories: Vec<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// OCI platforms every image publishes (`linux/amd64`, `linux/arm64`); empty means unknown.
+    #[serde(default)]
+    pub platforms: Vec<String>,
     #[serde(default)]
     pub ports: Vec<CatalogPort>,
     pub icon: Option<CatalogIcon>,
@@ -145,6 +152,20 @@ fn catalog_origin() -> String {
         .to_owned()
 }
 
+/// One client for the process so the TLS connection to the catalog is reused.
+static HTTP: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()
+});
+/// Listings change only when the catalog deploys, so a few minutes of staleness is fine.
+const LIST_TTL: Duration = Duration::from_secs(300);
+const LIST_CACHE_MAX: usize = 256;
+static LIST_CACHE: LazyLock<Mutex<HashMap<String, (Instant, Vec<CatalogTemplate>)>>> =
+    LazyLock::new(Default::default);
+
 pub struct CatalogClient {
     client: reqwest::Client,
     base_url: String,
@@ -153,11 +174,7 @@ impl CatalogClient {
     pub fn new() -> Result<Self, AppError> {
         let base_url = format!("{}{CATALOG_PATH}", catalog_origin());
         Ok(Self {
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|_| unavailable())?,
+            client: HTTP.clone().ok_or_else(unavailable)?,
             base_url,
         })
     }
@@ -185,7 +202,22 @@ impl CatalogClient {
     pub async fn list(&self, query: &CatalogQuery) -> Result<Vec<CatalogTemplate>, AppError> {
         let mut url = reqwest::Url::parse(&self.base_url).map_err(|_| unavailable())?;
         query.append_to(&mut url)?;
-        self.request(url.to_string()).await
+        let key = url.to_string();
+        if let Some((at, cached)) = LIST_CACHE.lock().unwrap().get(&key)
+            && at.elapsed() < LIST_TTL
+        {
+            return Ok(cached.clone());
+        }
+        let templates: Vec<CatalogTemplate> = self.request(key.clone()).await?;
+        let mut cache = LIST_CACHE.lock().unwrap();
+        if cache.len() >= LIST_CACHE_MAX {
+            cache.retain(|_, (at, _)| at.elapsed() < LIST_TTL);
+            if cache.len() >= LIST_CACHE_MAX {
+                cache.clear();
+            }
+        }
+        cache.insert(key, (Instant::now(), templates.clone()));
+        Ok(templates)
     }
     pub async fn get(&self, id: &str) -> Result<CatalogTemplate, AppError> {
         validate_id(id)?;
@@ -595,6 +627,7 @@ mod tests {
             version: "1.0".into(),
             categories: vec![],
             tags: vec![],
+            platforms: vec![],
             ports: vec![],
             icon: None,
             ui: None,

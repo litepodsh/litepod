@@ -16,6 +16,8 @@ export type CatalogTemplate = {
 	version: string;
 	categories: string[];
 	tags: string[];
+	/** OCI platforms every image publishes (`linux/amd64`, `linux/arm64`); empty means unknown. */
+	platforms: string[];
 	ports: CatalogPort[];
 	icon_url: string | null;
 	ui_url: string | null;
@@ -46,10 +48,24 @@ export function catalogTemplatesPath(input: CatalogSearchInput = {}): string {
 export function catalogTemplateDocsUrl(templateId: string): string {
 	return `https://templates.litepod.sh/api/v1/templates/${encodeURIComponent(templateId)}`;
 }
-export async function listCatalogTemplates(
-	input: CatalogSearchInput = {},
-): Promise<CatalogTemplate[]> {
-	return (await api<CatalogTemplate[]>(catalogTemplatesPath(input))).data ?? [];
+// The catalog changes only on deploys; reopening the dialog or repeating a search is instant.
+const LIST_TTL_MS = 5 * 60_000;
+const listCache = new Map<string, { at: number; result: Promise<CatalogTemplate[]> }>();
+export function listCatalogTemplates(input: CatalogSearchInput = {}): Promise<CatalogTemplate[]> {
+	const path = catalogTemplatesPath(input);
+	const hit = listCache.get(path);
+	if (hit && Date.now() - hit.at < LIST_TTL_MS) return hit.result;
+	const result = api<CatalogTemplate[]>(path).then((response) => response.data ?? []);
+	result.catch(() => listCache.delete(path));
+	listCache.set(path, { at: Date.now(), result });
+	return result;
+}
+/** `linux/amd64` → `x86_64`, `linux/arm64` → `arm64`; other platforms are left out. */
+export function catalogArchitectures(platforms: string[]): string[] {
+	const archs = new Set(platforms.map((platform) => platform.split('/')[1]));
+	return [archs.has('amd64') && 'x86_64', archs.has('arm64') && 'arm64'].filter(
+		(arch): arch is string => !!arch,
+	);
 }
 export async function getCatalogTemplate(id: string): Promise<CatalogTemplate> {
 	return (await api<CatalogTemplate>(`/api/v1/catalog-templates/${encodeURIComponent(id)}`)).data!;

@@ -13,6 +13,7 @@
 	import type { ApplicationDto, ServerSummaryDto } from '#lib/clients/project-client.js';
 	import { listServerGroups, type ServerGroupSummary } from '#lib/clients/server-group-client.js';
 	import {
+		catalogArchitectures,
 		catalogTemplateDocsUrl,
 		getCatalogTemplate,
 		listCatalogTemplates,
@@ -31,6 +32,7 @@
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
+	import CpuIcon from '@lucide/svelte/icons/cpu';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PackageIcon from '@lucide/svelte/icons/package';
@@ -337,8 +339,13 @@
 				.finally(() => {
 					if (requestId === catalogRequestId) templatesLoading = false;
 				});
-		}, 300);
+		}, search.trim() ? 300 : 0);
 		return () => window.clearTimeout(timer);
+	});
+
+	// Warm the default catalog page so opening the dialog shows it immediately.
+	$effect(() => {
+		if (!application) void listCatalogTemplates({ limit: 24 }).catch(() => {});
 	});
 
 	function showBlankApplication() {
@@ -548,12 +555,18 @@
 											</p>
 										</div>
 									</div>
-									{#if template.categories.length}<div
-											class="mt-3 hidden flex-wrap gap-1.5 sm:flex">
-											{#each template.categories as item (item)}<Badge variant="secondary"
-													>{item}</Badge
-												>{/each}
-										</div>{/if}{#if template.ports.length}<p
+									{#if template.categories.length || template.platforms?.length}<div
+										class="mt-3 flex flex-wrap gap-1.5">
+										{#each template.categories as item (item)}<Badge
+												variant="secondary"
+												class="hidden sm:inline-flex">{item}</Badge
+											>{/each}
+										{#each catalogArchitectures(template.platforms ?? []) as arch (arch)}<Badge
+												variant="outline"
+												title={t('projects.application_form.supported_architecture')}
+												><CpuIcon class="size-3" />{arch}</Badge
+											>{/each}
+									</div>{/if}{#if template.ports.length}<p
 											class="mt-3 text-xs text-muted-foreground">
 											{template.ports.map((port) => port.container).join(' · ')}
 										</p>{/if}</button
@@ -608,6 +621,11 @@
 										>{/each}
 									{#each selectedTemplate.tags as item (item)}<Badge variant="outline">{item}</Badge
 										>{/each}
+										{#each catalogArchitectures(selectedTemplate.platforms ?? []) as arch (arch)}<Badge
+												variant="outline"
+												title={t('projects.application_form.supported_architecture')}
+												><CpuIcon class="size-3" />{arch}</Badge
+											>{/each}
 									{#if selectedTemplate.license}<Badge variant="outline"
 											>{selectedTemplate.license}</Badge
 										>{/if}
