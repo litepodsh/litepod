@@ -19,6 +19,7 @@ pub mod database_backup;
 pub mod volume_backup;
 pub mod debug;
 pub mod deployments;
+pub mod dns_providers;
 pub mod git_providers;
 pub mod github_app;
 pub mod icons;

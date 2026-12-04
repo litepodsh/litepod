@@ -31,7 +31,7 @@ use crate::{
     handler::{
         access, account, application_network_probe, application_network_stats,
         application_networks, assistant, auth, backup, billing, caddy_console, catalog_templates,
-        compose, containers, dashboard, database_backup, debug, deployments, git_providers,
+        compose, containers, dashboard, database_backup, debug, deployments, dns_providers, git_providers,
         github_app, icons, invitations, maintenance, maintenance_site, mcp, notifications, oauth,
         onboarding, organization_apps, organizations, permissions, personal_access_tokens,
         podman_console, project_transfer, projects, runtime, scheduled_tasks, secret_providers, security_events, server_groups,
@@ -602,6 +602,18 @@ pub fn create_router(state: SharedState) -> Router {
         .route(
             "/api/v1/organizations/{organization_id}/secret-providers/test",
             post(secret_providers::test),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/dns-providers/cloudflare",
+            get(dns_providers::list_cloudflare).post(dns_providers::create_cloudflare),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/dns-providers/cloudflare/test",
+            post(dns_providers::test_cloudflare),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/dns-providers/cloudflare/{zone_id}",
+            delete(dns_providers::remove_cloudflare),
         )
         .route(
             "/api/v1/organizations/{organization_id}/notifications/{provider_id}",
