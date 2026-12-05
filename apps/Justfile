@@ -20,10 +20,11 @@ watch:
 api-watch:
     cd "{{justfile_directory()}}/api" && env -u RUSTFLAGS cargo watch -q -c -w src -w migrations -w Cargo.toml -w .env -x run
 
-# Run UI only
-ui:
+# Run UI only. Optional arguments are passed to Vite.
+[positional-arguments]
+ui *args:
     cd "{{justfile_directory()}}/ui" &&  bun install --frozen-lockfile 2>/dev/null || bun install
-    cd "{{justfile_directory()}}/ui" &&  bun dev
+    cd "{{justfile_directory()}}/ui" && bun dev "$@"
 
 # Type-check the Svelte UI.
 ui-check:
@@ -49,10 +50,14 @@ compile:
 ui-build:
     cd "{{justfile_directory()}}/ui" && bun run build
 
+# Build only the API with the project toolchain.
+[positional-arguments]
+build-api *args:
+    cd "{{justfile_directory()}}/api" && env -u RUSTFLAGS cargo build "$@"
+
 # Produce both distributable artifacts. Kept at the repository root so CI and
 # operators have one deterministic verification command.
-build:
-    cd "{{justfile_directory()}}/api" && env -u RUSTFLAGS cargo build
+build: build-api
     cd "{{justfile_directory()}}/ui" && bun run build
 
 # Upload the Rust API analysis to a self-hosted SonarQube instance.
@@ -67,6 +72,64 @@ sonar-ui key="litepod-ui":
 # Run API (no watch) and UI (bun dev) in parallel with proper cleanup
 dev:
     just ui & just api & wait
+
+# Build the API with Forge in its own target directory.
+[positional-arguments]
+build-forge *args:
+    @"{{just_executable()}}" _forge build --locked "$@"
+
+[private]
+[positional-arguments]
+_forge +args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    export PATH="$PATH:${FORGE_HOME:-$HOME/.forge}/bin"
+    if ! command -v forge >/dev/null 2>&1; then
+        echo 'Prism SDK Forge is missing. Add its bin directory to PATH.' >&2
+        exit 1
+    fi
+    cd api
+    exec env -u RUSTFLAGS CARGO_TARGET_DIR="$PWD/target/forge" forge "$@"
+
+# Run the UI and rebuild the API with Forge when its files change.
+dev-forge:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    # lsof can report a listener and still exit nonzero when the other port is free.
+    listeners=$(lsof -nP -sTCP:LISTEN -iTCP:"${PORT:-6001}" -iTCP:6002 || true)
+    if [[ -n "$listeners" ]]; then
+        printf '%s\n' "$listeners" >&2
+        echo 'A development port is in use. Stop the existing server before running dev-forge.' >&2
+        exit 1
+    fi
+
+    # Keep each job in its own process group so cleanup reaches its descendants.
+    set -m
+    ui_pid=
+    api_pid=
+    cleanup() {
+        for pid in "$ui_pid" "$api_pid"; do
+            if [[ -n "$pid" ]]; then
+                kill -- "-$pid" 2>/dev/null || true
+            fi
+        done
+        wait
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    watch_paths=(-w src -w migrations -w Cargo.toml -w Cargo.lock)
+    if [[ -f api/.env ]]; then
+        watch_paths+=(-w .env)
+    fi
+    "{{just_executable()}}" ui --strictPort &
+    ui_pid=$!
+    "{{just_executable()}}" _forge watch --no-vcs-ignores "${watch_paths[@]}" -x 'run --locked' &
+    api_pid=$!
+    wait -n "$ui_pid" "$api_pid"
 
 # Run UI and API in cloud mode without changing the local .env files.
 dev-cloud:
