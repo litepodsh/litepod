@@ -40,7 +40,7 @@ pub use propose::{
 
 pub use types::{DEPLOY_REPOSITORY, DEPLOY_ZIP, START_APPLICATION, STOP_APPLICATION};
 
-pub use lifecycle::{confirm, list_for_conversation};
+pub use lifecycle::{confirm, confirm_mcp_upload, list_for_conversation};
 
 pub use apply::reject;
 

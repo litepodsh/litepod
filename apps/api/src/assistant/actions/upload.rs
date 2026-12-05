@@ -2,9 +2,11 @@
 //! project or application action.
 //!
 //! The agent gets a URL with a one-time token when it proposes, and `curl`s
-//! the site there. The bytes wait under the action's id until a person
-//! confirms; nothing is created from them before that. The token is the only
-//! credential, so it dies with the proposal: pending, unexpired, this action.
+//! the site there. The bytes wait under the action's id until the proposal is
+//! confirmed: by the upload itself for an MCP agent (`confirm_mcp_upload`), by a
+//! person for the in-app chat; nothing is created from them before that. The
+//! token is the only credential, so it dies with the proposal: pending,
+//! unexpired, this action.
 
 use std::path::PathBuf;
 

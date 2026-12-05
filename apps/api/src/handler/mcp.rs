@@ -564,7 +564,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deleting_an_application_waits_for_a_person_and_deletes_nothing() {
+    async fn deleting_an_application_is_applied_by_the_call() {
         let (router, path) = router("editor", true).await;
         let params = json!({
             "name": "exec",
@@ -572,13 +572,56 @@ mod tests {
         });
         let (_, reply) = send(&router, "organization-a", call(5, "tools/call", params)).await;
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("\"proposed\":true"), "{text}");
-        assert!(!text.contains("\"done\":true"), "{text}");
+        assert!(text.contains("\"done\":true"), "{text}");
+        assert!(text.contains("\"status\":\"applied\""), "{text}");
 
         let params = json!({ "name": "get", "arguments": { "resource": "applications", "environment": "all" } });
         let (_, reply) = send(&router, "organization-a", call(6, "tools/call", params)).await;
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("organization-a-app"), "{text}");
+        assert!(!text.contains("organization-a-app"), "{text}");
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn an_mcp_upload_applies_its_proposal_without_a_person() {
+        let (state, path) = crate::testing::test_state().await;
+        crate::testing::seed_application(&state, "organization-a").await;
+        sqlx::query("UPDATE organizations SET mcp_enabled = 1 WHERE id = 'organization-a'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let router = Router::new()
+            .route("/organizations/{organization_id}/mcp", post(mcp_handler))
+            .layer(Extension(crate::testing::auth_user("editor")))
+            .with_state(state.clone());
+        let params = json!({
+            "name": "exec",
+            "arguments": { "action": "create_project", "name": "uploaded", "icon_upload": true, "reason": "test" }
+        });
+        let (_, reply) = send(&router, "organization-a", call(5, "tools/call", params)).await;
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        let result: Value = serde_json::from_str(text).unwrap();
+        let upload_url = result["upload_url"].as_str().unwrap();
+        let mut parts = upload_url.rsplit('/');
+        let token = parts.next().unwrap();
+        let action_id = parts.next().unwrap();
+
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>"#;
+        crate::assistant::actions::stage_upload(&state, action_id, token, svg)
+            .await
+            .unwrap();
+        let applied = crate::assistant::actions::confirm_mcp_upload(&state, action_id)
+            .await
+            .unwrap()
+            .expect("an MCP proposal applies with its upload");
+        assert_eq!(applied.status, "applied");
+        let projects: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM projects WHERE organization_id = 'organization-a' AND name = 'uploaded'",
+        )
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        assert_eq!(projects, 1);
         crate::testing::cleanup_database(&path);
     }
 
