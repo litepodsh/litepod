@@ -16,7 +16,7 @@ use crate::dtos::auth::{
     EmailVerificationPendingResponse, LoginErrorResponse, LoginRequest,
     PasswordResetConfirmRequest, PasswordResetRequest, RegisterRequest, RegistrationStatusResponse,
     ResendEmailVerificationRequest, SetupCheckResponse, SetupRequest, TotpChallengeResponse,
-    CompletePasskeyLoginRequest, PasskeyLoginOptionsRequest,
+    CompletePasskeyLoginRequest, PasskeyLoginOptionsRequest, PasskeySigninOptionsResponse,
 };
 use crate::dtos::invitation::AcceptInvitationRequest;
 use crate::dtos::response::{AppError, accepted, created, ok};
@@ -518,7 +518,7 @@ pub async fn login_totp_handler(
     let user_agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
     let (resp, token, mfa_method) =
         auth::complete_totp_login(&state, &req.challenge_token, &req.code, user_agent).await?;
-    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, mfa_method).await)
+    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "password", mfa_method).await)
 }
 
 #[utoipa::path(
@@ -571,7 +571,60 @@ pub async fn login_passkey_handler(
         user_agent,
     )
     .await?;
-    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "passkey").await)
+    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "password", "passkey").await)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/passkey/options",
+    responses(
+        (status = 200, description = "WebAuthn options to sign in with a passkey alone", body = PasskeySigninOptionsResponse),
+        (status = 422, description = "Passkeys are not available on this address"),
+    ),
+    tag = "auth"
+)]
+pub async fn passkey_signin_options_handler(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, AppError> {
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let (options, challenge_token) = auth::start_passkey_signin(&state, origin).await?;
+    Ok(ok(PasskeySigninOptionsResponse {
+        challenge_token,
+        options,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/passkey",
+    request_body = CompletePasskeyLoginRequest,
+    responses(
+        (status = 200, description = "Passkey accepted; session issued"),
+        (status = 401, description = "Sign-in expired, already spent, or unknown"),
+        (status = 422, description = "The passkey could not be verified"),
+    ),
+    tag = "auth"
+)]
+pub async fn passkey_signin_handler(
+    State(state): State<SharedState>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    context: Option<Extension<RequestContext>>,
+    Json(req): Json<CompletePasskeyLoginRequest>,
+) -> Result<(CookieJar, axum::response::Response), AppError> {
+    let user_agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let (resp, token) = auth::complete_passkey_signin(
+        &state,
+        &req.challenge_token,
+        &req.credential,
+        origin,
+        user_agent,
+    )
+    .await?;
+    // A user-verified passkey is two factors on its own.
+    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "passkey", "passkey").await)
 }
 
 /// Record a login finished with a second factor and set its session cookie.
@@ -581,6 +634,7 @@ async fn second_factor_login(
     context: Option<&RequestContext>,
     resp: crate::dtos::auth::AuthResponse,
     token: String,
+    method: &str,
     mfa_method: &str,
 ) -> (CookieJar, axum::response::Response) {
     let actor = crate::security::middleware::auth::AuthUser {
@@ -600,7 +654,7 @@ async fn second_factor_login(
     )
     .await;
     let metadata =
-        serde_json::json!({ "method": "password", "mfa": true, "mfa_method": mfa_method })
+        serde_json::json!({ "method": method, "mfa": true, "mfa_method": mfa_method })
             .to_string();
     audit_auth_event(state, &actor, "auth.login", Some(&metadata), context).await;
     (

@@ -166,6 +166,11 @@ fn passkey_challenge_key(digest: &str) -> String {
     format!("login:v1:passkey-challenge:{digest}")
 }
 
+/// A passkey sign-in in flight (no email, no password), used at most once.
+fn passkey_signin_key(digest: &str) -> String {
+    format!("login:v1:passkey-signin:{digest}")
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct TotpChallenge {
     user_id: String,
@@ -180,6 +185,27 @@ pub enum LoginOutcome {
         challenge_token: String,
         passkey_available: bool,
     },
+}
+
+/// An account its organization makes sign in through SSO may not use a local
+/// credential. The SysAdmin is the break-glass; cloud has no SSO at all.
+async fn refuse_if_sso_required(
+    state: &SharedState,
+    user_id: &str,
+    email: &str,
+) -> Result<(), AppError> {
+    if state.is_cloud || user::is_sysadmin(state, user_id).await {
+        return Ok(());
+    }
+    let mut conn = state
+        .db
+        .acquire()
+        .await
+        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    if crate::ee::sso::sso_required(&mut conn, user_id, email).await? {
+        return Err(AppError::SsoRequired);
+    }
+    Ok(())
 }
 
 pub async fn login(
@@ -208,17 +234,8 @@ pub async fn login(
 
     // Checked only after the password verified, so the refusal never tells a
     // stranger an account exists. Before the TOTP step, so a 2FA user is
-    // refused too. The SysAdmin is the break-glass; cloud has no SSO at all.
-    if !state.is_cloud && !user::is_sysadmin(state, &user_row.id).await {
-        let mut conn = state
-            .db
-            .acquire()
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        if crate::ee::sso::sso_required(&mut conn, &user_row.id, &user_row.email).await? {
-            return Err(AppError::SsoRequired);
-        }
-    }
+    // refused too.
+    refuse_if_sso_required(state, &user_row.id, &user_row.email).await?;
 
     // The password is correct, but for a 2FA account it is only the first half.
     // No session is created here — the caller gets an opaque challenge and has to
@@ -419,6 +436,53 @@ pub async fn complete_passkey_login(
     }
 
     finish_challenge(state, &key, &challenge.user_id, user_agent).await
+}
+
+/// Start signing in with a passkey alone. Returns the browser's options and the
+/// token that ties its answer back to this ceremony.
+pub async fn start_passkey_signin(
+    state: &SharedState,
+    origin: Option<&str>,
+) -> Result<(webauthn_rs::prelude::RequestChallengeResponse, String), AppError> {
+    let (options, authentication) =
+        crate::cqrs::commands::passkey::start_signin(state, origin).await?;
+    let token = security::generate_token();
+    state
+        .ephemeral
+        .set_json(
+            &passkey_signin_key(&security::digest_token(&token)),
+            &authentication,
+            TOTP_CHALLENGE_TTL_SECS,
+        )
+        .await
+        .map_err(AppError::InternalError)?;
+    Ok((options, token))
+}
+
+/// Finish a passkey sign-in: the key is both factors, so this issues the session.
+pub async fn complete_passkey_signin(
+    state: &SharedState,
+    token: &str,
+    credential: &webauthn_rs::prelude::PublicKeyCredential,
+    origin: Option<&str>,
+    user_agent: Option<&str>,
+) -> Result<(AuthResponse, String), AppError> {
+    let key = passkey_signin_key(&security::digest_token(token));
+    // Taken, so one signed answer can never be presented twice.
+    let authentication: webauthn_rs::prelude::DiscoverableAuthentication = state
+        .ephemeral
+        .take_json(&key)
+        .await
+        .map_err(AppError::InternalError)?
+        .ok_or(AppError::InvalidCredentials)?;
+    let user_id =
+        crate::cqrs::commands::passkey::verify_signin(state, authentication, credential, origin)
+            .await?;
+    let user_row = user::get_user_by_id(state, &user_id)
+        .await
+        .ok_or(AppError::InvalidCredentials)?;
+    refuse_if_sso_required(state, &user_row.id, &user_row.email).await?;
+    finish_challenge(state, &key, &user_id, user_agent).await
 }
 
 pub async fn logout(state: &SharedState, token: &str) -> Result<(), AppError> {

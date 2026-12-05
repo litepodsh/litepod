@@ -88,6 +88,15 @@ pub struct CompletePasskeyLoginRequest {
     pub credential: webauthn_rs::prelude::PublicKeyCredential,
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct PasskeySigninOptionsResponse {
+    /// Send back with the credential to `/auth/passkey`.
+    pub challenge_token: String,
+    /// WebAuthn request options for `navigator.credentials.get`.
+    #[schema(value_type = Object)]
+    pub options: webauthn_rs::prelude::RequestChallengeResponse,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct CompleteTotpLoginRequest {
     pub challenge_token: String,

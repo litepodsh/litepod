@@ -22,6 +22,7 @@
 		login,
 		completeTotpLogin,
 		completePasskeyLogin,
+		signInWithPasskey,
 		isTotpChallenge,
 		checkSetup,
 		getRegistrationStatus,
@@ -70,8 +71,11 @@
 	let totpAutoSubmitted = false;
 	// The account has a passkey and this browser can use one: offer it beside the code.
 	let passkeyOffered = $state(false);
+	// This browser can use a passkey here: offer signing in with one, no password.
+	let passkeySignIn = $state(false);
 
 	onMount(async () => {
+		passkeySignIn = passkeysSupported();
 		// The SSO callback lands here with the reason when sign-in failed.
 		const ssoError = page.url.searchParams.get('sso_error');
 		if (ssoError) error = ssoError;
@@ -227,6 +231,23 @@
 			loading = false;
 			await tick();
 			totpInput?.focus();
+		}
+	}
+
+	async function handlePasskeySignIn() {
+		if (loading) return;
+		error = '';
+		loading = true;
+		try {
+			await signInWithPasskey();
+			afterLogin();
+		} catch (err) {
+			// Closing the browser's prompt is a choice, not an error.
+			if (!(err instanceof DOMException && err.name === 'NotAllowedError')) {
+				error = err instanceof ApiError ? err.message : t('auth.login.passkey_signin_failed');
+			}
+		} finally {
+			loading = false;
 		}
 	}
 
@@ -511,10 +532,25 @@
 								{loading ? t('auth.login.logging_in') : t('auth.login.login')}
 							</Button>
 						</Field>
-						{#if ssoAvailable}
+						{#if passkeySignIn || ssoAvailable}
 							<FieldSeparator class="*:data-[slot=field-separator-content]:bg-background">
 								{t('auth.login.or')}
 							</FieldSeparator>
+						{/if}
+						{#if passkeySignIn}
+							<Field>
+								<Button
+									type="button"
+									variant="outline"
+									class="w-full rounded-sm"
+									disabled={loading}
+									onclick={handlePasskeySignIn}>
+									<KeyRoundIcon />
+									{t('auth.login.sign_in_with_passkey')}
+								</Button>
+							</Field>
+						{/if}
+						{#if ssoAvailable}
 							<Field>
 								<Button
 									type="button"

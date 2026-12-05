@@ -58,6 +58,8 @@ const METRICS_ALLOWED_PATHS: &[&str] = &["/api/v1/{*path}", "/deploy/{*path}", "
     auth::login_totp_handler,
     auth::login_passkey_options_handler,
     auth::login_passkey_handler,
+    auth::passkey_signin_options_handler,
+    auth::passkey_signin_handler,
     auth::password_reset_request_handler,
     auth::password_reset_confirm_handler,
     auth::logout_handler,
@@ -306,6 +308,13 @@ pub fn create_router(state: SharedState) -> Router {
             post(auth::login_passkey_options_handler),
         )
         .route("/api/v1/auth/login/passkey", post(auth::login_passkey_handler))
+        // A passkey alone, no email or password: the single-use ceremony token
+        // from `/options` is the authorization.
+        .route(
+            "/api/v1/auth/passkey/options",
+            post(auth::passkey_signin_options_handler),
+        )
+        .route("/api/v1/auth/passkey", post(auth::passkey_signin_handler))
         .route(
             "/api/v1/auth/password-reset/request",
             post(auth::password_reset_request_handler),
