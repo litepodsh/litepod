@@ -444,12 +444,7 @@ async fn create_with_origin_locked(
     let server_id = resolve_domain_server(state, application_id, request.server_id.clone()).await?;
     let effective_server_id =
         effective_domain_server(state, application_id, server_id.clone()).await?;
-    validate_protocol(
-        protocol,
-        https,
-        path.as_deref(),
-        server_ingress_mode(state, &effective_server_id).await?,
-    )?;
+    validate_protocol(protocol, https, path.as_deref())?;
     reject_reserved_host(state, &host).await?;
     validate_domain_for_application(state, &effective_server_id, &host).await?;
     reject_conflicting_public_host(
@@ -571,12 +566,7 @@ pub async fn update(
     };
     let effective_server_id =
         effective_domain_server(state, application_id, server_id.clone()).await?;
-    validate_protocol(
-        &protocol,
-        https,
-        path.as_deref(),
-        server_ingress_mode(state, &effective_server_id).await?,
-    )?;
+    validate_protocol(&protocol, https, path.as_deref())?;
     reject_reserved_host(state, &host).await?;
     validate_domain_for_application(state, &effective_server_id, &host).await?;
     reject_conflicting_public_host(

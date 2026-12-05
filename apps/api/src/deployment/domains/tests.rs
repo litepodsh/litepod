@@ -2523,14 +2523,12 @@ fn protocol_names_are_normalized_and_unknown_ones_refused() {
 }
 
 #[test]
-fn a_grpc_domain_needs_https_no_path_and_a_central_caddy() {
-    assert!(validate_protocol(PROTOCOL_GRPC, true, None, IngressMode::Central).is_ok());
-    assert!(validate_protocol(PROTOCOL_GRPC, true, None, IngressMode::PrivateRelay).is_ok());
-    assert!(validate_protocol(PROTOCOL_GRPC, false, None, IngressMode::Central).is_err());
-    assert!(validate_protocol(PROTOCOL_GRPC, true, Some("/api"), IngressMode::Central).is_err());
-    assert!(validate_protocol(PROTOCOL_GRPC, true, None, IngressMode::PublicEdge).is_err());
+fn a_grpc_domain_needs_https_and_no_path() {
+    assert!(validate_protocol(PROTOCOL_GRPC, true, None).is_ok());
+    assert!(validate_protocol(PROTOCOL_GRPC, false, None).is_err());
+    assert!(validate_protocol(PROTOCOL_GRPC, true, Some("/api")).is_err());
     // Plain HTTP domains keep every option they had.
-    assert!(validate_protocol(PROTOCOL_HTTP, false, Some("/api"), IngressMode::PublicEdge).is_ok());
+    assert!(validate_protocol(PROTOCOL_HTTP, false, Some("/api")).is_ok());
 }
 
 #[tokio::test]

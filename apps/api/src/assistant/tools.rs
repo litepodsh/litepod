@@ -259,7 +259,8 @@ const ACTION_HELP: &[(&str, &str)] = &[
     ),
     (
         "update_domain",
-        "`update_domain` (needs `domain` - a host or an id from `get domains` - plus the fields that change)",
+        "`update_domain` (needs `domain` - a host or an id from `get domains` - plus the fields that change; \
+        `protocol: grpc` serves a gRPC server, which needs `https` and no path)",
     ),
     ("delete_domain", "`delete_domain` (needs `domain`)"),
     (
@@ -1419,6 +1420,7 @@ async fn get(
                             "host": domain.host,
                             "port": domain.port,
                             "https": domain.https,
+                            "protocol": domain.protocol,
                             "url": domain.url,
                             "is_primary": domain.is_primary,
                             "is_local": domain.is_local,
@@ -3078,6 +3080,7 @@ async fn all_domains(state: &SharedState, organization_id: &str) -> ToolOutcome 
                 "id": domain.id,
                 "host": domain.host,
                 "url": domain.url,
+                "protocol": domain.protocol,
                 "application": app.name,
                 "project": summary.name,
                 "is_primary": domain.is_primary,

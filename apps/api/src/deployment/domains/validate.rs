@@ -231,12 +231,7 @@ pub fn normalize_protocol(raw: Option<&str>) -> Result<Option<&'static str>, App
 /// - gRPC clients reach Caddy over HTTP/2, which Caddy only offers with TLS.
 /// - gRPC paths are `/package.Service/Method`; stripping a prefix breaks them.
 /// - Public-edge servers render Caddyfile fragments that only speak HTTP/1.1.
-pub fn validate_protocol(
-    protocol: &str,
-    https: bool,
-    path: Option<&str>,
-    ingress_mode: IngressMode,
-) -> Result<(), AppError> {
+pub fn validate_protocol(protocol: &str, https: bool, path: Option<&str>) -> Result<(), AppError> {
     if protocol != PROTOCOL_GRPC {
         return Ok(());
     }
@@ -250,29 +245,7 @@ pub fn validate_protocol(
             "A gRPC domain cannot have a path: gRPC calls use `/package.Service/Method`".into(),
         ));
     }
-    if matches!(ingress_mode, IngressMode::PublicEdge) {
-        return Err(AppError::ValidationError(
-            "gRPC domains are not available on public-edge servers yet".into(),
-        ));
-    }
     Ok(())
-}
-
-pub(super) async fn server_ingress_mode(
-    state: &SharedState,
-    server_id: &str,
-) -> Result<IngressMode, AppError> {
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    let row = sqlx::query("SELECT ingress_mode FROM servers WHERE id = ?1")
-        .bind(server_id)
-        .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
-        .ok_or(AppError::ApplicationNotFound)?;
-    let ingress_mode: String = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    ingress_mode.parse::<IngressMode>()
 }
 
 pub(super) async fn validate_domain_for_application(
