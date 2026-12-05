@@ -150,7 +150,7 @@ Install Litepod on any Linux server (Debian, Ubuntu, Fedora or Arch). The instal
 curl -fsSL https://litepod.sh/install.sh | bash
 ```
 
-Then open the panel, create your account and set your domain under **Settings → Server Domain**.
+Then open the panel, create your account and follow the [panel HTTPS setup](apps/INSTALLING.md#enable-https-for-the-panel).
 
 See the [installation docs](https://docs.litepod.sh) for update channels, backups, remote servers and resource sizing.
 

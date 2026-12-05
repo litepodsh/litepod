@@ -41,6 +41,21 @@ again. Each switch leaves a private `.channel-point.*` directory with data and s
 When reclaiming disk space, keep the points referenced by `.channel-stable` and
 `.channel-pending`.
 
+## Enable HTTPS for the panel
+
+On a public self-hosted server, the bundled Caddy can issue and renew a trusted
+certificate for your panel domain.
+
+1. Point the domain's DNS `A` record to the server's public IPv4 address. If the
+   domain has an `AAAA` record, it must also reach Caddy over IPv6.
+2. Allow inbound TCP on ports 80 and 443 and make sure those connections reach
+   Caddy.
+3. After signing in as a system administrator, open **System → Instance →
+   General → Server domain**. Enter the domain without `https://` and a contact
+   email, enable **HTTPS**, choose **Automatic (Caddy)**, and save.
+4. Once Caddy validates the domain and issues the certificate, open
+   `https://your-domain` to verify that the panel loads over HTTPS.
+
 ## macOS / Windows (local development, via Podman Desktop)
 
 1. Install [Podman Desktop](https://podman-desktop.io/). On first launch it creates a
