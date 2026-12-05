@@ -599,6 +599,7 @@ pub(super) async fn apply_add_domain(
             is_primary: arguments.is_primary,
             https_redirect: None,
             server_id: None,
+            protocol: arguments.protocol,
         },
     )
     .await?;
@@ -645,6 +646,7 @@ pub(super) async fn apply_update_domain(
             is_primary: arguments.is_primary,
             https_redirect: None,
             server_id: None,
+            protocol: arguments.protocol,
         },
     )
     .await?;
@@ -1100,6 +1102,7 @@ async fn ensure_primary_domain(
                     https,
                     is_primary: Some(true),
                     https_redirect: None,
+                    protocol: None,
                     server_id: None,
                 },
             )
@@ -1117,6 +1120,7 @@ async fn ensure_primary_domain(
                     https,
                     is_primary: Some(true),
                     https_redirect: None,
+                    protocol: None,
                     server_id: None,
                 },
             )
@@ -1264,6 +1268,7 @@ pub(super) async fn apply_from_template(
                             https: arguments.https,
                             is_primary: Some(true),
                             https_redirect: None,
+                            protocol: None,
                             server_id: None,
                         },
                     )
@@ -1483,6 +1488,7 @@ pub(super) async fn apply_deploy_compose(
                             https: arguments.https,
                             is_primary: Some(true),
                             https_redirect: None,
+                            protocol: None,
                             server_id: None,
                         },
                     )

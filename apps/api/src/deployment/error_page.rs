@@ -255,6 +255,11 @@ pub(crate) fn edge_token(pages: &Pages, domain_id: &str) -> Option<String> {
 fn error_route(route: &serde_json::Value, pages: &Pages) -> Option<serde_json::Value> {
     let id = route["@id"].as_str()?;
     let domain_id = id.strip_prefix(APP_ROUTE_PREFIX)?;
+    // A gRPC client reads Caddy's bare 502 as UNAVAILABLE; an HTML page would
+    // only turn that into a protocol error.
+    if crate::deployment::is_grpc_route(route) {
+        return None;
+    }
     let body = body_for(pages, domain_id)?;
     let matchers: Vec<serde_json::Value> = route["match"]
         .as_array()?
@@ -317,6 +322,23 @@ mod tests {
             .as_array()
             .unwrap()
             .clone()
+    }
+
+    #[test]
+    fn a_grpc_route_gets_no_html_error_page() {
+        let mut config = config();
+        let routes = config["apps"]["http"]["servers"]["srv0"]["routes"]
+            .as_array_mut()
+            .unwrap();
+        routes[0]["handle"] =
+            serde_json::json!([crate::deployment::upstream_handle("grpc-app:50051", true)]);
+        sync(&mut config, &on());
+        let ids: Vec<String> = error_routes(&config)
+            .iter()
+            .map(|r| r["@id"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(!ids.contains(&"litepod-route-a-error-page".to_owned()));
+        assert!(ids.contains(&"litepod-route-b-error-page".to_owned()));
     }
 
     #[test]

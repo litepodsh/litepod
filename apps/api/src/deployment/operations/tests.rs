@@ -313,6 +313,7 @@ fn application_domain_route_precedes_litepod_catch_all() {
         "static-app",
         80,
         false,
+        false,
         None,
         None,
     )
@@ -362,6 +363,7 @@ fn maintenance_replaces_the_proxy_and_the_auth_challenge_but_keeps_tls() {
         "static-app",
         80,
         true,
+        false,
         Some(&auth),
         Some(&page),
     )
@@ -401,6 +403,7 @@ fn maintenance_replaces_the_proxy_and_the_auth_challenge_but_keeps_tls() {
         "static-app",
         80,
         true,
+        false,
         Some(&auth),
         None,
     )
@@ -434,6 +437,7 @@ fn a_live_companion_is_proxied_with_a_forced_503_and_a_per_host_fallback() {
         "app",
         80,
         false,
+        false,
         None,
         Some(&page),
     )
@@ -466,6 +470,7 @@ fn a_live_companion_is_proxied_with_a_forced_503_and_a_per_host_fallback() {
         "app",
         80,
         false,
+        false,
         None,
         Some(&page),
     )
@@ -486,6 +491,7 @@ fn a_live_companion_is_proxied_with_a_forced_503_and_a_per_host_fallback() {
         None,
         "app",
         80,
+        false,
         false,
         None,
         None,
@@ -520,6 +526,7 @@ fn the_fallback_goes_with_its_route_on_delete_and_on_prune() {
             None,
             "app",
             80,
+            false,
             false,
             None,
             Some(&page),
@@ -576,6 +583,7 @@ fn https_application_domain_enables_tls_before_the_catch_all() {
         "static-app",
         80,
         true,
+        false,
         None,
         None,
     )
@@ -619,6 +627,7 @@ fn https_application_domain_on_inherited_sockets_keeps_listeners_and_protocols_a
         "static-app",
         80,
         true,
+        false,
         None,
         None,
     )
@@ -655,6 +664,7 @@ fn push(config: &mut serde_json::Value, id: &str, path: Option<&str>) {
         "app",
         80,
         true,
+        false,
         None,
         None,
     )
@@ -780,6 +790,7 @@ fn basic_auth_runs_before_the_prefix_strip() {
         "app",
         80,
         true,
+        false,
         Some(&auth),
         None,
     )
@@ -994,4 +1005,98 @@ mod enqueue_dispatch {
             "rollback must point the app back at the old run's own artifact"
         );
     }
+}
+
+fn grpc_test_config() -> serde_json::Value {
+    serde_json::json!({
+        "apps": { "http": { "servers": { "srv0": {
+            "listen": [":80"],
+            "routes": [{ "@id": "litepod-default" }]
+        }}}}
+    })
+}
+
+#[test]
+fn a_grpc_domain_proxies_over_h2c_and_flushes_every_frame() {
+    let mut config = grpc_test_config();
+    apply_app_domain_to_config(
+        &mut config,
+        "litepod-route-grpc",
+        "grpc.example.com",
+        None,
+        "grpc-app",
+        50051,
+        true,
+        true,
+        None,
+        None,
+    )
+    .unwrap();
+
+    let route = &config["apps"]["http"]["servers"]["srv0"]["routes"][0];
+    let proxy = &route["handle"][0];
+    assert_eq!(proxy["handler"], "reverse_proxy");
+    assert_eq!(proxy["upstreams"][0]["dial"], "grpc-app:50051");
+    assert_eq!(
+        proxy["transport"]["versions"],
+        serde_json::json!(["h2c", "2"])
+    );
+    assert_eq!(proxy["flush_interval"], -1);
+    assert!(is_grpc_route(route));
+}
+
+#[test]
+fn an_http_domain_keeps_the_default_transport() {
+    let mut config = grpc_test_config();
+    apply_app_domain_to_config(
+        &mut config,
+        "litepod-route-web",
+        "web.example.com",
+        None,
+        "web-app",
+        3000,
+        true,
+        false,
+        None,
+        None,
+    )
+    .unwrap();
+
+    let route = &config["apps"]["http"]["servers"]["srv0"]["routes"][0];
+    assert!(route["handle"][0].get("transport").is_none());
+    assert!(route["handle"][0].get("flush_interval").is_none());
+    assert!(!is_grpc_route(route));
+}
+
+#[test]
+fn a_grpc_domain_in_maintenance_answers_with_a_grpc_status_not_html() {
+    let mut config = grpc_test_config();
+    let page = crate::deployment::maintenance::MaintenancePayload {
+        html: "<p>back soon</p>".into(),
+        site: None,
+        companion: Some("companion:8080".into()),
+    };
+    apply_app_domain_to_config(
+        &mut config,
+        "litepod-route-grpc",
+        "grpc.example.com",
+        None,
+        "grpc-app",
+        50051,
+        true,
+        true,
+        None,
+        Some(&page),
+    )
+    .unwrap();
+
+    let server = &config["apps"]["http"]["servers"]["srv0"];
+    let handles = server["routes"][0]["handle"].as_array().unwrap();
+    assert_eq!(handles.len(), 1);
+    assert_eq!(handles[0]["handler"], "static_response");
+    assert_eq!(handles[0]["headers"]["Grpc-Status"][0], "14");
+    assert_eq!(handles[0]["headers"]["Content-Type"][0], "application/grpc");
+    // No HTML companion fallback either.
+    let errors = server["errors"]["routes"].as_array();
+    assert!(errors.is_none_or(|routes| routes.is_empty()));
 }

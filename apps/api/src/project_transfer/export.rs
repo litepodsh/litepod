@@ -195,7 +195,7 @@ async fn export_application(
     // Generated hosts (sslip.io and the like) belong to this instance's address;
     // the destination generates its own on the first deploy.
     let domain_rows = sqlx::query(
-        "SELECT host, port, https, https_redirect, is_primary, path FROM application_domains WHERE application_id = ?1 AND is_generated = 0 ORDER BY created_at",
+        "SELECT host, port, https, https_redirect, is_primary, path, protocol FROM application_domains WHERE application_id = ?1 AND is_generated = 0 ORDER BY created_at",
     )
     .bind(application_id)
     .fetch_all(&conn)
@@ -210,6 +210,7 @@ async fn export_application(
             https_redirect: row.try_get::<i64, _>(3).map_err(db_error)? != 0,
             is_primary: row.try_get::<i64, _>(4).map_err(db_error)? != 0,
             path: row.try_get(5).map_err(db_error)?,
+            protocol: Some(row.try_get(6).map_err(db_error)?),
         });
     }
 

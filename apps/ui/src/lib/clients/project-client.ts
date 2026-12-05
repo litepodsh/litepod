@@ -40,6 +40,7 @@ export type ArtifactDto = {
 	sha256: string;
 	created_at: number;
 };
+export type DomainProtocol = 'http' | 'grpc';
 export type DomainInput = CertificateInput & {
 	host: string;
 	/** `/api` style prefix; empty is the host's root. */
@@ -48,6 +49,8 @@ export type DomainInput = CertificateInput & {
 	https: boolean;
 	/** Plain HTTP answers with a redirect to HTTPS. Defaults to on. */
 	https_redirect?: boolean;
+	/** `grpc` makes Caddy speak HTTP/2 cleartext (h2c) to a gRPC server; needs HTTPS. */
+	protocol?: DomainProtocol;
 	is_primary?: boolean;
 	/** Server pin for a group-targeted application; ignored for single-server apps. */
 	server_id?: string | null;
@@ -60,6 +63,7 @@ export type DomainDto = {
 	port: number;
 	https: boolean;
 	https_redirect: boolean;
+	protocol: DomainProtocol;
 	certificate_provider?: CertificateProvider;
 	has_custom_certificate?: boolean;
 	certificate_id?: string | null;

@@ -207,6 +207,74 @@ pub(super) async fn reject_conflicting_public_host(
     Ok(())
 }
 
+/// What Caddy speaks to the application behind a domain.
+pub const PROTOCOL_HTTP: &str = "http";
+/// HTTP/2 cleartext (h2c) with streaming flushes, for gRPC servers.
+pub const PROTOCOL_GRPC: &str = "grpc";
+
+/// `HTTP`, ` grpc ` and the like to the stored value; `None` keeps the default.
+pub fn normalize_protocol(raw: Option<&str>) -> Result<Option<&'static str>, AppError> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        PROTOCOL_HTTP => Ok(Some(PROTOCOL_HTTP)),
+        PROTOCOL_GRPC => Ok(Some(PROTOCOL_GRPC)),
+        _ => Err(AppError::ValidationError(format!(
+            "Unknown domain protocol `{raw}`: use `http` or `grpc`"
+        ))),
+    }
+}
+
+/// A gRPC domain is a whole host over HTTPS on a server whose routes live in a
+/// Caddy JSON config (the main server or a private relay):
+/// - gRPC clients reach Caddy over HTTP/2, which Caddy only offers with TLS.
+/// - gRPC paths are `/package.Service/Method`; stripping a prefix breaks them.
+/// - Public-edge servers render Caddyfile fragments that only speak HTTP/1.1.
+pub fn validate_protocol(
+    protocol: &str,
+    https: bool,
+    path: Option<&str>,
+    ingress_mode: IngressMode,
+) -> Result<(), AppError> {
+    if protocol != PROTOCOL_GRPC {
+        return Ok(());
+    }
+    if !https {
+        return Err(AppError::ValidationError(
+            "A gRPC domain needs HTTPS: gRPC clients reach it over HTTP/2 with TLS".into(),
+        ));
+    }
+    if path.is_some() {
+        return Err(AppError::ValidationError(
+            "A gRPC domain cannot have a path: gRPC calls use `/package.Service/Method`".into(),
+        ));
+    }
+    if matches!(ingress_mode, IngressMode::PublicEdge) {
+        return Err(AppError::ValidationError(
+            "gRPC domains are not available on public-edge servers yet".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn server_ingress_mode(
+    state: &SharedState,
+    server_id: &str,
+) -> Result<IngressMode, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let row = sqlx::query("SELECT ingress_mode FROM servers WHERE id = ?1")
+        .bind(server_id)
+        .fetch_optional(&conn)
+        .await
+        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .ok_or(AppError::ApplicationNotFound)?;
+    let ingress_mode: String = row
+        .try_get(0)
+        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    ingress_mode.parse::<IngressMode>()
+}
+
 pub(super) async fn validate_domain_for_application(
     state: &SharedState,
     server_id: &str,

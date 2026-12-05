@@ -290,6 +290,9 @@ pub struct DomainFields {
     pub https: Option<bool>,
     #[serde(default)]
     pub is_primary: Option<bool>,
+    /// `http` or `grpc` (what Caddy speaks to the application).
+    #[serde(default)]
+    pub protocol: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
 }
