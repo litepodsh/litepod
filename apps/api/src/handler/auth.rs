@@ -215,9 +215,18 @@ pub async fn setup_handler(
 
 pub async fn confirm_email_verification_handler(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Json(req): Json<ConfirmEmailVerificationRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let result = crate::users::email_verification::confirm(&state, &req.email, &req.code).await?;
+    // The welcome email is a Litepod Cloud thing; self-hosted installs never send it.
+    if state.is_cloud && !result.reactivated {
+        crate::users::welcome::send(
+            req.email.clone(),
+            result.name,
+            crate::users::welcome::prefers_spanish(&headers),
+        );
+    }
     Ok(ok(ConfirmEmailVerificationResponse {
         verified: result.verified,
         reactivated: result.reactivated,
@@ -286,6 +295,11 @@ pub async fn register_handler(
                     .await?;
             crate::users::legal::record(&state, &resp.user.user_id, &acceptance).await?;
             record_registered(&state, &resp.user).await;
+            crate::users::welcome::send(
+                resp.user.email.clone(),
+                resp.user.name.clone(),
+                crate::users::welcome::prefers_spanish(&headers),
+            );
             let jar = add_session_cookie(&state, jar, token).await;
             return Ok((jar, created(resp).into_response()));
         }

@@ -51,6 +51,8 @@ pub struct PendingResult {
 pub struct ConfirmResult {
     pub verified: bool,
     pub reactivated: bool,
+    #[serde(skip)]
+    pub name: String,
 }
 
 fn user_key(id: &str) -> String {
@@ -561,6 +563,7 @@ pub async fn confirm(
     Ok(ConfirmResult {
         verified: true,
         reactivated,
+        name: row.name,
     })
 }
 
