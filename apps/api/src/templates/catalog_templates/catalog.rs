@@ -10,6 +10,7 @@ use rand::RngExt;
 use serde::Deserialize;
 use url::Url;
 
+use super::grpc;
 use crate::{
     cqrs::commands::project as project_cmd,
     deployment::{
@@ -111,7 +112,30 @@ pub struct DecodedTemplate {
     pub base_environment: String,
 }
 
+fn catalog_features() -> Vec<String> {
+    CATALOG_FEATURES.split(',').map(str::to_owned).collect()
+}
+
 impl CatalogQuery {
+    /// The same query as `append_to`, for `ListTemplates`. Call it after
+    /// `append_to`, which validates `limit`.
+    fn grpc_request(&self) -> grpc::ListTemplatesRequest {
+        let trimmed = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        grpc::ListTemplatesRequest {
+            query: trimmed(&self.q).unwrap_or_default(),
+            category: trimmed(&self.category).into_iter().collect(),
+            arch: Vec::new(),
+            limit: self.limit.map(u32::from).unwrap_or(0),
+            features: catalog_features(),
+        }
+    }
+
     fn append_to(&self, url: &mut reqwest::Url) -> Result<(), AppError> {
         if let Some(limit) = self.limit {
             if !(1..=100).contains(&limit) {
@@ -208,7 +232,11 @@ impl CatalogClient {
         {
             return Ok(cached.clone());
         }
-        let templates: Vec<CatalogTemplate> = self.request(key.clone()).await?;
+        let templates: Vec<CatalogTemplate> =
+            match grpc::list(query.grpc_request(), MAX_BYTES).await {
+                Some(templates) => templates,
+                None => self.request(key.clone()).await?,
+            };
         let mut cache = LIST_CACHE.lock().unwrap();
         if cache.len() >= LIST_CACHE_MAX {
             cache.retain(|_, (at, _)| at.elapsed() < LIST_TTL);
@@ -221,6 +249,13 @@ impl CatalogClient {
     }
     pub async fn get(&self, id: &str) -> Result<CatalogTemplate, AppError> {
         validate_id(id)?;
+        let request = grpc::GetTemplateRequest {
+            id: id.to_owned(),
+            features: catalog_features(),
+        };
+        if let Some(template) = grpc::get(request, MAX_BYTES).await {
+            return Ok(template);
+        }
         self.request(format!(
             "{}/{id}?features={CATALOG_FEATURES}",
             self.base_url

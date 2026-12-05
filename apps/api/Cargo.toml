@@ -61,6 +61,11 @@ similar = "2"
 sha2 = "0.11.0"
 sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "chrono", "uuid"] }
 tokio = { version = "1.52.3", features = ["full"] }
+# gRPC client for the template catalog (`templates.v1.CatalogService`); messages
+# are hand-written prost structs, so no protoc/build.rs is needed.
+tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "tls-ring", "tls-webpki-roots"] }
+tonic-prost = "0.14"
+prost = "0.14"
 tokio-stream = "0.1.18"
 tokio-util = { version = "0.7.18", features = ["compat", "io"] }
 toml = "1.1.2"
