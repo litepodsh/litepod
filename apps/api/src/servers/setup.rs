@@ -2578,7 +2578,11 @@ mod tests {
         assert!(open.starts_with("api.example.com, http://api.example.com {"));
         let redirected = std::fs::read_to_string(dir.join("routes.d/bbbb.caddy")).unwrap();
         assert!(redirected.starts_with("web.example.com {"));
-        let failed = run_sync(&dir, 0, "aaaa api.example.com 42000 true automatic - - - - maybe\n");
+        let failed = run_sync(
+            &dir,
+            0,
+            "aaaa api.example.com 42000 true automatic - - - - maybe\n",
+        );
         assert!(!failed.status.success());
         let _ = std::fs::remove_dir_all(&dir);
     }

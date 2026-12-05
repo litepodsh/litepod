@@ -67,7 +67,9 @@ pub const CHANGELOG: &[HelperRelease] = &[
     HelperRelease {
         version: 6,
         summary: "HTTPS redirect setting on public-edge servers",
-        changes: &["Serves plain HTTP instead of redirecting when a domain turns the redirect off (`https-redirect-check`)"],
+        changes: &[
+            "Serves plain HTTP instead of redirecting when a domain turns the redirect off (`https-redirect-check`)",
+        ],
         #[cfg(test)]
         script_sha256: "7ac3de4d4b6b88982c630b3b63423ff9632a3bb19266bac4085d65becbb5301f",
     },

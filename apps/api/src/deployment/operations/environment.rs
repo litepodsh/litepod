@@ -301,9 +301,13 @@ pub(crate) async fn decrypted_environment(
     application_id: &str,
     scope: &str,
 ) -> Result<Vec<(String, String)>, AppError> {
-    let own =
-        stored_environment(state, "application_environment_variables", application_id, scope)
-            .await?;
+    let own = stored_environment(
+        state,
+        "application_environment_variables",
+        application_id,
+        scope,
+    )
+    .await?;
     crate::deployment::previews::overlay(state, application_id, scope, own).await
 }
 

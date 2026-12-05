@@ -115,12 +115,12 @@
 		const needle = query.trim().toLowerCase();
 		return tasks
 			.filter(
-			(task) =>
-				matches(task, filter) &&
-				(!needle ||
-					[task.name, task.description, task.folder, task.cron_expression, task.runner].some(
-						(value) => value.toLowerCase().includes(needle),
-					)),
+				(task) =>
+					matches(task, filter) &&
+					(!needle ||
+						[task.name, task.description, task.folder, task.cron_expression, task.runner].some(
+							(value) => value.toLowerCase().includes(needle),
+						)),
 			)
 			.sort((left, right) => folderRank(left.folder) - folderRank(right.folder));
 	});

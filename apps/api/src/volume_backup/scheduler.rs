@@ -57,8 +57,8 @@ async fn tick(state: &SharedState) -> Result<(), String> {
             }
         }
         for (volume_name, cron_expression) in volumes {
-            let next =
-                crate::volume_backup::run::next_run_at(cron_expression).map_err(|e| e.to_string())?;
+            let next = crate::volume_backup::run::next_run_at(cron_expression)
+                .map_err(|e| e.to_string())?;
             // Guard on `<= now` so two racing ticks cannot both advance it.
             sqlx::query(
                 "UPDATE volume_backup_policies SET next_run_at = ?1 \

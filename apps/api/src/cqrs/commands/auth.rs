@@ -254,8 +254,7 @@ pub async fn login(
             )
             .await
             .map_err(AppError::InternalError)?;
-        let passkey_available =
-            crate::cqrs::commands::passkey::usable(state, &user_row.id).await?;
+        let passkey_available = crate::cqrs::commands::passkey::usable(state, &user_row.id).await?;
         return Ok(LoginOutcome::TotpRequired {
             challenge_token,
             passkey_available,
@@ -300,7 +299,8 @@ pub async fn complete_totp_login(
         return Err(AppError::TotpInvalidCode);
     };
 
-    let (resp, session_token) = finish_challenge(state, &key, &challenge.user_id, user_agent).await?;
+    let (resp, session_token) =
+        finish_challenge(state, &key, &challenge.user_id, user_agent).await?;
     Ok((resp, session_token, mfa_method))
 }
 

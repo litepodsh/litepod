@@ -7,11 +7,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import GitPullRequestIcon from '@lucide/svelte/icons/git-pull-request';
-	import {
-		getPreviews,
-		savePreviews,
-		type PreviewDto,
-	} from '#lib/clients/project-client.js';
+	import { getPreviews, savePreviews, type PreviewDto } from '#lib/clients/project-client.js';
 	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 

@@ -9,9 +9,8 @@ use axum_extra::extract::cookie::CookieJar;
 use crate::cqrs::commands::account as account_commands;
 use crate::cqrs::queries::account as account_queries;
 use crate::dtos::account::{
-    ChangePasswordRequest, DeactivateAccountRequest, PasskeyOptionsRequest,
-    PasskeyRegisterRequest, RegenerateCodesRequest, TotpDisableRequest, TotpVerifyRequest,
-    UpdateAccountRequest,
+    ChangePasswordRequest, DeactivateAccountRequest, PasskeyOptionsRequest, PasskeyRegisterRequest,
+    RegenerateCodesRequest, TotpDisableRequest, TotpVerifyRequest, UpdateAccountRequest,
 };
 use crate::dtos::response::{AppError, created, ok};
 use crate::git::repositories::user;
@@ -240,9 +239,11 @@ pub async fn list_passkeys_handler(
     State(state): State<SharedState>,
     Extension(auth_user): Extension<AuthUser>,
 ) -> Result<impl IntoResponse, AppError> {
-    Ok(ok(
-        crate::cqrs::commands::passkey::list(&state, &auth_user.user_id).await?
-    ))
+    Ok(ok(crate::cqrs::commands::passkey::list(
+        &state,
+        &auth_user.user_id,
+    )
+    .await?))
 }
 
 /// POST /api/v1/account/passkeys/options

@@ -169,10 +169,10 @@ export async function completePasskeyLogin(challengeToken: string): Promise<Auth
  *  site, and the key verifies the user (PIN or biometric), so no password or code
  *  follows. Throws if the prompt is cancelled or the key is refused. */
 export async function signInWithPasskey(): Promise<AuthResponse> {
-	const start = await api<{ challenge_token: string; options: { publicKey: Record<string, unknown> } }>(
-		'/api/v1/auth/passkey/options',
-		{ method: 'POST' },
-	);
+	const start = await api<{
+		challenge_token: string;
+		options: { publicKey: Record<string, unknown> };
+	}>('/api/v1/auth/passkey/options', { method: 'POST' });
 	const { challenge_token, options } = start.data!;
 	const credential = await getPasskey(options);
 	const resp = await api<AuthResponse>('/api/v1/auth/passkey', {

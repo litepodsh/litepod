@@ -206,7 +206,9 @@ pub async fn environment_updates_handler(
     State(state): State<SharedState>,
     RequireEnv(env, _): RequireEnv<perm::ProjectRead>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
-    Ok(ok(
-        catalog_update::pending_for_environment(&state, &env.environment_id).await?,
-    ))
+    Ok(ok(catalog_update::pending_for_environment(
+        &state,
+        &env.environment_id,
+    )
+    .await?))
 }

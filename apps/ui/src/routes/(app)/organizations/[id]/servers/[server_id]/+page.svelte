@@ -114,7 +114,10 @@
 			? []
 			: (
 					[
-						['os', [os, !isRemote ? runtime?.host_version : null].filter(Boolean).join(' ') || null],
+						[
+							'os',
+							[os, !isRemote ? runtime?.host_version : null].filter(Boolean).join(' ') || null,
+						],
 						[
 							'cpu',
 							server.facts.capacity.cpu_cores
@@ -216,40 +219,40 @@
 	const quickActions = $derived(
 		(
 			[
-			canConsole && {
-				icon: TerminalIcon,
-				label: t('servers.detail.tab_terminal'),
-				description: t('servers.detail.terminal_desc'),
-				run: () => openTab('terminal'),
-			},
-			canManage && {
-				icon: WrenchIcon,
-				label: t('organizations.servers.maintenance'),
-				description: t('servers.detail.maintenance_desc'),
-				run: () => (maintenanceOpen = true),
-			},
-			isRemote &&
+				canConsole && {
+					icon: TerminalIcon,
+					label: t('servers.detail.tab_terminal'),
+					description: t('servers.detail.terminal_desc'),
+					run: () => openTab('terminal'),
+				},
 				canManage && {
-					icon: ShieldCheckIcon,
-					label: t('servers.security.menu'),
-					description: t('servers.detail.security_desc'),
-					run: () => (securityOpen = true),
+					icon: WrenchIcon,
+					label: t('organizations.servers.maintenance'),
+					description: t('servers.detail.maintenance_desc'),
+					run: () => (maintenanceOpen = true),
 				},
-			isRemote &&
-				canManage && {
-					icon: ActivityIcon,
-					label: t('organizations.servers.health_check'),
-					description: t('servers.detail.health_desc'),
-					run: () => void run('health'),
-				},
-			// The containers browser lives on the SysAdmin-only System page.
-			isSysadmin &&
-				live && {
-					icon: ContainerIcon,
-					label: t('menu.navigation.containers'),
-					description: t('servers.detail.containers_desc'),
-					href: `/system?tab=containers&server=${encodeURIComponent(serverId)}`,
-				},
+				isRemote &&
+					canManage && {
+						icon: ShieldCheckIcon,
+						label: t('servers.security.menu'),
+						description: t('servers.detail.security_desc'),
+						run: () => (securityOpen = true),
+					},
+				isRemote &&
+					canManage && {
+						icon: ActivityIcon,
+						label: t('organizations.servers.health_check'),
+						description: t('servers.detail.health_desc'),
+						run: () => void run('health'),
+					},
+				// The containers browser lives on the SysAdmin-only System page.
+				isSysadmin &&
+					live && {
+						icon: ContainerIcon,
+						label: t('menu.navigation.containers'),
+						description: t('servers.detail.containers_desc'),
+						href: `/system?tab=containers&server=${encodeURIComponent(serverId)}`,
+					},
 			] as (QuickAction | false)[]
 		).filter((action): action is QuickAction => Boolean(action)),
 	);
@@ -437,7 +440,8 @@
 				<section class="lp-raised flex flex-col gap-3 rounded-2xl border bg-card p-4 sm:p-5">
 					<h2 class="flex items-center gap-2 text-sm font-semibold">
 						{t('servers.detail.applications')}
-						<Badge variant="secondary">{applications?.length ?? server.assigned_application_count}</Badge>
+						<Badge variant="secondary"
+							>{applications?.length ?? server.assigned_application_count}</Badge>
 					</h2>
 					{#if applications === null}
 						<Skeleton class="h-16 w-full" />
@@ -493,7 +497,9 @@
 		{:else if visibleTab === 'security'}
 			<div class="lp-raised flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5">
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					<p class="max-w-prose text-sm text-muted-foreground">{t('servers.detail.security_desc')}</p>
+					<p class="max-w-prose text-sm text-muted-foreground">
+						{t('servers.detail.security_desc')}
+					</p>
 					<Button size="sm" variant="outline" onclick={() => (securityOpen = true)}>
 						<ShieldCheckIcon class="size-4" />
 						{t('servers.detail.hardening')}
@@ -527,7 +533,11 @@
 	{server}
 	onDone={() => void load()} />
 <ServerSecurityDialog bind:open={securityOpen} {organizationId} {server} />
-<RenameServerDialog bind:open={renameOpen} {organizationId} {server} onRenamed={() => void load()} />
+<RenameServerDialog
+	bind:open={renameOpen}
+	{organizationId}
+	{server}
+	onRenamed={() => void load()} />
 <ServerTerminalDialog
 	open={fullscreenOpen}
 	{organizationId}

@@ -7,8 +7,8 @@
 
 use sha2::{Digest, Sha256};
 use webauthn_rs::prelude::{
-    CreationChallengeResponse, DiscoverableAuthentication, Passkey,
-    PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential,
+    CreationChallengeResponse, DiscoverableAuthentication, Passkey, PasskeyAuthentication,
+    PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential,
     RequestChallengeResponse, Url, Uuid, Webauthn, WebauthnBuilder,
 };
 
@@ -149,7 +149,8 @@ pub async fn finish_registration(
         .map_err(|_| rejected())?;
 
     let id = Uuid::now_v7().to_string();
-    let json = serde_json::to_string(&passkey).map_err(|e| AppError::InternalError(e.to_string()))?;
+    let json =
+        serde_json::to_string(&passkey).map_err(|e| AppError::InternalError(e.to_string()))?;
     account_repo::insert_passkey(state, &id, user_id, name, &json).await?;
     let mut all = list(state, user_id).await?;
     all.retain(|key| key.id == id);
@@ -168,7 +169,9 @@ pub async fn delete(state: &SharedState, user_id: &str, id: &str) -> Result<(), 
 /// Whether a login may offer the passkey step: TOTP on and at least one key.
 pub async fn usable(state: &SharedState, user_id: &str) -> Result<bool, AppError> {
     Ok(account_repo::is_totp_enabled(state, user_id).await?
-        && !account_repo::list_passkeys(state, user_id).await?.is_empty())
+        && !account_repo::list_passkeys(state, user_id)
+            .await?
+            .is_empty())
 }
 
 /// The browser's half of a passkey login, and the state to check its answer.
@@ -292,10 +295,18 @@ mod tests {
             .await
             .unwrap();
         assert!(!usable(&state, "viewer").await.unwrap());
-        assert!(start_login(&state, "viewer", Some("https://example.com")).await.is_err());
+        assert!(
+            start_login(&state, "viewer", Some("https://example.com"))
+                .await
+                .is_err()
+        );
         // A sign-in with no email still needs an address this install trusts.
         assert!(start_signin(&state, None).await.is_err());
-        assert!(start_signin(&state, Some("https://evil.example")).await.is_err());
+        assert!(
+            start_signin(&state, Some("https://evil.example"))
+                .await
+                .is_err()
+        );
 
         account_repo::set_totp_enabled(&state, "viewer", true)
             .await

@@ -116,7 +116,7 @@
 	onkeyup={handleKeyup}
 	oncontextmenu={(event) => event.preventDefault()}
 	class={cn(
-		'relative flex h-11 w-full touch-none items-center justify-center overflow-hidden rounded-full px-5 text-sm font-medium outline-none transition-[box-shadow,transform] duration-300 ease-[var(--lp-ease)] lp-raised focus-visible:ring-3 focus-visible:ring-ring/30 active:scale-[.98] disabled:pointer-events-none disabled:opacity-50 sm:w-56',
+		'relative flex h-11 w-full touch-none items-center justify-center overflow-hidden rounded-full px-5 text-sm font-medium outline-none transition-[box-shadow,scale] duration-300 ease-[var(--lp-ease)] lp-raised focus-visible:ring-3 focus-visible:ring-ring/30 active:scale-[.98] disabled:pointer-events-none disabled:opacity-50 sm:w-56',
 		idleTone,
 		className,
 	)}>

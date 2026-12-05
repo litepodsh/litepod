@@ -370,7 +370,9 @@
 			</div>{:else if selected && preview}<div class="flex min-h-0 flex-1 flex-col">
 				<div
 					bind:this={imageViewer}
-					class="flex min-h-[16rem] flex-1 bg-muted/20 {preview === 'pdf' ? '' : 'overflow-auto p-4'}">
+					class="flex min-h-[16rem] flex-1 bg-muted/20 {preview === 'pdf'
+						? ''
+						: 'overflow-auto p-4'}">
 					{#if preview === 'pdf'}<iframe
 							src={client.downloadUrl(selected.path, true)}
 							title={selected.path}
@@ -390,7 +392,8 @@
 							{:else}<audio
 									controls
 									src={client.downloadUrl(selected.path, true)}
-									class="w-[min(36rem,80vw)]"></audio>{/if}
+									class="w-[min(36rem,80vw)]"></audio
+								>{/if}
 						</div>{/if}
 				</div>
 				<div class="sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t bg-card p-3">

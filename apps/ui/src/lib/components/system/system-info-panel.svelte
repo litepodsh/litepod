@@ -228,7 +228,9 @@
 								? t('operations.system.channel_return')
 								: t('operations.system.channel_try')}
 						</summary>
-						<p class="mt-2 text-sm text-muted-foreground">{t('operations.system.channel_command')}</p>
+						<p class="mt-2 text-sm text-muted-foreground">
+							{t('operations.system.channel_command')}
+						</p>
 						<p class="mt-1 text-sm text-muted-foreground">
 							{info.state.channel === 'next'
 								? t('operations.system.channel_return_hint')

@@ -119,7 +119,8 @@
 						><ArchiveIcon />{t('projects.volume_backup.back_up')}</Button>
 				{/snippet}
 			</Tooltip.Trigger>
-			<Tooltip.Content class="max-w-64">{t('projects.volume_backup.no_destination_short')}</Tooltip.Content>
+			<Tooltip.Content class="max-w-64"
+				>{t('projects.volume_backup.no_destination_short')}</Tooltip.Content>
 		</Tooltip.Root>
 	{:else}
 		<Button
@@ -127,8 +128,9 @@
 			variant="outline"
 			disabled={!canBackUp || busy}
 			onclick={() => void backupPanel?.backUp(volumeName)}>
-			{#if busy}<LoaderIcon class="animate-spin" />{t('projects.volume_backup.running')}{:else}<ArchiveIcon
-				/>{t('projects.volume_backup.back_up')}{/if}
+			{#if busy}<LoaderIcon class="animate-spin" />{t(
+					'projects.volume_backup.running',
+				)}{:else}<ArchiveIcon />{t('projects.volume_backup.back_up')}{/if}
 		</Button>
 	{/if}
 {/snippet}
@@ -301,12 +303,13 @@
 									: t('projects.application_volumes.read_write')}</td
 							><td class="py-2"
 								><div class="flex justify-end gap-2">
-									{#if volume.mount_type === 'volume'}{@render backupButton(volume.source)}{/if}<Button
+									{#if volume.mount_type === 'volume'}{@render backupButton(
+											volume.source,
+										)}{/if}<Button
 										size="sm"
 										variant="outline"
 										onclick={() => (selectedSource = volume.source)}
-										>{t('projects.application_volumes.browse_files')}</Button
-									>
+										>{t('projects.application_volumes.browse_files')}</Button>
 								</div></td
 							></tr
 						>{/each}</tbody>
@@ -368,7 +371,10 @@
 	{restores}
 	onRestored={async (volume) => {
 		// Attach like a new volume would be; a path conflict leaves it detached with the reason.
-		await run(() => onAttachManagedVolume(volume.id), t('projects.application_volumes.attach_failed'));
+		await run(
+			() => onAttachManagedVolume(volume.id),
+			t('projects.application_volumes.attach_failed'),
+		);
 		await onRefresh();
 	}} />
 {#if deleteVolume}<ManagedVolumeDeleteDialog

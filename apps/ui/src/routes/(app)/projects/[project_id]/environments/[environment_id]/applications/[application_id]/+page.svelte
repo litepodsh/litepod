@@ -2928,7 +2928,12 @@
 							{managedWorkspaceFor}
 							{organizationId}
 							restores={volumeRestores(organizationId, projectId, environment!.id, applicationId)}
-							appBackups={appVolumeBackups(organizationId, projectId, environment!.id, applicationId)}
+							appBackups={appVolumeBackups(
+								organizationId,
+								projectId,
+								environment!.id,
+								applicationId,
+							)}
 							backupsFor={(volumeName) =>
 								volumeBackups(
 									organizationId,

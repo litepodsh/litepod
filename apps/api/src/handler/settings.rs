@@ -400,7 +400,10 @@ pub async fn update_server_domain_handler(
 }
 
 /// Import the domain provisioned by the Linux installer without replacing admin settings.
-pub async fn import_installed_https_domain(state: &SharedState, domain: &str) -> Result<(), AppError> {
+pub async fn import_installed_https_domain(
+    state: &SharedState,
+    domain: &str,
+) -> Result<(), AppError> {
     if state.is_cloud || domain.is_empty() {
         return Ok(());
     }
