@@ -461,6 +461,14 @@ async fn async_main(sentry_kind: Option<&'static str>) {
         ephemeral: crate::scheduled_tasks::ephemeral::EphemeralStore::from_env(),
     });
 
+    if let Ok(domain) = std::env::var("LITEPOD_INSTALL_HTTPS_DOMAIN")
+        && let Err(error) =
+            crate::handler::settings::import_installed_https_domain(&shared_state, &domain).await
+    {
+        tracing::error!(%error, "could not import the installer HTTPS domain");
+        std::process::exit(1);
+    }
+
     if let Err(error) = crate::servers::bootstrap(&shared_state).await {
         tracing::error!(error = %error, "could not initialize deployment servers");
         std::process::exit(1);

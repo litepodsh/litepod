@@ -50,13 +50,36 @@ can_change_channel stable next false
 can_change_channel next stable false
 assert_fails can_change_channel next stable true
 assert_fails parse_channel --unknown
-assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe]' \
+assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe] [--domain DOMAIN]' \
 	"$(bash -s -- --help < "${script_dir}/install.sh")"
-assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe]' \
+assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe] [--domain DOMAIN]' \
 	"$(bash "${script_dir}/install.sh" --help)"
 should_run_installer_main '' bash
 should_run_installer_main scripts/install.sh scripts/install.sh
 assert_fails should_run_installer_main scripts/install.sh bash
+
+parse_install_options --domain panel.example.com --next
+assert_eq panel.example.com "${install_domain_arg}"
+assert_eq next "$(parse_channel "${install_channel_args[@]}")"
+assert_fails parse_install_options --domain
+assert_fails parse_install_options --domain --next
+assert_fails parse_install_options --domain a.example.com --domain b.example.com
+assert_eq '' "$(LITEPOD_HTTPS_DOMAIN= read_install_https_domain 127.0.0.1)"
+LITEPOD_HTTPS_DOMAIN=https://example.com assert_fails read_install_https_domain 127.0.0.1
+for sockets in false true; do
+	write_install_https_config panel.example.com "${sockets}" | python3 -c '
+import json, sys
+servers = json.load(sys.stdin)["apps"]["http"]["servers"]
+https, http = servers["srv0"], servers["litepod_http"]
+assert https["routes"][0]["@id"] == "litepod-server-domain"
+assert https["routes"][0]["handle"][0]["upstreams"] == [{"dial": "litepod-api:6001"}]
+assert [route["handle"][0]["status_code"] for route in http["routes"]] == [308, 404]
+if sys.argv[1] == "true":
+    assert http["listen"] == ["fd/3"] and https["listen"] == ["fd/4", "fdgram/5"]
+else:
+    assert http["listen"] == [":80"] and https["listen"] == [":443"]
+' "${sockets}"
+done
 # Versions come only from version.json: the installer keeps no pinned copy.
 if grep -q 'FALLBACK_' "${script_dir}/install.sh"; then echo "install.sh pins a fallback version" >&2; exit 1; fi
 

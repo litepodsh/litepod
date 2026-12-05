@@ -399,6 +399,25 @@ pub async fn update_server_domain_handler(
     Ok(ok(settings))
 }
 
+/// Import the domain provisioned by the Linux installer without replacing admin settings.
+pub async fn import_installed_https_domain(state: &SharedState, domain: &str) -> Result<(), AppError> {
+    if state.is_cloud || domain.is_empty() {
+        return Ok(());
+    }
+    let domain = normalize_domain(domain)?;
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query(
+        "INSERT INTO server_domain_settings (id, domain, email, https, updated_at) \
+         VALUES (1, ?1, '', 1, ?2) ON CONFLICT(id) DO NOTHING",
+    )
+    .bind(domain)
+    .bind(Utc::now().timestamp_millis())
+    .execute(&conn)
+    .await
+    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    Ok(())
+}
+
 pub async fn load(state: &SharedState) -> Result<ServerDomainSettings, AppError> {
     use sqlx::Row;
     let conn = crate::git::repositories::db::get_conn(state).await;
@@ -701,6 +720,22 @@ fn normalize_email(value: &str) -> Result<String, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn installer_imports_https_once() {
+        let (state, path) = crate::testing::test_state().await;
+        import_installed_https_domain(&state, "Panel.Example.com")
+            .await
+            .unwrap();
+        import_installed_https_domain(&state, "different.example.com")
+            .await
+            .unwrap();
+        let settings = load(&state).await.unwrap();
+        assert_eq!(settings.domain.as_deref(), Some("panel.example.com"));
+        assert!(settings.https);
+        state.db.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn server_domain_custom_certificate_and_issuer_switch_are_complete() {

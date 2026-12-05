@@ -46,6 +46,20 @@ When reclaiming disk space, keep the points referenced by `.channel-stable` and
 On a public self-hosted server, the bundled Caddy can issue and renew a trusted
 certificate for your panel domain.
 
+On a new Linux installation, point the domain at the server and open ports 80
+and 443 before running the installer. Enter the domain at the HTTPS prompt, or
+pass it with `--domain` for unattended installs:
+
+```bash
+curl -fsSL https://litepod.sh/install.sh | bash -s -- --domain panel.example.com
+```
+
+The installer verifies HTTPS before showing the URL and token for the first account.
+If verification times out, correct DNS or firewall settings and rerun the same
+installer to resume.
+
+To enable HTTPS from an existing panel:
+
 1. Point the domain's DNS `A` record to the server's public IPv4 address. If the
    domain has an `AAAA` record, it must also reach Caddy over IPv6.
 2. Allow inbound TCP on ports 80 and 443 and make sure those connections reach
