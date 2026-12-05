@@ -73,6 +73,7 @@ struct AdminBillingAccount {
     user_id: String,
     name: String,
     email: String,
+    created_at: String,
     status: Option<String>,
     polar_customer_id: Option<String>,
     polar_subscription_id: Option<String>,
@@ -94,7 +95,7 @@ pub async fn admin_accounts_handler(
     require_cloud_sysadmin(&state, &user).await?;
     use sqlx::Row;
     let conn = crate::git::repositories::db::get_conn(&state).await;
-    let rows = sqlx::query("SELECT u.id, u.name, u.email, ba.status, ba.polar_customer_id, ba.polar_subscription_id, ba.polar_product_id, ba.period_starts_at, ba.period_ends_at, ba.grace_until FROM users u LEFT JOIN billing_accounts ba ON ba.user_id = u.id ORDER BY u.email")
+    let rows = sqlx::query("SELECT u.id, u.name, u.email, ba.status, ba.polar_customer_id, ba.polar_subscription_id, ba.polar_product_id, ba.period_starts_at, ba.period_ends_at, ba.grace_until, u.created_at FROM users u LEFT JOIN billing_accounts ba ON ba.user_id = u.id ORDER BY u.email")
         .fetch_all(&conn)
         .await
         .map_err(|e| AppError::DatabaseError(e.to_string()))?;
@@ -109,6 +110,9 @@ pub async fn admin_accounts_handler(
                 .map_err(|e| AppError::DatabaseError(e.to_string()))?,
             email: row
                 .try_get(2)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            created_at: row
+                .try_get("created_at")
                 .map_err(|e| AppError::DatabaseError(e.to_string()))?,
             status: row
                 .try_get(3)

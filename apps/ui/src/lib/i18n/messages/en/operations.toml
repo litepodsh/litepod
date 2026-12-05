@@ -195,6 +195,7 @@ retention_description = "Older events are deleted automatically every day. {defa
 retention_failed = "Could not update the retention."
 retention_invalid = "Enter a whole number between {default} and {max}."
 retention_updated = "Retention updated"
+sort_loaded = "Sorting applies to loaded events."
 title = "Security"
 user_activity = "Security activity"
 when = "When"

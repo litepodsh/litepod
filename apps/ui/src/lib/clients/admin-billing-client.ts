@@ -4,6 +4,7 @@ export type AdminBillingAccount = {
 	user_id: string;
 	name: string;
 	email: string;
+	created_at: string;
 	status: string | null;
 	polar_customer_id: string | null;
 	polar_subscription_id: string | null;

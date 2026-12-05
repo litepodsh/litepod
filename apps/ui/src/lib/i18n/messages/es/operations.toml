@@ -195,6 +195,7 @@ retention_description = "Los eventos más antiguos se eliminan automáticamente 
 retention_failed = "No se pudo actualizar la retención."
 retention_invalid = "Indica un número entero entre {default} y {max}."
 retention_updated = "Retención actualizada"
+sort_loaded = "El orden se aplica a los eventos cargados."
 title = "Seguridad"
 user_activity = "Actividad de seguridad"
 when = "Fecha"

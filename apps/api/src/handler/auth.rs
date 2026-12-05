@@ -12,11 +12,11 @@ use crate::cqrs::commands::auth;
 use crate::cqrs::commands::invitation;
 use crate::cqrs::queries::auth as auth_queries;
 use crate::dtos::auth::{
-    CompleteTotpLoginRequest, ConfirmEmailVerificationRequest, ConfirmEmailVerificationResponse,
-    EmailVerificationPendingResponse, LoginErrorResponse, LoginRequest,
+    CompletePasskeyLoginRequest, CompleteTotpLoginRequest, ConfirmEmailVerificationRequest,
+    ConfirmEmailVerificationResponse, EmailVerificationPendingResponse, LoginErrorResponse,
+    LoginRequest, PasskeyLoginOptionsRequest, PasskeySigninOptionsResponse,
     PasswordResetConfirmRequest, PasswordResetRequest, RegisterRequest, RegistrationStatusResponse,
     ResendEmailVerificationRequest, SetupCheckResponse, SetupRequest, TotpChallengeResponse,
-    CompletePasskeyLoginRequest, PasskeyLoginOptionsRequest, PasskeySigninOptionsResponse,
 };
 use crate::dtos::invitation::AcceptInvitationRequest;
 use crate::dtos::response::{AppError, accepted, created, ok};
@@ -452,7 +452,7 @@ pub async fn login_handler(
                 Some(&actor.user_id),
                 &actor,
                 "auth.login",
-                None,
+                Some("password"),
             )
             .await;
             let metadata = serde_json::json!({ "method": "password", "mfa": false }).to_string();
@@ -532,7 +532,16 @@ pub async fn login_totp_handler(
     let user_agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
     let (resp, token, mfa_method) =
         auth::complete_totp_login(&state, &req.challenge_token, &req.code, user_agent).await?;
-    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "password", mfa_method).await)
+    Ok(second_factor_login(
+        &state,
+        jar,
+        context.as_deref(),
+        resp,
+        token,
+        "password",
+        mfa_method,
+    )
+    .await)
 }
 
 #[utoipa::path(
@@ -552,9 +561,12 @@ pub async fn login_passkey_options_handler(
     Json(req): Json<PasskeyLoginOptionsRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let origin = headers.get("origin").and_then(|v| v.to_str().ok());
-    Ok(ok(
-        auth::start_passkey_login(&state, &req.challenge_token, origin).await?
-    ))
+    Ok(ok(auth::start_passkey_login(
+        &state,
+        &req.challenge_token,
+        origin,
+    )
+    .await?))
 }
 
 #[utoipa::path(
@@ -585,7 +597,16 @@ pub async fn login_passkey_handler(
         user_agent,
     )
     .await?;
-    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "password", "passkey").await)
+    Ok(second_factor_login(
+        &state,
+        jar,
+        context.as_deref(),
+        resp,
+        token,
+        "password",
+        "passkey",
+    )
+    .await)
 }
 
 #[utoipa::path(
@@ -638,7 +659,16 @@ pub async fn passkey_signin_handler(
     )
     .await?;
     // A user-verified passkey is two factors on its own.
-    Ok(second_factor_login(&state, jar, context.as_deref(), resp, token, "passkey", "passkey").await)
+    Ok(second_factor_login(
+        &state,
+        jar,
+        context.as_deref(),
+        resp,
+        token,
+        "passkey",
+        "passkey",
+    )
+    .await)
 }
 
 /// Record a login finished with a second factor and set its session cookie.
@@ -659,17 +689,22 @@ async fn second_factor_login(
         token_id: None,
         token_name: None,
     };
+    // "password + totp", "password + passkey", or just "passkey" when it was the only step.
+    let how = if method == mfa_method {
+        method.to_owned()
+    } else {
+        format!("{method} + {mfa_method}")
+    };
     let _ = crate::security::security_events::record(
         state,
         Some(&actor.user_id),
         &actor,
         "auth.login",
-        None,
+        Some(&how),
     )
     .await;
     let metadata =
-        serde_json::json!({ "method": method, "mfa": true, "mfa_method": mfa_method })
-            .to_string();
+        serde_json::json!({ "method": method, "mfa": true, "mfa_method": mfa_method }).to_string();
     audit_auth_event(state, &actor, "auth.login", Some(&metadata), context).await;
     (
         add_session_cookie(state, jar, token).await,
