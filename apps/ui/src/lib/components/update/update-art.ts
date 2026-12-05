@@ -56,7 +56,8 @@ function glyphs(text: string, scale: number) {
 			for (let c = 0; c < w; c++)
 				if (g[r * w + c] === '1')
 					for (let a = 0; a < scale; a++)
-						for (let b = 0; b < scale; b++) cells.push({ i: (x + c) * scale + a, j: r * scale + b });
+						for (let b = 0; b < scale; b++)
+							cells.push({ i: (x + c) * scale + a, j: r * scale + b });
 		x += w + 1;
 	}
 	return { cells, w: Math.max(0, x - 1) * scale, h: 5 * scale };

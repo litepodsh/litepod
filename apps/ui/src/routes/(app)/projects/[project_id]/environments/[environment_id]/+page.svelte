@@ -82,6 +82,10 @@
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { createApplicationSearch } from '#lib/utils/application-search.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import SoftCheckbox from '#lib/components/custom/soft-checkbox.svelte';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
@@ -117,6 +121,19 @@
 	let applicationStatus = $state<Record<string, DeploymentDto['status']>>({});
 	let sparklines = $state<Sparklines | null>(null);
 	let hoveredRequests = $state<{ id: string; index: number } | null>(null);
+	// Fuzzy filter over the environment's applications (see `createApplicationSearch`).
+	let appQuery = $state('');
+	const searchApplications = $derived(createApplicationSearch(environment?.applications ?? []));
+	const visibleApplications = $derived(searchApplications(appQuery));
+	// A query belongs to the environment it was typed in. The page swaps in a fresh
+	// `environment` object on every reload, so compare ids, not objects.
+	let queryEnvironmentId: string | undefined;
+	$effect(() => {
+		const id = environment?.id;
+		if (id === queryEnvironmentId) return;
+		queryEnvironmentId = id;
+		appQuery = '';
+	});
 	let selectMode = $state(false);
 	let selectedIds = $state<Set<string>>(new Set());
 	let bulkBusy = $state(false);
@@ -138,7 +155,7 @@
 	}
 
 	function markCursor(id: string) {
-		const idx = environment?.applications.findIndex((application) => application.id === id) ?? -1;
+		const idx = visibleApplications.findIndex((application) => application.id === id);
 		if (idx >= 0) cursorIndex = idx;
 	}
 
@@ -165,10 +182,10 @@
 		not_deployed: { dot: toneDot('neutral'), label: t('projects.environment.not_deployed') },
 	};
 
+	// With a search, "select all" and the arrow keys work on the matching applications.
 	const allSelected = $derived(
-		!!environment &&
-			environment.applications.length > 0 &&
-			environment.applications.every((application) => selectedIds.has(application.id)),
+		visibleApplications.length > 0 &&
+			visibleApplications.every((application) => selectedIds.has(application.id)),
 	);
 
 	function toggleSelected(id: string) {
@@ -191,7 +208,7 @@
 		if (!environment) return;
 		selectedIds = allSelected
 			? new Set()
-			: new Set(environment.applications.map((application) => application.id));
+			: new Set(visibleApplications.map((application) => application.id));
 	}
 
 	// ponytail: Ctrl/⌘+hover paints a selection like a file explorer. First card touched
@@ -233,7 +250,7 @@
 				return;
 			}
 			if (!(event.key in DIRS) || typingInField()) return;
-			const apps = environment?.applications ?? [];
+			const apps = visibleApplications;
 			if (apps.length === 0 || selectedIds.size === 0) return;
 			let from = cursorIndex;
 			if (from === null || from < 0 || from >= apps.length) {
@@ -917,10 +934,10 @@
 		</div>
 	{:else if detail && environment}
 		{@const currentEnvironment = environment}
-		{@const databaseApplications = currentEnvironment.applications.filter((application) =>
+		{@const databaseApplications = visibleApplications.filter((application) =>
 			DATABASE_KINDS.has(application.template_kind ?? ''),
 		)}
-		{@const regularApplications = currentEnvironment.applications.filter(
+		{@const regularApplications = visibleApplications.filter(
 			(application) => !DATABASE_KINDS.has(application.template_kind ?? ''),
 		)}
 
@@ -1022,6 +1039,28 @@
 			</div>
 
 			{#if currentEnvironment.applications.length > 0}
+				<InputGroup.Root class="sm:max-w-sm">
+					<InputGroup.Addon><SearchIcon class="size-4" /></InputGroup.Addon>
+					<InputGroup.Input
+						type="search"
+						bind:value={appQuery}
+						placeholder={t('projects.environment.search_applications')}
+						aria-label={t('projects.environment.search_applications')}
+						onkeydown={(event) => {
+							if (event.key === 'Escape' && appQuery) {
+								event.stopPropagation();
+								appQuery = '';
+							}
+						}} />
+					{#if appQuery}
+						<InputGroup.Addon align="inline-end">
+							<InputGroup.Button
+								size="icon-xs"
+								aria-label={t('projects.common.clear')}
+								onclick={() => (appQuery = '')}><XIcon class="size-3.5" /></InputGroup.Button>
+						</InputGroup.Addon>
+					{/if}
+				</InputGroup.Root>
 				<div class="flex min-h-9 flex-wrap items-center gap-2">
 					<label class="flex cursor-pointer items-center gap-2 text-sm font-medium select-none">
 						<SoftCheckbox
@@ -1126,6 +1165,17 @@
 					</DropdownMenu.Root>
 				</div>
 			{:else}
+				{#if visibleApplications.length === 0}
+					<div
+						class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed p-8 text-center">
+						<SearchIcon class="text-muted-foreground size-6" />
+						<p class="mt-3 text-sm text-muted-foreground">
+							{t('projects.environment.no_applications_match', { query: appQuery.trim() })}
+						</p>
+						<Button variant="ghost" size="sm" class="mt-2" onclick={() => (appQuery = '')}
+							>{t('projects.common.clear')}</Button>
+					</div>
+				{/if}
 				{#snippet applicationCard(application: ApplicationDto, appIndex: number)}
 					{@const meta = statusMeta[applicationStatus[application.id] ?? '']}
 					{@const selected = selectMode && selectedIds.has(application.id)}

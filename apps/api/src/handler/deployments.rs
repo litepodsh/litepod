@@ -1205,7 +1205,9 @@ pub async fn get_previews_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppRead>,
 ) -> Result<impl IntoResponse, AppError> {
-    Ok(ok(deployment::previews::get(&state, &app.application_id).await?))
+    Ok(ok(
+        deployment::previews::get(&state, &app.application_id).await?
+    ))
 }
 
 pub async fn save_previews_handler(

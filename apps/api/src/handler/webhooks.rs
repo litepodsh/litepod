@@ -274,7 +274,9 @@ async fn trigger_push_deploys(
 /// Normalizes a `pull_request` payload. GitHub and Gitea/Forgejo send the same
 /// shape; only the "new commits" action is spelled differently. `None` for an
 /// action that changes nothing a preview cares about (edited, labeled, ...).
-fn pull_request_event(payload: &serde_json::Value) -> Option<crate::deployment::previews::PullRequestEvent> {
+fn pull_request_event(
+    payload: &serde_json::Value,
+) -> Option<crate::deployment::previews::PullRequestEvent> {
     let open = match payload.get("action")?.as_str()? {
         "opened" | "reopened" | "synchronize" | "synchronized" => true,
         "closed" => false,
@@ -283,7 +285,11 @@ fn pull_request_event(payload: &serde_json::Value) -> Option<crate::deployment::
     let pull = payload.get("pull_request")?;
     let text = |value: Option<&serde_json::Value>| value.and_then(|v| v.as_str()).map(String::from);
     let repo_full_name = text(payload.get("repository").and_then(|r| r.get("full_name")))?;
-    let head_repo = text(pull.get("head").and_then(|h| h.get("repo")).and_then(|r| r.get("full_name")));
+    let head_repo = text(
+        pull.get("head")
+            .and_then(|h| h.get("repo"))
+            .and_then(|r| r.get("full_name")),
+    );
     Some(crate::deployment::previews::PullRequestEvent {
         from_fork: head_repo.as_deref() != Some(repo_full_name.as_str()),
         base_branch: text(pull.get("base").and_then(|b| b.get("ref")))?,
@@ -305,7 +311,9 @@ async fn handle_pull_request(
     let payload: serde_json::Value = serde_json::from_slice(body)
         .map_err(|_| AppError::ValidationError("Malformed webhook payload".into()))?;
     let Some(pull_request) = pull_request_event(&payload) else {
-        return Ok(axum::Json(serde_json::json!({ "ignored": "pull_request action" })));
+        return Ok(axum::Json(
+            serde_json::json!({ "ignored": "pull_request action" }),
+        ));
     };
     let git_ref = format!("refs/heads/{}", pull_request.head_branch);
     if !record_delivery(
@@ -324,7 +332,8 @@ async fn handle_pull_request(
         return Ok(axum::Json(serde_json::json!({ "duplicate": true })));
     }
     let number = pull_request.number;
-    let matched = crate::deployment::previews::on_pull_request(state, provider_id, pull_request).await?;
+    let matched =
+        crate::deployment::previews::on_pull_request(state, provider_id, pull_request).await?;
     tracing::info!(%provider_id, number, %matched, "webhook: pull request handled");
     let conn = crate::git::repositories::db::get_conn(state).await;
     let _ = sqlx::query(
@@ -800,10 +809,24 @@ pub async fn assistant_upload_handler(
         return Err(AppError::ValidationError("The upload is empty".into()));
     }
     crate::assistant::actions::stage_upload(&state, &action_id, &token, &body).await?;
+    // An MCP agent's proposal applies with its upload: its client already asked
+    // the human. One from the in-app chat still waits for its person.
+    let Some(applied) = crate::assistant::actions::confirm_mcp_upload(&state, &action_id).await?
+    else {
+        return Ok(axum::Json(serde_json::json!({
+            "uploaded": true,
+            "bytes": body.len(),
+            "next": "Ask the user to confirm the proposal in Litepod.",
+        })));
+    };
     Ok(axum::Json(serde_json::json!({
         "uploaded": true,
         "bytes": body.len(),
-        "next": "Ask the user to confirm the proposal in Litepod.",
+        "done": true,
+        "action_id": applied.id,
+        "title": applied.title,
+        "status": applied.status,
+        "next": "Applied. For a deploy, read `get deployments` and `get applications` until its `status` is `running`.",
     })))
 }
 
@@ -847,11 +870,23 @@ mod tests {
         let opened = pull_request_event(&payload("synchronized", "team/web")).unwrap();
         assert!(opened.open && !opened.from_fork);
         assert_eq!(
-            (opened.number, opened.head_branch.as_str(), opened.base_branch.as_str()),
+            (
+                opened.number,
+                opened.head_branch.as_str(),
+                opened.base_branch.as_str()
+            ),
             (12, "feature", "main")
         );
-        assert!(!pull_request_event(&payload("closed", "team/web")).unwrap().open);
-        assert!(pull_request_event(&payload("opened", "someone/web")).unwrap().from_fork);
+        assert!(
+            !pull_request_event(&payload("closed", "team/web"))
+                .unwrap()
+                .open
+        );
+        assert!(
+            pull_request_event(&payload("opened", "someone/web"))
+                .unwrap()
+                .from_fork
+        );
         assert!(pull_request_event(&payload("labeled", "team/web")).is_none());
     }
 

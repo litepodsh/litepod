@@ -104,103 +104,101 @@
 </script>
 
 {#snippet row(task: ScheduledTask)}
-			{@const runs = executions[task.id] ?? []}
-			{@const last = runs.find((run) => !isActiveRun(run))}
-			{@const Icon = RUNNER_ICON[task.runner]}
-			<tr
-				class="cursor-pointer transition-colors duration-150 not-last:lp-groove-b hover:bg-muted/60"
-				onclick={(event) => {
-					if (!(event.target as HTMLElement).closest('button,a,[role=switch]')) onOpen(task);
-				}}>
-				<td class="max-w-64 px-4 py-3">
-					<button
-						type="button"
-						class="block max-w-full truncate text-left font-semibold hover:underline"
-						onclick={() => onOpen(task)}>{task.name}</button>
-					<small class="block truncate font-mono text-xs text-muted-foreground"
-						>{task.description || task.shell}</small>
-				</td>
-				<td class="px-3 py-3 whitespace-nowrap">
-					{describeCron(task.cron_expression)?.replace(' UTC', '') ?? task.cron_expression}
-					<small class="block font-mono text-xs text-muted-foreground"
-						>{task.cron_expression}</small>
-				</td>
-				<td class="px-3 py-3">
-					<!-- controlled by the owner: it flips `enabled` optimistically and flips it
+	{@const runs = executions[task.id] ?? []}
+	{@const last = runs.find((run) => !isActiveRun(run))}
+	{@const Icon = RUNNER_ICON[task.runner]}
+	<tr
+		class="cursor-pointer transition-colors duration-150 not-last:lp-groove-b hover:bg-muted/60"
+		onclick={(event) => {
+			if (!(event.target as HTMLElement).closest('button,a,[role=switch]')) onOpen(task);
+		}}>
+		<td class="max-w-64 px-4 py-3">
+			<button
+				type="button"
+				class="block max-w-full truncate text-left font-semibold hover:underline"
+				onclick={() => onOpen(task)}>{task.name}</button>
+			<small class="block truncate font-mono text-xs text-muted-foreground"
+				>{task.description || task.shell}</small>
+		</td>
+		<td class="px-3 py-3 whitespace-nowrap">
+			{describeCron(task.cron_expression)?.replace(' UTC', '') ?? task.cron_expression}
+			<small class="block font-mono text-xs text-muted-foreground">{task.cron_expression}</small>
+		</td>
+		<td class="px-3 py-3">
+			<!-- controlled by the owner: it flips `enabled` optimistically and flips it
 					     back on failure, so the switch animates both ways and never remounts -->
-					<SoftSwitch
-						size="sm"
-						checked={task.enabled}
-						aria-label={t('organizations.task_ui.enable_task', { name: task.name })}
-						onCheckedChange={() => onToggle(task)} />
-				</td>
-				<td class="px-3 py-3 whitespace-nowrap">
-					{#if task.active_execution_id}
-						<Badge variant="secondary"
-							><span
-								class="size-1.5 animate-pulse rounded-full bg-warning motion-reduce:animate-none"
-							></span
-							>{t('organizations.tasks.running')}</Badge>
-					{:else if !last}
-						<Badge variant="outline">{t('organizations.task_ui.never_run')}</Badge>
-					{:else if runOutcome(last) === 'ok'}
-						<Badge variant="success">{t('organizations.task_ui.succeeded')}</Badge>
-					{:else}
-						<Badge variant="destructive">{t('organizations.task_ui.failed')}</Badge>
-					{/if}
-					{#if last}<small class="mt-0.5 block text-xs text-muted-foreground"
-							>{relativeTime(last.queued_at, now, i18n.locale)}, {formatDuration(
-								runDurationMs(last),
-							)}</small
-						>{/if}
-				</td>
-				<td class="px-3 py-3">
-					{#if runs.length}<RunBars executions={runs} />{:else}<span
-							class="text-xs text-muted-foreground">{t('organizations.task_ui.no_runs')}</span
-						>{/if}
-				</td>
-				<!-- fixed width, one line: toggling the switch must not reflow the table -->
-				<td
-					class="w-40 min-w-40 px-3 py-3 whitespace-nowrap"
-					title={task.enabled && task.next_run_at ? utcTime(task.next_run_at) : undefined}>
-					{#if task.enabled && task.next_run_at}
-						{relativeTime(task.next_run_at, now, i18n.locale)}
-					{:else}
-						<span class="text-muted-foreground"
-							>{task.enabled ? '-' : t('organizations.task_ui.paused')}</span>
-					{/if}
-				</td>
-				<td class="max-w-48 px-3 py-3">
-					<span class="flex min-w-0 items-center gap-1.5"
-						><Icon class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate"
-							>{target(task)}</span
-						></span>
-					<small class="block font-mono text-xs text-muted-foreground">{task.runner}</small>
-				</td>
-				<td class="px-3 py-3 text-right">
-					<span class="inline-flex items-center gap-0.5">
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t('organizations.task_ui.run_task', { name: task.name })}
-							title={t('organizations.tasks.run_now')}
-							onclick={() => onRun(task)}><PlayIcon /></Button>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={t('organizations.task_ui.kind_edit')}
-							title={t('organizations.task_ui.kind_edit')}
-							onclick={() => onEdit(task)}><PencilIcon /></Button>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							class="text-muted-foreground hover:text-destructive"
-							aria-label={t('organizations.tasks.delete_task')}
-							title={t('organizations.tasks.delete_task')}
-							onclick={() => onDelete(task)}><Trash2Icon /></Button>
-					</span>
-				</td>
-			</tr>
+			<SoftSwitch
+				size="sm"
+				checked={task.enabled}
+				aria-label={t('organizations.task_ui.enable_task', { name: task.name })}
+				onCheckedChange={() => onToggle(task)} />
+		</td>
+		<td class="px-3 py-3 whitespace-nowrap">
+			{#if task.active_execution_id}
+				<Badge variant="secondary"
+					><span class="size-1.5 animate-pulse rounded-full bg-warning motion-reduce:animate-none"
+					></span
+					>{t('organizations.tasks.running')}</Badge>
+			{:else if !last}
+				<Badge variant="outline">{t('organizations.task_ui.never_run')}</Badge>
+			{:else if runOutcome(last) === 'ok'}
+				<Badge variant="success">{t('organizations.task_ui.succeeded')}</Badge>
+			{:else}
+				<Badge variant="destructive">{t('organizations.task_ui.failed')}</Badge>
+			{/if}
+			{#if last}<small class="mt-0.5 block text-xs text-muted-foreground"
+					>{relativeTime(last.queued_at, now, i18n.locale)}, {formatDuration(
+						runDurationMs(last),
+					)}</small
+				>{/if}
+		</td>
+		<td class="px-3 py-3">
+			{#if runs.length}<RunBars executions={runs} />{:else}<span
+					class="text-xs text-muted-foreground">{t('organizations.task_ui.no_runs')}</span
+				>{/if}
+		</td>
+		<!-- fixed width, one line: toggling the switch must not reflow the table -->
+		<td
+			class="w-40 min-w-40 px-3 py-3 whitespace-nowrap"
+			title={task.enabled && task.next_run_at ? utcTime(task.next_run_at) : undefined}>
+			{#if task.enabled && task.next_run_at}
+				{relativeTime(task.next_run_at, now, i18n.locale)}
+			{:else}
+				<span class="text-muted-foreground"
+					>{task.enabled ? '-' : t('organizations.task_ui.paused')}</span>
+			{/if}
+		</td>
+		<td class="max-w-48 px-3 py-3">
+			<span class="flex min-w-0 items-center gap-1.5"
+				><Icon class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate"
+					>{target(task)}</span
+				></span>
+			<small class="block font-mono text-xs text-muted-foreground">{task.runner}</small>
+		</td>
+		<td class="px-3 py-3 text-right">
+			<span class="inline-flex items-center gap-0.5">
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-label={t('organizations.task_ui.run_task', { name: task.name })}
+					title={t('organizations.tasks.run_now')}
+					onclick={() => onRun(task)}><PlayIcon /></Button>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-label={t('organizations.task_ui.kind_edit')}
+					title={t('organizations.task_ui.kind_edit')}
+					onclick={() => onEdit(task)}><PencilIcon /></Button>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					class="text-muted-foreground hover:text-destructive"
+					aria-label={t('organizations.tasks.delete_task')}
+					title={t('organizations.tasks.delete_task')}
+					onclick={() => onDelete(task)}><Trash2Icon /></Button>
+			</span>
+		</td>
+	</tr>
 {/snippet}
 
 {#snippet folderHead(folder: string, list: ScheduledTask[], open: boolean)}
@@ -219,8 +217,7 @@
 							: ''}" />
 					<span
 						class="grid size-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground shadow-xs ring-1 ring-border/60">
-						{#if open}<FolderOpenIcon class="size-3.5" />{:else}<FolderIcon
-								class="size-3.5" />{/if}
+						{#if open}<FolderOpenIcon class="size-3.5" />{:else}<FolderIcon class="size-3.5" />{/if}
 					</span>
 					<span
 						class="truncate text-[13px] font-semibold {folder

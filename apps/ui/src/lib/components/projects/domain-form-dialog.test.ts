@@ -224,3 +224,38 @@ it('focuses the host when it opens, and the route when the host is prefilled', a
 		expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Path' })),
 	);
 });
+
+it('turns HTTPS on and sends the grpc protocol for a gRPC server', async () => {
+	const onSubmit = vi.fn().mockResolvedValue(undefined);
+	render(DomainFormDialog, {
+		open: true,
+		domain: { id: 'domain', host: 'grpc.example.com', port: 50051, https: false } as DomainDto,
+		onSubmit,
+	});
+	await fireEvent.click(await screen.findByRole('switch', { name: 'gRPC server' }));
+	await fireEvent.submit(screen.getByRole('textbox', { name: 'Host' }).closest('form')!);
+	await waitFor(() =>
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({ protocol: 'grpc', https: true, port: 50051 }),
+		),
+	);
+});
+
+it('keeps a saved gRPC domain on gRPC when editing it', async () => {
+	const onSubmit = vi.fn().mockResolvedValue(undefined);
+	render(DomainFormDialog, {
+		open: true,
+		domain: {
+			id: 'domain',
+			host: 'grpc.example.com',
+			port: 50051,
+			https: true,
+			protocol: 'grpc',
+		} as DomainDto,
+		onSubmit,
+	});
+	await fireEvent.submit(screen.getByRole('textbox', { name: 'Host' }).closest('form')!);
+	await waitFor(() =>
+		expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ protocol: 'grpc' })),
+	);
+});

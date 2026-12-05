@@ -131,7 +131,8 @@
 	{/if}
 {/snippet}
 
-<header class="@container/header lp-groove-b sticky top-0 z-30 h-(--app-header-height) bg-background">
+<header
+	class="@container/header lp-groove-b sticky top-0 z-30 h-(--app-header-height) bg-background">
 	<div class="flex h-full min-w-0 items-center gap-1.5 px-3 sm:px-4">
 		<!-- On the right the toggle moves to the far end, next to the sidebar, with its icon mirrored. -->
 		<Sidebar.Trigger

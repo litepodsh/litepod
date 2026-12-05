@@ -6,6 +6,13 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import AdminCopyField from './admin-copy-field.svelte';
+	import AdminSortHeader from './admin-sort-header.svelte';
+	import {
+		adminTimestamp,
+		createAdminTableSort,
+		formatAdminDate,
+	} from './admin-table-sort.svelte.js';
 	import { listSecurityEvents, type SecurityEvent } from '#lib/clients/admin-security-client.js';
 	import { toast } from '#lib/utils/toast.js';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
@@ -27,6 +34,18 @@
 	let loadingMore = $state(false);
 	let hasMore = $state(false);
 	let ip = $state('');
+
+	const sortValues = {
+		when: (event) => adminTimestamp(event.created_at),
+		action: (event) => event.action,
+		user: (event) => subject(event) ?? event.user_id,
+		ip: (event) => event.source_ip,
+		location: (event) => place(event) || null,
+		device: (event) => event.user_agent,
+	} satisfies Record<string, (event: SecurityEvent) => string | number | null>;
+	const sort = createAdminTableSort(sortValues, 'when');
+	// shortcut: Sort loaded events, move sorting to the API for ordering across pages.
+	const sorted = $derived(sort.rows(events));
 
 	async function fetchPage(before?: string) {
 		const page = await listSecurityEvents({
@@ -67,12 +86,6 @@
 	function filterByIp(value: string) {
 		ip = value;
 		void refresh();
-	}
-
-	function formatDate(value: string) {
-		// SQLite `datetime('now')` is UTC without a zone marker.
-		const d = new Date(`${value.replace(' ', 'T')}Z`);
-		return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 	}
 
 	function place(event: SecurityEvent) {
@@ -127,21 +140,24 @@
 			<table class="w-full text-left text-sm">
 				<thead class="border-b bg-muted/40 text-muted-foreground">
 					<tr>
-						<th class="p-3 font-medium">{t('operations.security.when')}</th>
-						<th class="p-3 font-medium">{t('operations.security.action')}</th>
-						{#if !userId}
-							<th class="p-3 font-medium">{t('operations.users.user')}</th>
-						{/if}
-						<th class="p-3 font-medium">{t('operations.security.ip')}</th>
-						<th class="p-3 font-medium">{t('operations.security.location')}</th>
-						<th class="p-3 font-medium">{t('operations.security.device')}</th>
+						{#each sort.columns as column (column)}
+							{#if column !== 'user' || !userId}
+								<AdminSortHeader
+									label={t(
+										column === 'user' ? 'operations.users.user' : `operations.security.${column}`,
+									)}
+									direction={sort.directionFor(column)}
+									onclick={() =>
+										sort.toggle(column, column === 'when' ? 'descending' : 'ascending')} />
+							{/if}
+						{/each}
 					</tr>
 				</thead>
 				<tbody>
-					{#each events as event (event.id)}
+					{#each sorted as event (event.id)}
 						<tr class="border-b last:border-0 {event.flag ? 'bg-destructive/5' : ''}">
 							<td class="text-muted-foreground p-3 whitespace-nowrap">
-								{formatDate(event.created_at)}
+								{formatAdminDate(event.created_at)}
 							</td>
 							<td class="p-3">
 								<div class="flex flex-wrap items-center gap-1.5">
@@ -163,22 +179,32 @@
 								{/if}
 							</td>
 							{#if !userId}
+								{@const name = subject(event) ?? event.user_id}
 								<td class="p-3">
 									{#if event.user_id}
-										<a href="/admin/users/{event.user_id}" class="font-medium hover:underline"
-											>{subject(event) ?? event.user_id}</a>
+										<AdminCopyField value={name}>
+											<a href="/admin/users/{event.user_id}" class="font-medium hover:underline"
+												>{name}</a>
+										</AdminCopyField>
 									{:else}
-										<span class="text-muted-foreground">{subject(event) ?? '—'}</span>
+										<span class="text-muted-foreground"><AdminCopyField value={name} /></span>
+									{/if}
+									{#if event.user_email && event.user_email !== name}
+										<div class="text-muted-foreground text-xs">
+											<AdminCopyField value={event.user_email} />
+										</div>
 									{/if}
 								</td>
 							{/if}
 							<td class="p-3 font-mono text-xs">
 								{#if event.source_ip}
-									<button
-										type="button"
-										class="hover:underline"
-										title={t('operations.security.filter_this_ip')}
-										onclick={() => filterByIp(event.source_ip ?? '')}>{event.source_ip}</button>
+									<AdminCopyField value={event.source_ip}>
+										<button
+											type="button"
+											class="hover:underline"
+											title={t('operations.security.filter_this_ip')}
+											onclick={() => filterByIp(event.source_ip ?? '')}>{event.source_ip}</button>
+									</AdminCopyField>
 								{:else}
 									—
 								{/if}
@@ -197,8 +223,11 @@
 			</table>
 		</div>
 		{#if hasMore}
-			<Button variant="outline" size="sm" onclick={() => more()} disabled={loadingMore}
-				>{t('operations.security.load_more')}</Button>
+			<div class="flex flex-wrap items-center gap-2">
+				<Button variant="outline" size="sm" onclick={() => more()} disabled={loadingMore}
+					>{t('operations.security.load_more')}</Button>
+				<p class="text-muted-foreground text-xs">{t('operations.security.sort_loaded')}</p>
+			</div>
 		{/if}
 	{/if}
 </div>

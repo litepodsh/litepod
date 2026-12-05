@@ -273,6 +273,8 @@ pub struct DomainDto {
     /// Plain HTTP answers with a 308 to HTTPS. Only meaningful with `https`; path
     /// domains follow their root.
     pub https_redirect: bool,
+    /// What Caddy speaks to the application: `http` (HTTP/1.1) or `grpc` (h2c).
+    pub protocol: String,
     pub is_primary: bool,
     /// Fully resolved address, e.g. `http://localhost:10000`.
     pub url: String,
@@ -449,6 +451,9 @@ pub struct CreateDomainRequest {
     /// `/api` style prefix; empty or `/` means the host's root (on update: clears it).
     #[serde(default)]
     pub path: Option<String>,
+    /// `http` or `grpc`. `http` when creating without one; kept on update.
+    #[serde(default)]
+    pub protocol: Option<String>,
     #[serde(default)]
     pub server_id: Option<String>,
 }
@@ -467,6 +472,9 @@ pub struct UpdateDomainRequest {
     /// `/api` style prefix; empty or `/` means the host's root (on update: clears it).
     #[serde(default)]
     pub path: Option<String>,
+    /// `http` or `grpc`. `http` when creating without one; kept on update.
+    #[serde(default)]
+    pub protocol: Option<String>,
     #[serde(default)]
     pub server_id: Option<String>,
 }

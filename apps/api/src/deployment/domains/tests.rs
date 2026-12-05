@@ -137,6 +137,7 @@ fn private_only_rejects_public_domains_but_keeps_local_hosts_available() {
 
 fn dns_candidate() -> DomainDto {
     DomainDto {
+        protocol: "http".into(),
         path: None,
         certificate_id: None,
         certificate_name: None,
@@ -213,6 +214,7 @@ async fn first_domain_becomes_primary_and_later_ones_do_not() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -230,6 +232,7 @@ async fn first_domain_becomes_primary_and_later_ones_do_not() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -266,6 +269,7 @@ async fn the_control_plane_host_cannot_be_claimed_as_an_application_domain() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -287,6 +291,7 @@ async fn the_control_plane_host_cannot_be_claimed_as_an_application_domain() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -350,6 +355,7 @@ async fn group_targeted_application_requires_a_domain_pin() {
         &state,
         "application-group",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -369,6 +375,7 @@ async fn group_targeted_application_requires_a_domain_pin() {
         &state,
         "application-group",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: Some("server-99".into()),
             certificate: Default::default(),
@@ -455,6 +462,7 @@ async fn promoting_a_domain_demotes_the_previous_primary() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -471,6 +479,7 @@ async fn promoting_a_domain_demotes_the_previous_primary() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -489,6 +498,7 @@ async fn promoting_a_domain_demotes_the_previous_primary() {
         "application-1",
         &second.id,
         UpdateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -519,6 +529,7 @@ async fn deleting_the_primary_promotes_the_oldest_remaining() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -535,6 +546,7 @@ async fn deleting_the_primary_promotes_the_oldest_remaining() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -573,6 +585,7 @@ async fn duplicate_host_and_port_is_a_conflict() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -589,6 +602,7 @@ async fn duplicate_host_and_port_is_a_conflict() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -614,6 +628,7 @@ async fn edge_route_targets_lists_non_local_domains_for_one_server() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -630,6 +645,7 @@ async fn edge_route_targets_lists_non_local_domains_for_one_server() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -657,6 +673,7 @@ async fn rejects_a_second_public_domain_reusing_a_host_on_the_same_server() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -675,6 +692,7 @@ async fn rejects_a_second_public_domain_reusing_a_host_on_the_same_server() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -696,6 +714,7 @@ async fn rejects_a_second_public_domain_reusing_a_host_on_the_same_server() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -714,6 +733,7 @@ async fn rejects_a_second_public_domain_reusing_a_host_on_the_same_server() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -737,6 +757,7 @@ async fn update_may_keep_its_own_host_but_not_take_a_siblings() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -753,6 +774,7 @@ async fn update_may_keep_its_own_host_but_not_take_a_siblings() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -772,6 +794,7 @@ async fn update_may_keep_its_own_host_but_not_take_a_siblings() {
         "application-1",
         &a.id,
         UpdateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -791,6 +814,7 @@ async fn update_may_keep_its_own_host_but_not_take_a_siblings() {
         "application-1",
         &b.id,
         UpdateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -813,6 +837,7 @@ async fn update_may_keep_its_own_host_but_not_take_a_siblings() {
         "application-1",
         &b.id,
         UpdateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -991,6 +1016,7 @@ async fn generate_allocates_the_next_free_local_port() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1015,6 +1041,7 @@ async fn validation_rejects_bad_input_before_writing() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1031,6 +1058,7 @@ async fn validation_rejects_bad_input_before_writing() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1050,6 +1078,7 @@ async fn validation_rejects_bad_input_before_writing() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1076,6 +1105,7 @@ async fn port_mappings_cover_local_domains_only() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1092,6 +1122,7 @@ async fn port_mappings_cover_local_domains_only() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1108,6 +1139,7 @@ async fn port_mappings_cover_local_domains_only() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1173,6 +1205,7 @@ async fn compose_domains_dial_the_routed_service_not_the_compose_project() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1226,6 +1259,7 @@ async fn non_compose_domains_keep_dialing_the_deployment_container() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1259,6 +1293,7 @@ async fn routing_a_new_service_asks_for_a_redeploy_but_reusing_one_does_not() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1275,6 +1310,7 @@ async fn routing_a_new_service_asks_for_a_redeploy_but_reusing_one_does_not() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1328,6 +1364,7 @@ async fn a_stopped_deployment_is_never_routable() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1382,6 +1419,7 @@ async fn local_port_changes_flag_stale_but_proxied_edits_do_not() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1405,6 +1443,7 @@ async fn local_port_changes_flag_stale_but_proxied_edits_do_not() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1428,6 +1467,7 @@ async fn local_port_changes_flag_stale_but_proxied_edits_do_not() {
         "application-1",
         &local.id,
         UpdateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1514,6 +1554,7 @@ async fn local_port_outside_the_generation_range_is_accepted() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1549,6 +1590,7 @@ async fn port_constraints_lists_taken_local_ports_only() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1565,6 +1607,7 @@ async fn port_constraints_lists_taken_local_ports_only() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1594,6 +1637,7 @@ async fn duplicate_local_port_reports_the_conflicting_port() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1610,6 +1654,7 @@ async fn duplicate_local_port_reports_the_conflicting_port() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1702,6 +1747,7 @@ async fn caddy_recovery_handles_late_start_restart_failure_and_concurrent_writes
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -1829,6 +1875,7 @@ async fn certificate_changes_and_primary_survive_failed_caddy_updates() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             host: "api.example.com".into(),
@@ -1856,6 +1903,7 @@ async fn certificate_changes_and_primary_survive_failed_caddy_updates() {
         "application-1",
         &created.id,
         UpdateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             host: None,
@@ -1878,6 +1926,7 @@ async fn certificate_changes_and_primary_survive_failed_caddy_updates() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             host: "other.example.com".into(),
@@ -1918,6 +1967,7 @@ async fn add_domain(state: &SharedState, host: &str) -> DomainDto {
         state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -2174,6 +2224,7 @@ async fn deleting_the_last_basic_auth_user_unprotects_the_domains() {
         &state,
         "application-1",
         CreateDomainRequest {
+            protocol: None,
             path: None,
             server_id: None,
             certificate: Default::default(),
@@ -2232,6 +2283,7 @@ fn path_request(
     https: Option<bool>,
 ) -> CreateDomainRequest {
     CreateDomainRequest {
+        protocol: None,
         path: path.map(Into::into),
         server_id: None,
         certificate: Default::default(),
@@ -2245,6 +2297,7 @@ fn path_request(
 
 fn path_update(host: Option<&str>, https: Option<bool>) -> UpdateDomainRequest {
     UpdateDomainRequest {
+        protocol: None,
         path: None,
         server_id: None,
         certificate: Default::default(),
@@ -2451,5 +2504,117 @@ async fn root_https_change_propagates_to_paths() {
     let api = get(&state, "application-1", &api.id).await.unwrap();
     assert!(api.https);
     assert_eq!(api.url, "https://a.example.com/api");
+    cleanup(path);
+}
+
+#[test]
+fn protocol_names_are_normalized_and_unknown_ones_refused() {
+    assert_eq!(normalize_protocol(None).unwrap(), None);
+    assert_eq!(normalize_protocol(Some("  ")).unwrap(), None);
+    assert_eq!(
+        normalize_protocol(Some(" GRPC ")).unwrap(),
+        Some(PROTOCOL_GRPC)
+    );
+    assert_eq!(
+        normalize_protocol(Some("http")).unwrap(),
+        Some(PROTOCOL_HTTP)
+    );
+    assert!(normalize_protocol(Some("websocket")).is_err());
+}
+
+#[test]
+fn a_grpc_domain_needs_https_and_no_path() {
+    assert!(validate_protocol(PROTOCOL_GRPC, true, None).is_ok());
+    assert!(validate_protocol(PROTOCOL_GRPC, false, None).is_err());
+    assert!(validate_protocol(PROTOCOL_GRPC, true, Some("/api")).is_err());
+    // Plain HTTP domains keep every option they had.
+    assert!(validate_protocol(PROTOCOL_HTTP, false, Some("/api")).is_ok());
+}
+
+#[tokio::test]
+async fn a_grpc_domain_is_stored_and_kept_across_updates() {
+    let (state, path) = test_state(false).await;
+    let grpc_request = |https: Option<bool>| CreateDomainRequest {
+        protocol: Some("grpc".into()),
+        path: None,
+        server_id: None,
+        certificate: Default::default(),
+        host: "grpc.example.com".into(),
+        port: 50051,
+        https,
+        is_primary: None,
+        https_redirect: None,
+    };
+
+    let refused = create(&state, "application-1", grpc_request(Some(false))).await;
+    assert!(refused.unwrap_err().to_string().contains("HTTPS"));
+
+    let created = create(&state, "application-1", grpc_request(Some(true)))
+        .await
+        .unwrap();
+    assert_eq!(created.protocol, PROTOCOL_GRPC);
+    assert!(is_grpc(&state, &created.id).await.unwrap());
+
+    // An update that does not name the protocol keeps it.
+    let updated = update(
+        &state,
+        "application-1",
+        &created.id,
+        UpdateDomainRequest {
+            certificate: Default::default(),
+            host: None,
+            port: Some(50052),
+            https: None,
+            https_redirect: None,
+            is_primary: None,
+            path: None,
+            server_id: None,
+            protocol: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.protocol, PROTOCOL_GRPC);
+    assert_eq!(updated.port, 50052);
+
+    // Turning HTTPS off is refused while it speaks gRPC; switching back to http is not.
+    let off = update(
+        &state,
+        "application-1",
+        &created.id,
+        UpdateDomainRequest {
+            certificate: Default::default(),
+            host: None,
+            port: None,
+            https: Some(false),
+            https_redirect: None,
+            is_primary: None,
+            path: None,
+            server_id: None,
+            protocol: None,
+        },
+    )
+    .await;
+    assert!(off.is_err());
+    let back = update(
+        &state,
+        "application-1",
+        &created.id,
+        UpdateDomainRequest {
+            certificate: Default::default(),
+            host: None,
+            port: None,
+            https: Some(false),
+            https_redirect: None,
+            is_primary: None,
+            path: None,
+            server_id: None,
+            protocol: Some("http".into()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(back.protocol, PROTOCOL_HTTP);
+    assert!(!is_grpc(&state, &created.id).await.unwrap());
     cleanup(path);
 }

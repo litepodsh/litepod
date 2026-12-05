@@ -4,6 +4,13 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
+	import AdminCopyField from './admin-copy-field.svelte';
+	import AdminSortHeader from './admin-sort-header.svelte';
+	import {
+		adminTimestamp,
+		createAdminTableSort,
+		formatAdminDate,
+	} from './admin-table-sort.svelte.js';
 	import {
 		listUserMcpConnections,
 		revokeUserMcpConnection,
@@ -24,11 +31,22 @@
 
 	onMount(() => connections.load());
 
-	const utc = (time: string) => Date.parse(`${time}Z`);
+	const sortValues = {
+		mcp_agent: (connection) => connection.client_name,
+		organization: (connection) => connection.organization_name,
+		status: (connection) => Number(!isOpen(connection)),
+		mcp_last_used: (connection) => adminTimestamp(connection.last_used_at),
+		created: (connection) => adminTimestamp(connection.created_at),
+		mcp_until: (connection) => adminTimestamp(connection.closed_at ?? connection.expires_at),
+	} satisfies Record<string, (connection: McpConnection) => string | number | null>;
+	const sort = createAdminTableSort(sortValues, 'created');
+	const sorted = $derived(sort.rows(connections.data ?? []));
 
 	// A grant left to lapse is never marked closed, so its expiry counts too.
 	function isOpen(connection: McpConnection) {
-		return connection.closed_at === null && utc(connection.expires_at) > Date.now();
+		return (
+			connection.closed_at === null && (adminTimestamp(connection.expires_at) ?? 0) > Date.now()
+		);
 	}
 
 	async function revoke(connection: McpConnection) {
@@ -56,47 +74,55 @@
 		<table class="w-full text-left text-sm">
 			<thead class="border-b bg-muted/40 text-muted-foreground">
 				<tr>
-					<th class="p-3 font-medium">{t('operations.users.mcp_agent')}</th>
-					<th class="p-3 font-medium">{t('operations.users.organization')}</th>
-					<th class="p-3 font-medium">{t('operations.users.status')}</th>
-					<th class="p-3 font-medium">{t('operations.users.mcp_last_used')}</th>
-					<th class="p-3 font-medium">{t('operations.users.created')}</th>
-					<th class="p-3 font-medium">{t('operations.users.mcp_until')}</th>
+					{#each sort.columns as column (column)}
+						<AdminSortHeader
+							label={t(`operations.users.${column}`)}
+							direction={sort.directionFor(column)}
+							onclick={() =>
+								sort.toggle(
+									column,
+									['mcp_agent', 'organization', 'status'].includes(column)
+										? 'ascending'
+										: 'descending',
+								)} />
+					{/each}
 					<th class="p-3"></th>
 				</tr>
 			</thead>
 			<tbody>
-				{#each connections.data as connection (connection.id)}
+				{#each sorted as connection (connection.id)}
 					{@const open = isOpen(connection)}
+					{@const lastUsed = adminTimestamp(connection.last_used_at)}
 					<tr class="border-b last:border-0">
 						<td class="p-3 font-medium">
-							<span class="inline-flex items-center gap-2">
+							<AdminCopyField value={connection.client_name}>
 								<AgentIcon agent={connection.agent} class="size-4" />
 								{connection.client_name}
-							</span>
+							</AdminCopyField>
 						</td>
-						<td class="text-muted-foreground p-3">{connection.organization_name}</td>
+						<td class="text-muted-foreground p-3"
+							><AdminCopyField value={connection.organization_name} /></td>
 						<td class="p-3">
 							<Badge variant={open ? 'secondary' : 'outline'}>
 								{open ? t('account.sessions.mcp_open') : t('account.sessions.closed')}
 							</Badge>
 						</td>
 						<td class="text-muted-foreground p-3 whitespace-nowrap">
-							{#if connection.last_used_at}
+							{#if lastUsed !== null}
 								<time
-									datetime={`${connection.last_used_at}Z`}
-									title={new Date(utc(connection.last_used_at)).toLocaleString()}>
-									{relativeTime(utc(connection.last_used_at), Date.now(), i18n.locale)}
+									datetime={new Date(lastUsed).toISOString()}
+									title={formatAdminDate(connection.last_used_at)}>
+									{relativeTime(lastUsed, Date.now(), i18n.locale)}
 								</time>
 							{:else}
 								—
 							{/if}
 						</td>
 						<td class="text-muted-foreground p-3 whitespace-nowrap">
-							{new Date(utc(connection.created_at)).toLocaleString()}
+							{formatAdminDate(connection.created_at)}
 						</td>
 						<td class="text-muted-foreground p-3 whitespace-nowrap">
-							{new Date(utc(connection.closed_at ?? connection.expires_at)).toLocaleString()}
+							{formatAdminDate(connection.closed_at ?? connection.expires_at)}
 						</td>
 						<td class="p-3 text-right">
 							{#if open}

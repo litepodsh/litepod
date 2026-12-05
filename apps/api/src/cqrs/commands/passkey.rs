@@ -1,13 +1,15 @@
-//! Passkeys as an alternative second factor for accounts that already use TOTP.
+//! Passkeys for accounts that already use TOTP: as the second factor after a
+//! password, or alone to sign in (a passkey login always verifies the user, PIN
+//! or biometric, so it is two factors by itself).
 //!
-//! A passkey never replaces TOTP: one can only be registered while TOTP is on,
-//! and every check refuses them while TOTP is off, without deleting them.
+//! One can only be registered while TOTP is on, and every check refuses them
+//! while TOTP is off, without deleting them.
 
 use sha2::{Digest, Sha256};
 use webauthn_rs::prelude::{
-    CreationChallengeResponse, Passkey, PasskeyAuthentication, PasskeyRegistration,
-    PublicKeyCredential, RegisterPublicKeyCredential, RequestChallengeResponse, Url, Uuid,
-    Webauthn, WebauthnBuilder,
+    CreationChallengeResponse, DiscoverableAuthentication, Passkey, PasskeyAuthentication,
+    PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential,
+    RequestChallengeResponse, Url, Uuid, Webauthn, WebauthnBuilder,
 };
 
 use crate::dtos::account::PasskeyDto;
@@ -147,7 +149,8 @@ pub async fn finish_registration(
         .map_err(|_| rejected())?;
 
     let id = Uuid::now_v7().to_string();
-    let json = serde_json::to_string(&passkey).map_err(|e| AppError::InternalError(e.to_string()))?;
+    let json =
+        serde_json::to_string(&passkey).map_err(|e| AppError::InternalError(e.to_string()))?;
     account_repo::insert_passkey(state, &id, user_id, name, &json).await?;
     let mut all = list(state, user_id).await?;
     all.retain(|key| key.id == id);
@@ -166,7 +169,9 @@ pub async fn delete(state: &SharedState, user_id: &str, id: &str) -> Result<(), 
 /// Whether a login may offer the passkey step: TOTP on and at least one key.
 pub async fn usable(state: &SharedState, user_id: &str) -> Result<bool, AppError> {
     Ok(account_repo::is_totp_enabled(state, user_id).await?
-        && !account_repo::list_passkeys(state, user_id).await?.is_empty())
+        && !account_repo::list_passkeys(state, user_id)
+            .await?
+            .is_empty())
 }
 
 /// The browser's half of a passkey login, and the state to check its answer.
@@ -220,6 +225,54 @@ pub async fn verify_login(
     Ok(())
 }
 
+/// Start a sign-in with no email: the browser offers whichever passkey it holds
+/// for this site, so nothing here reveals which accounts have one.
+pub async fn start_signin(
+    state: &SharedState,
+    origin: Option<&str>,
+) -> Result<(RequestChallengeResponse, DiscoverableAuthentication), AppError> {
+    webauthn_for(state, origin)
+        .await?
+        .start_discoverable_authentication()
+        .map_err(|_| unavailable())
+}
+
+/// Check a passkey sign-in and return the account it belongs to.
+pub async fn verify_signin(
+    state: &SharedState,
+    authentication: DiscoverableAuthentication,
+    credential: &PublicKeyCredential,
+    origin: Option<&str>,
+) -> Result<String, AppError> {
+    let webauthn = webauthn_for(state, origin).await?;
+    let (handle, cred_id) = webauthn
+        .identify_discoverable_authentication(credential)
+        .map_err(|_| rejected())?;
+    // shortcut: scans every passkey row, fine for one install's users; index the
+    // credential id in its own column if this table grows large.
+    let (id, user_id, mut key) = account_repo::all_passkeys(state)
+        .await?
+        .into_iter()
+        .filter_map(|(id, user_id, json)| {
+            serde_json::from_str::<Passkey>(&json)
+                .ok()
+                .map(|key| (id, user_id, key))
+        })
+        .find(|(_, _, key)| key.cred_id().as_slice() == cred_id)
+        .ok_or_else(rejected)?;
+    // The handle the authenticator signed must be this key's own account.
+    if user_handle(&user_id) != handle || !account_repo::is_totp_enabled(state, &user_id).await? {
+        return Err(rejected());
+    }
+    let result = webauthn
+        .finish_discoverable_authentication_v2(credential, authentication, &key)
+        .map_err(|_| rejected())?;
+    key.update_credential(&result);
+    let json = serde_json::to_string(&key).map_err(|e| AppError::InternalError(e.to_string()))?;
+    account_repo::touch_passkey(state, &id, &user_id, &json).await?;
+    Ok(user_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,7 +295,18 @@ mod tests {
             .await
             .unwrap();
         assert!(!usable(&state, "viewer").await.unwrap());
-        assert!(start_login(&state, "viewer", Some("https://example.com")).await.is_err());
+        assert!(
+            start_login(&state, "viewer", Some("https://example.com"))
+                .await
+                .is_err()
+        );
+        // A sign-in with no email still needs an address this install trusts.
+        assert!(start_signin(&state, None).await.is_err());
+        assert!(
+            start_signin(&state, Some("https://evil.example"))
+                .await
+                .is_err()
+        );
 
         account_repo::set_totp_enabled(&state, "viewer", true)
             .await

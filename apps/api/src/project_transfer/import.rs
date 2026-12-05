@@ -673,6 +673,7 @@ async fn apply(
                         is_primary: Some(domain.is_primary),
                         path: domain.path.clone(),
                         server_id: None,
+                        protocol: domain.protocol.clone(),
                     },
                 )
                 .await;

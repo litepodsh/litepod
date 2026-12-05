@@ -283,8 +283,11 @@ impl ServerRuntime {
         budget: Duration,
     ) -> Result<Vec<u8>, AppError> {
         let source = format!("{container}:{path}");
-        self.podman_bytes(&[OsString::from("cp"), source.into(), OsString::from("-")], budget)
-            .await
+        self.podman_bytes(
+            &[OsString::from("cp"), source.into(), OsString::from("-")],
+            budget,
+        )
+        .await
     }
 
     /// Raw Podman stdout. Byte-preserving on both placements — local captures
@@ -370,7 +373,9 @@ impl ServerRuntime {
                 if let Some(mut stdin) = child.stdin.take() {
                     use tokio::io::AsyncWriteExt;
                     stdin.write_all(&tar_bytes).await.map_err(|error| {
-                        AppError::InternalError(format!("Could not pipe the tar to Podman: {error}"))
+                        AppError::InternalError(format!(
+                            "Could not pipe the tar to Podman: {error}"
+                        ))
                     })?;
                 }
                 let output = tokio::time::timeout(budget, child.wait_with_output())

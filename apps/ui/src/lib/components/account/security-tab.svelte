@@ -1,8 +1,9 @@
 <script lang="ts">
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
+	import TotpInput from '#lib/components/custom/totp-input.svelte';
 	import SettingsSection from '#lib/components/projects/settings-section.svelte';
 	import { toneBadge, toneDot } from '#lib/utils/status-tone.js';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -53,6 +54,8 @@
 	// Disable flow
 	let disableDialogOpen = $state(false);
 	let disableCode = $state('');
+	let disableRecoveryMode = $state(false);
+	let disableInput = $state<HTMLInputElement | null>(null);
 	let disabling = $state(false);
 
 	// Recovery codes reveal
@@ -177,7 +180,7 @@
 		}
 		disabling = true;
 		try {
-			await disableTotp(disableCode);
+			await disableTotp(disableCode.toUpperCase());
 			toast.success(t('account.security.disabled_success'));
 			disableDialogOpen = false;
 			disableCode = '';
@@ -188,6 +191,13 @@
 		} finally {
 			disabling = false;
 		}
+	}
+
+	async function toggleDisableRecoveryMode() {
+		disableRecoveryMode = !disableRecoveryMode;
+		disableCode = '';
+		await tick();
+		disableInput?.focus();
 	}
 
 	async function handleRegenerate() {
@@ -267,7 +277,7 @@
 					handleVerify();
 				}}>
 				<p class="font-medium">{t('account.security.scan_qr')}</p>
-				<div class="flex flex-col gap-4 sm:flex-row sm:items-start">
+				<div class="flex flex-wrap items-start gap-4">
 					{#if qrDataUrl}
 						<div class="lp-well w-fit shrink-0 rounded-[12px] p-2">
 							<img
@@ -286,14 +296,7 @@
 						</details>
 						<div class="grid gap-1.5">
 							<Label for="verify-code">{t('account.security.enter_six_digit_code')}</Label>
-							<Input
-								id="verify-code"
-								bind:value={verifyCode}
-								placeholder="000000"
-								autocomplete="one-time-code"
-								inputmode="numeric"
-								maxlength={6}
-								class="w-36 font-mono text-lg tracking-[0.3em]" />
+							<TotpInput inputId="verify-code" bind:value={verifyCode} disabled={verifying} />
 						</div>
 					</div>
 				</div>
@@ -307,8 +310,13 @@
 			</form>
 		{:else if setupState === 'enabled'}
 			<div>
-				<Button variant="outline" onclick={() => (disableDialogOpen = true)}
-					>{t('account.common.disable')}</Button>
+				<Button
+					variant="outline"
+					onclick={() => {
+						disableCode = '';
+						disableRecoveryMode = false;
+						disableDialogOpen = true;
+					}}>{t('account.common.disable')}</Button>
 			</div>
 		{/if}
 	</SettingsSection>
@@ -403,15 +411,7 @@
 			</div>
 			<div class="grid gap-2">
 				<Label for="passkey-code">{t('account.security.totp_code')}</Label>
-				<Input
-					id="passkey-code"
-					name="totp"
-					autocomplete="one-time-code"
-					inputmode="numeric"
-					bind:value={passkeyCode}
-					placeholder="000000"
-					maxlength={6}
-					class="w-32 font-mono text-lg tracking-[0.3em]" />
+				<TotpInput inputId="passkey-code" bind:value={passkeyCode} disabled={addingPasskey} />
 			</div>
 		</form>
 		<Dialog.DialogFooter>
@@ -437,19 +437,34 @@
 			</Dialog.DialogDescription>
 		</Dialog.DialogHeader>
 		<div class="grid gap-2 py-4">
-			<Label for="disable-code">{t('account.common.code')}</Label>
-			<Input
-				id="disable-code"
-				name="totp"
-				autocomplete="one-time-code"
-				maxlength={8}
+			<Label for="disable-code">
+				{t(disableRecoveryMode ? 'auth.login.recovery_code' : 'auth.login.authenticator_code')}
+			</Label>
+			<TotpInput
+				inputId="disable-code"
 				bind:value={disableCode}
-				placeholder={t('account.security.enter_code')} />
+				bind:inputRef={disableInput}
+				recovery={disableRecoveryMode}
+				disabled={disabling} />
+			<Button
+				variant="link"
+				class="min-h-11 w-fit px-0 text-foreground underline"
+				onclick={toggleDisableRecoveryMode}
+				disabled={disabling}>
+				{t(
+					disableRecoveryMode
+						? 'auth.login.use_authenticator_code'
+						: 'auth.login.use_recovery_code',
+				)}
+			</Button>
 		</div>
 		<Dialog.DialogFooter>
 			<Button variant="outline" onclick={() => (disableDialogOpen = false)}
 				>{t('account.common.cancel')}</Button>
-			<Button variant="destructive" onclick={handleDisable} disabled={disabling}>
+			<Button
+				variant="destructive"
+				onclick={handleDisable}
+				disabled={disabling || disableCode.length !== (disableRecoveryMode ? 8 : 6)}>
 				{disabling ? t('account.security.disabling') : t('account.security.disable_2fa')}
 			</Button>
 		</Dialog.DialogFooter>
@@ -491,15 +506,7 @@
 		</Dialog.DialogHeader>
 		<div class="grid gap-2 py-4">
 			<Label for="regen-code">{t('account.security.totp_code')}</Label>
-			<Input
-				id="regen-code"
-				name="totp"
-				autocomplete="one-time-code"
-				inputmode="numeric"
-				bind:value={regenCode}
-				placeholder="000000"
-				maxlength={6}
-				class="w-32 font-mono text-lg tracking-[0.3em]" />
+			<TotpInput inputId="regen-code" bind:value={regenCode} disabled={regenerating} />
 		</div>
 		<Dialog.DialogFooter>
 			<Button variant="outline" onclick={() => (regenDialogOpen = false)}

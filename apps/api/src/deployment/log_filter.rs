@@ -327,6 +327,9 @@ mod tests {
     #[test]
     fn does_not_panic_on_multi_byte_characters_after_an_escape() {
         assert_eq!(super::strip_ansi_sequences("\x1bé ◇ ok"), " ◇ ok");
-        assert_eq!(super::strip_ansi_sequences("\x1b[1m◇\x1b[0m done"), "◇ done");
+        assert_eq!(
+            super::strip_ansi_sequences("\x1b[1m◇\x1b[0m done"),
+            "◇ done"
+        );
     }
 }

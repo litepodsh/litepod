@@ -28,6 +28,7 @@ pub(crate) async fn caddy_route(
     let domain_id = id.strip_prefix("litepod-route-").unwrap_or(id);
     let payload = basic_auth::load_payload_for_domain(state, domain_id).await?;
     let maintenance = maintenance::load_payload_for_domain(state, domain_id).await?;
+    let grpc = domains::is_grpc(state, domain_id).await?;
     let certificate = crate::deployment::certificates::load(state, id).await?;
     edit_caddy_config(state, |config| {
         apply_app_domain_to_config(
@@ -38,6 +39,7 @@ pub(crate) async fn caddy_route(
             container_name,
             container_port,
             https,
+            grpc,
             payload.as_ref(),
             maintenance.as_ref(),
         )?;
@@ -79,6 +81,7 @@ pub(crate) async fn caddy_application_routes(
                 container,
                 *port,
                 domain.https,
+                domain.protocol == domains::PROTOCOL_GRPC,
                 auth.as_ref(),
                 maintenance.as_ref(),
             )?;
@@ -267,8 +270,9 @@ pub(crate) async fn recover_missing_caddy_routes(state: &SharedState) -> Result<
             // temporarily public proxy for an application protected by basic auth.
             let auth = basic_auth::load_payload_for_domain(state, &route.domain_id).await?;
             let maintenance = maintenance::load_payload_for_domain(state, &route.domain_id).await?;
+            let grpc = domains::is_grpc(state, &route.domain_id).await?;
             let certificate = crate::deployment::certificates::load(state, &route.route_id).await?;
-            apps.push((route, auth, maintenance, certificate));
+            apps.push((route, auth, maintenance, grpc, certificate));
         }
     }
     let manual = super::super::manual_routes::list_all(state).await?;
@@ -288,7 +292,7 @@ pub(crate) async fn recover_missing_caddy_routes(state: &SharedState) -> Result<
                 &state.caddy_server_upstream,
             )?;
         }
-        for (route, auth, maintenance, certificate) in &apps {
+        for (route, auth, maintenance, grpc, certificate) in &apps {
             // A path route owns no TLS: its root's entry checks and restores that.
             if route_present(
                 config,
@@ -321,6 +325,7 @@ pub(crate) async fn recover_missing_caddy_routes(state: &SharedState) -> Result<
                 container,
                 port,
                 route.https,
+                *grpc,
                 auth.as_ref(),
                 maintenance.as_ref(),
             )?;
@@ -399,6 +404,47 @@ pub(super) fn route_present(config: &serde_json::Value, id: &str, host: &str, ht
     has_listener && has_sni && (has_automation || has_custom)
 }
 
+/// The proxy to an application. gRPC needs HTTP/2 to the upstream, which for a
+/// plaintext container is h2c, and every frame flushed as it comes so streams
+/// are not buffered.
+pub(crate) fn upstream_handle(dial: &str, grpc: bool) -> serde_json::Value {
+    let mut handle = serde_json::json!({
+        "handler": "reverse_proxy",
+        "upstreams": [{ "dial": dial }]
+    });
+    if grpc {
+        handle["transport"] = serde_json::json!({ "protocol": "http", "versions": ["h2c", "2"] });
+        handle["flush_interval"] = serde_json::json!(-1);
+    }
+    handle
+}
+
+/// A gRPC "trailers-only" answer with status UNAVAILABLE (14): what a gRPC
+/// client understands where a browser would get an HTML page.
+pub(crate) fn grpc_unavailable_handle(message: &str) -> serde_json::Value {
+    serde_json::json!({
+        "handler": "static_response",
+        "status_code": "200",
+        "headers": {
+            "Content-Type": ["application/grpc"],
+            "Grpc-Status": ["14"],
+            "Grpc-Message": [message.replace(' ', "%20")],
+        },
+    })
+}
+
+/// Whether a route's proxy speaks gRPC (see [`upstream_handle`]).
+pub(crate) fn is_grpc_route(route: &serde_json::Value) -> bool {
+    route["handle"].as_array().is_some_and(|handles| {
+        handles.iter().any(|handle| {
+            handle["transport"]["versions"]
+                .as_array()
+                .is_some_and(|versions| versions.iter().any(|version| version == "h2c"))
+        })
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_app_domain_to_config(
     config: &mut serde_json::Value,
     id: &str,
@@ -407,6 +453,7 @@ pub(super) fn apply_app_domain_to_config(
     container_name: &str,
     container_port: i64,
     https: bool,
+    grpc: bool,
     basicauth: Option<&basic_auth::BasicAuthPayload>,
     maintenance: Option<&maintenance::MaintenancePayload>,
 ) -> Result<(), AppError> {
@@ -445,7 +492,10 @@ pub(super) fn apply_app_domain_to_config(
         });
     }
     // shortcut: no companion-death fallback on path routes, add a path matcher to errors_route if users hit it
-    if let Some(page) = maintenance.filter(|page| page.companion.is_some() && path.is_none()) {
+    // A gRPC client cannot read an HTML page: maintenance answers it with a gRPC status instead.
+    if let Some(page) =
+        maintenance.filter(|page| page.companion.is_some() && path.is_none() && !grpc)
+    {
         let errors = server
             .entry("errors")
             .or_insert_with(|| serde_json::json!({ "routes": [] }))
@@ -469,7 +519,11 @@ pub(super) fn apply_app_domain_to_config(
     // we emit just the proxy handle so older routes with a stale auth handler
     // get cleaned up.
     let mut handles = Vec::with_capacity(2);
-    if let Some(page) = maintenance {
+    if maintenance.is_some() && grpc {
+        handles.push(grpc_unavailable_handle(
+            "The application is in maintenance mode",
+        ));
+    } else if let Some(page) = maintenance {
         // Everyone sees the page: no authentication challenge, and the upstream
         // is never dialed, so the application can be restarted behind it.
         handles.extend(maintenance::response_handles(page));
@@ -480,10 +534,10 @@ pub(super) fn apply_app_domain_to_config(
         if let Some(path) = path {
             handles.push(serde_json::json!({ "handler": "rewrite", "strip_path_prefix": path }));
         }
-        handles.push(serde_json::json!({
-            "handler": "reverse_proxy",
-            "upstreams": [{ "dial": format!("{container_name}:{container_port}") }]
-        }));
+        handles.push(upstream_handle(
+            &format!("{container_name}:{container_port}"),
+            grpc,
+        ));
     }
     // Caddy evaluates routes in order. The bootstrap Caddyfile installs
     // litepod's catch-all UI/API proxy first, so application host routes must be

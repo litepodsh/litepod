@@ -568,7 +568,9 @@
 			<div class="flex min-w-0 flex-wrap items-center gap-2">
 				<p class="text-sm font-medium">{t('projects.application_general.status')}</p>
 				<span
-					class="rounded-full corner-soft px-2 py-0.5 text-xs font-medium {statusClass(visibleStatus)}"
+					class="rounded-full corner-soft px-2 py-0.5 text-xs font-medium {statusClass(
+						visibleStatus,
+					)}"
 					title={containerStatus?.status === 'unavailable'
 						? t('projects.application_general.server_unavailable_title')
 						: undefined}>

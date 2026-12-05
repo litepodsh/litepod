@@ -14,7 +14,7 @@
 		'6': ['111', '100', '111', '101', '111'],
 		'7': ['111', '001', '010', '010', '010'],
 		'8': ['111', '101', '111', '101', '111'],
-		'9': ['111', '101', '111', '001', '111']
+		'9': ['111', '101', '111', '001', '111'],
 	};
 	// Each glyph pixel is 2x2 cells so the board keeps its fine grain.
 	const PX = 2;
@@ -40,14 +40,14 @@
 					for (let dy = 0; dy < PX; dy++)
 						for (let dx = 0; dx < PX; dx++)
 							cells.push([x0 + n * 4 * PX + i * PX + dx, y0 + j * PX + dy]);
-				})
+				}),
 			);
 		});
 		return cells;
 	});
 	// SvelteKit's stand-in for unexpected errors says nothing useful; keep it out of the footer.
 	const message = $derived(
-		page.error?.message && page.error.message !== 'Internal Error' ? page.error.message : null
+		page.error?.message && page.error.message !== 'Internal Error' ? page.error.message : null,
 	);
 	const time = new Date().toLocaleTimeString();
 	const rand = (n: number) => Math.floor(Math.random() * n);
@@ -87,7 +87,7 @@
 			[1, 0],
 			[-1, 0],
 			[0, 1],
-			[0, -1]
+			[0, -1],
 		];
 		const digit = new Set(cells.map(([x, y]) => `${x},${y}`));
 		const trail: { x: number; y: number; t: number }[] = [];
@@ -134,7 +134,7 @@
 					sx: rand(COLS),
 					sy: rand(ROWS),
 					d: Math.random() * 900,
-					d2: Math.random() * 900
+					d2: Math.random() * 900,
 				}));
 			}
 			const tau = t % CYCLE;
@@ -185,7 +185,7 @@
 			// Read every frame so a theme switch repaints in the new colors.
 			colors = {
 				ink: css.getPropertyValue('--foreground').trim(),
-				accent: css.getPropertyValue('--primary').trim()
+				accent: css.getPropertyValue('--primary').trim(),
 			};
 			ctx.clearRect(0, 0, COLS * SIZE, ROWS * SIZE);
 			for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) paint(x, y, 'ink', 0.06);
@@ -208,7 +208,9 @@
 	<p
 		class="mt-8 inline-flex items-center gap-2.5 font-mono text-xs tracking-[0.08em] text-muted-foreground uppercase">
 		<i class="size-2 bg-primary"></i>
-		{page.status} · {notFound ? t('auth.not_found.eyebrow_not_found') : t('auth.not_found.eyebrow_error')}
+		{page.status} · {notFound
+			? t('auth.not_found.eyebrow_not_found')
+			: t('auth.not_found.eyebrow_error')}
 	</p>
 	<h1 class="mt-4 text-[clamp(1.9rem,4.6vw,3.25rem)] leading-none font-semibold tracking-[-0.04em]">
 		{notFound ? t('auth.not_found.page_not_found') : t('auth.not_found.error')}

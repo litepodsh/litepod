@@ -13,6 +13,7 @@ const publicEdgeDomain: DomainDto = {
 	port: 80,
 	https: true,
 	https_redirect: true,
+	protocol: 'http',
 	is_primary: true,
 	url: 'https://app.example.com',
 	is_local: false,

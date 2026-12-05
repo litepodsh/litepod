@@ -16,7 +16,6 @@ pub mod container_files;
 pub mod containers;
 pub mod dashboard;
 pub mod database_backup;
-pub mod volume_backup;
 pub mod debug;
 pub mod deployments;
 pub mod dns_providers;
@@ -49,6 +48,7 @@ pub mod system;
 pub mod templates;
 pub mod terminal_sessions;
 pub mod users;
+pub mod volume_backup;
 pub mod webhooks;
 pub mod workspace_download;
 

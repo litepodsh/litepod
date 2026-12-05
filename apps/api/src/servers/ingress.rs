@@ -606,9 +606,11 @@ pub async fn sync_server_routes(
             }
             // The error page is the ninth field; a page in maintenance never proxies,
             // so it has no use for one.
+            let grpc = domain.protocol == crate::deployment::domains::PROTOCOL_GRPC;
+            // An HTML error page means nothing to a gRPC client either.
             let error_page = error_pages
                 .as_ref()
-                .filter(|_| maintenance.is_none())
+                .filter(|_| maintenance.is_none() && !grpc)
                 .and_then(|pages| crate::deployment::error_page::edge_token(pages, &domain.id));
             // Optional trailing fields: the unset ones before a set one become "-", and
             // the trailing unset ones are left off so an older helper still parses the line.
@@ -624,7 +626,19 @@ pub async fn sync_server_routes(
                         .into(),
                 ));
             }
-            let mut extra = vec![auth, maintenance, error_page, no_redirect];
+            // The eleventh field proxies gRPC (h2c) instead of HTTP/1.1.
+            let protocol = grpc.then(|| "grpc".to_string());
+            if protocol.is_some()
+                && setup::caddy_helper(server, &[OsString::from("grpc-check")])
+                    .await
+                    .is_err()
+            {
+                return Err(AppError::ValidationError(
+                    "gRPC domains need a newer server script. Open Servers and choose Update script"
+                        .into(),
+                ));
+            }
+            let mut extra = vec![auth, maintenance, error_page, no_redirect, protocol];
             while extra.last().is_some_and(Option::is_none) {
                 extra.pop();
             }

@@ -257,7 +257,10 @@ mod tests {
 
     #[test]
     fn ownership_is_remembered_per_application_and_container() {
-        let key = ("app-cache-test".to_owned(), "app-cache-test-web-1".to_owned());
+        let key = (
+            "app-cache-test".to_owned(),
+            "app-cache-test-web-1".to_owned(),
+        );
         assert!(!owned_recently(&key));
         remember_owned(key.clone());
         assert!(owned_recently(&key));

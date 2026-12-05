@@ -4,6 +4,13 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import AdminCopyField from '#lib/components/admin/admin-copy-field.svelte';
+	import AdminSortHeader from '#lib/components/admin/admin-sort-header.svelte';
+	import {
+		adminTimestamp,
+		createAdminTableSort,
+		formatAdminDate,
+	} from '#lib/components/admin/admin-table-sort.svelte.js';
 	import UserDisableDialog from '#lib/components/admin/user-disable-dialog.svelte';
 	import SecurityEventsTable from '#lib/components/admin/security-events-table.svelte';
 	import UserMcpConnections from '#lib/components/admin/user-mcp-connections.svelte';
@@ -17,6 +24,17 @@
 	let loading = $state(true);
 	let toggling = $state<UserWithOrgs | null>(null);
 
+	const sortValues = {
+		organization: (org) => org.name,
+		role: (org) => org.role_name,
+		joined: (org) => adminTimestamp(org.joined_at),
+	} satisfies Record<
+		string,
+		(org: UserWithOrgs['organizations'][number]) => string | number | null
+	>;
+	const sort = createAdminTableSort(sortValues, 'joined');
+	const organizations = $derived(sort.rows(user?.organizations ?? []));
+
 	onMount(async () => {
 		const path = page.url.pathname;
 		try {
@@ -29,12 +47,6 @@
 			nameCurrentCrumb(user?.name ?? t('operations.users.not_found'), path);
 		}
 	});
-
-	function formatDate(iso: string) {
-		if (!iso) return '—';
-		const d = new Date(iso);
-		return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
-	}
 
 	function applyDisabled(_userId: string, disabled: boolean) {
 		if (user) user = { ...user, disabled };
@@ -84,7 +96,7 @@
 		<dl class="grid gap-3 rounded-md border p-4 text-sm sm:grid-cols-2">
 			<div>
 				<dt class="text-muted-foreground text-xs">{t('operations.users.created')}</dt>
-				<dd class="font-medium">{formatDate(user.created_at)}</dd>
+				<dd class="font-medium">{formatAdminDate(user.created_at)}</dd>
 			</div>
 			<div>
 				<dt class="text-muted-foreground text-xs">{t('operations.users.organizations')}</dt>
@@ -105,20 +117,26 @@
 					<table class="w-full text-left text-sm">
 						<thead class="border-b bg-muted/40 text-muted-foreground">
 							<tr>
-								<th class="p-3 font-medium">{t('operations.users.organization')}</th>
-								<th class="p-3 font-medium">{t('operations.users.role')}</th>
-								<th class="p-3 font-medium">{t('operations.users.joined')}</th>
+								{#each sort.columns as column (column)}
+									<AdminSortHeader
+										label={t(`operations.users.${column}`)}
+										direction={sort.directionFor(column)}
+										onclick={() =>
+											sort.toggle(column, column === 'joined' ? 'descending' : 'ascending')} />
+								{/each}
 							</tr>
 						</thead>
 						<tbody>
-							{#each [...user.organizations].sort((a, b) => Date.parse(b.joined_at) - Date.parse(a.joined_at)) as org (org.id)}
+							{#each organizations as org (org.id)}
 								<tr class="border-b last:border-0">
 									<td class="p-3">
-										<span class="font-medium">{org.name}</span>
+										<AdminCopyField value={org.name}>
+											<span class="font-medium">{org.name}</span>
+										</AdminCopyField>
 										<span class="text-muted-foreground ml-1 text-xs">{org.slug}</span>
 									</td>
 									<td class="p-3"><Badge variant="outline">{org.role_name}</Badge></td>
-									<td class="text-muted-foreground p-3">{formatDate(org.joined_at)}</td>
+									<td class="text-muted-foreground p-3">{formatAdminDate(org.joined_at)}</td>
 								</tr>
 							{/each}
 						</tbody>

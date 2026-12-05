@@ -353,7 +353,7 @@ pub(crate) fn credentials(server: &ServerRecord) -> Result<(&str, &str, Option<&
 pub(crate) const CADDY_HELPER: &str = r#"#!/bin/sh
 set -eu
 
-helper_version=6
+helper_version=7
 
 routes=/etc/litepod/caddy/routes.d
 caddyfile=/etc/caddy/Caddyfile
@@ -542,7 +542,7 @@ apply_manifest() {
 
     # Render every desired fragment into a scratch dir first. Any malformed
     # token aborts here, before the live directory is touched at all.
-    while read -r id host port https provider certificate auth maint errpage redirect rest; do
+    while read -r id host port https provider certificate auth maint errpage redirect proto rest; do
         [ -n "$id" ] || continue
         case "$id" in ''|*[!0-9a-f-]*) exit 64 ;; esac
         case "$host" in ''|*[!A-Za-z0-9.:-]*) exit 64 ;; esac
@@ -551,6 +551,16 @@ apply_manifest() {
         [ -z "$rest" ] || exit 64
         tls=''
         case "${https:-true}" in true) ;; false) host="http://$host" ;; *) exit 64 ;; esac
+        # "-" holds the redirect's place when a later field is set.
+        [ "${redirect:-}" != - ] || redirect=true
+        # Optional eleventh field: `grpc` proxies HTTP/2 cleartext (h2c) to the app
+        # and streams every message as it comes; only over HTTPS, where clients get h2.
+        grpc=''
+        case "${proto:--}" in
+            -|http) ;;
+            grpc) [ "${https:-true}" = true ] || exit 64; grpc=1 ;;
+            *) exit 64 ;;
+        esac
         # Listing the http:// address too makes Caddy serve plain HTTP instead of
         # redirecting it, for a proxy in front that connects over HTTP.
         case "${https:-true}:${redirect:-true}" in
@@ -607,14 +617,23 @@ apply_manifest() {
         esac
         {
             printf '%s {\n%b%b' "$host" "$tls" "$log_block"
-            if [ -n "$maint_html" ]; then
+            if [ -n "$maint_html" ] && [ -n "$grpc" ]; then
+                # A gRPC client cannot read a page: answer UNAVAILABLE in its own terms.
+                printf '\theader Content-Type application/grpc\n\theader grpc-status 14\n'
+                printf '\theader grpc-message "The application is under maintenance"\n\trespond 200\n}\n'
+            elif [ -n "$maint_html" ]; then
                 printf '\theader Cache-Control no-store\n\theader Retry-After 300\n\theader X-Robots-Tag noindex\n'
                 printf '\theader Content-Type "text/html; charset=utf-8"\n'
                 printf '\trespond <<LITEPOD_MAINTENANCE_EOF\n%s\nLITEPOD_MAINTENANCE_EOF 503\n}\n' "$maint_html"
             else
                 if [ -n "$auth_block" ]; then printf '%s\n' "$auth_block"; fi
-                printf '\treverse_proxy %s\n' "$(upstream_for "$port")"
-                if [ -n "$error_html" ]; then
+                if [ -n "$grpc" ]; then
+                    printf '\treverse_proxy h2c://%s {\n\t\tflush_interval -1\n\t}\n' "$(upstream_for "$port")"
+                else
+                    printf '\treverse_proxy %s\n' "$(upstream_for "$port")"
+                fi
+                # An HTML error page means nothing to a gRPC client.
+                if [ -n "$error_html" ] && [ -z "$grpc" ]; then
                     printf '\thandle_errors {\n\t\t@litepod_down expression `{http.error.status_code} in [502, 503, 504]`\n\t\thandle @litepod_down {\n'
                     printf '\t\t\theader Cache-Control no-store\n\t\t\theader Retry-After 10\n\t\t\theader X-Robots-Tag noindex\n'
                     printf '\t\t\theader Content-Type "text/html; charset=utf-8"\n'
@@ -733,6 +752,7 @@ case "${1:-}" in
     maintenance-check) exit 0 ;;
     error-page-check) exit 0 ;;
     https-redirect-check) exit 0 ;;
+    grpc-check) exit 0 ;;
     version) [ "$#" -eq 1 ] || exit 64; echo "$helper_version" ;;
     install-certificate) [ "$#" -eq 3 ] || exit 64; install_certificate "$2" "$3" ;;
     health) caddy validate --config "$caddyfile" --adapter caddyfile; caddy_running ;;
@@ -2578,7 +2598,11 @@ mod tests {
         assert!(open.starts_with("api.example.com, http://api.example.com {"));
         let redirected = std::fs::read_to_string(dir.join("routes.d/bbbb.caddy")).unwrap();
         assert!(redirected.starts_with("web.example.com {"));
-        let failed = run_sync(&dir, 0, "aaaa api.example.com 42000 true automatic - - - - maybe\n");
+        let failed = run_sync(
+            &dir,
+            0,
+            "aaaa api.example.com 42000 true automatic - - - - maybe\n",
+        );
         assert!(!failed.status.success());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2635,6 +2659,61 @@ mod tests {
             "{fragment}"
         );
         assert!(!fragment.contains("reverse_proxy"), "{fragment}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_routes_proxies_a_grpc_domain_over_h2c() {
+        use base64::Engine;
+        let dir =
+            std::env::temp_dir().join(format!("litepod-serverctl-grpc-{}", uuid::Uuid::now_v7()));
+        let page = base64::engine::general_purpose::STANDARD.encode("<h1>Down</h1>");
+        let out = run_sync(
+            &dir,
+            0,
+            &format!(
+                "aaaa grpc.example.com 42000 true automatic - - - {page} - grpc\n\
+                 bbbb maint.example.com 42001 true automatic - - {page} - - grpc\n\
+                 cccc web.example.com 42002 true automatic - - - {page} - http\n"
+            ),
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let grpc = std::fs::read_to_string(dir.join("routes.d/aaaa.caddy")).unwrap();
+        assert!(
+            grpc.contains("reverse_proxy h2c://127.0.0.1:42000 {\n\t\tflush_interval -1\n\t}"),
+            "{grpc}"
+        );
+        // An HTML page means nothing to a gRPC client.
+        assert!(!grpc.contains("handle_errors"), "{grpc}");
+        let maintenance = std::fs::read_to_string(dir.join("routes.d/bbbb.caddy")).unwrap();
+        assert!(
+            maintenance.contains("header grpc-status 14"),
+            "{maintenance}"
+        );
+        assert!(!maintenance.contains("<h1>Down</h1>"), "{maintenance}");
+        assert!(!maintenance.contains("reverse_proxy"), "{maintenance}");
+        let web = std::fs::read_to_string(dir.join("routes.d/cccc.caddy")).unwrap();
+        assert!(web.contains("reverse_proxy 127.0.0.1:42002\n"), "{web}");
+        assert!(web.contains("handle_errors"), "{web}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_routes_refuses_grpc_without_https() {
+        let dir = std::env::temp_dir().join(format!(
+            "litepod-serverctl-grpc-http-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let out = run_sync(
+            &dir,
+            0,
+            "aaaa grpc.example.com 42000 false automatic - - - - - grpc\n",
+        );
+        assert!(!out.status.success());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -158,6 +158,16 @@ pub async fn list_passkeys(state: &SharedState, user_id: &str) -> Result<Vec<Pas
     .map_err(|e| e.to_string())
 }
 
+/// Every stored passkey on the install as (id, user_id, credential JSON), for a
+/// sign-in that starts without an email and must find the key by its id.
+pub async fn all_passkeys(state: &SharedState) -> Result<Vec<(String, String, String)>, String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query_as("SELECT id, user_id, credential FROM passkeys")
+        .fetch_all(&conn)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 pub async fn insert_passkey(
     state: &SharedState,
     id: &str,

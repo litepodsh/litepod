@@ -144,7 +144,9 @@
 			<Dialog.Title
 				>{importing ? t('projects.volume.import_title') : t('projects.volume.add')}</Dialog.Title>
 			<Dialog.Description
-				>{importing ? t('projects.volume.import_hint') : t('projects.volume.add_hint')}</Dialog.Description>
+				>{importing
+					? t('projects.volume.import_hint')
+					: t('projects.volume.add_hint')}</Dialog.Description>
 		</Dialog.Header>
 		<form
 			class="grid gap-4"
@@ -192,7 +194,10 @@
 							value={s3Key}
 							onValueChange={(value) => {
 								s3Key = String(value ?? '');
-								const base = s3Key.split('/').pop()?.replace(/\.tar$/, '');
+								const base = s3Key
+									.split('/')
+									.pop()
+									?.replace(/\.tar$/, '');
 								if (base) suggestName(base);
 							}}>
 							<Select.Trigger class="w-full truncate" aria-label={t('projects.volume.s3_file')}

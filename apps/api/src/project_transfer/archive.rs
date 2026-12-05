@@ -157,6 +157,9 @@ pub struct ArchivedDomain {
     #[serde(default)]
     pub is_primary: bool,
     pub path: Option<String>,
+    /// `http` or `grpc`; archives from before gRPC domains have none.
+    #[serde(default)]
+    pub protocol: Option<String>,
 }
 
 fn yes() -> bool {

@@ -171,7 +171,8 @@ async fn read_policy(
 /// milliseconds, and volumes saved together must come due in the same
 /// scheduler tick to run as one group.
 pub fn next_run_at(cron_expression: &str) -> Result<i64, AppError> {
-    crate::scheduled_tasks::next_run_at(cron_expression).map(|millis| millis - millis.rem_euclid(1000))
+    crate::scheduled_tasks::next_run_at(cron_expression)
+        .map(|millis| millis - millis.rem_euclid(1000))
 }
 
 /// Reads the policy, creating a default (disabled) row on first access.
@@ -1104,22 +1105,31 @@ pub async fn request_app_run(
         // the app's live named volumes and its managed ones (detached included).
         let mut picked = Vec::new();
         for name in only {
-            let mount = app_volume(state, application_id, name)
-                .await
-                .map_err(|error| match error {
-                    AppError::ResourceNotFound => AppError::ValidationError(format!(
-                        "{} is not a volume of this application",
-                        volume_label(name)
-                    )),
-                    other => other,
-                })?;
+            let mount =
+                app_volume(state, application_id, name)
+                    .await
+                    .map_err(|error| match error {
+                        AppError::ResourceNotFound => AppError::ValidationError(format!(
+                            "{} is not a volume of this application",
+                            volume_label(name)
+                        )),
+                        other => other,
+                    })?;
             if !picked.iter().any(|(picked_name, _)| picked_name == name) {
                 picked.push((name.clone(), mount));
             }
         }
         picked
     };
-    run_group(state, application_id, volumes, s3_target_id, stop_app, triggered_by).await
+    run_group(
+        state,
+        application_id,
+        volumes,
+        s3_target_id,
+        stop_app,
+        triggered_by,
+    )
+    .await
 }
 
 /// The scheduler's entry: every due volume of the application in one run, with

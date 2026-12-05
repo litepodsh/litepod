@@ -255,11 +255,12 @@ const ACTION_HELP: &[(&str, &str)] = &[
     ),
     (
         "add_domain",
-        "`add_domain` (needs `host` and `port`, optionally `https` and `is_primary`)",
+        "`add_domain` (needs `host` and `port`, optionally `https`, `is_primary` and `protocol`: `grpc` for a gRPC server, which needs `https`)",
     ),
     (
         "update_domain",
-        "`update_domain` (needs `domain` - a host or an id from `get domains` - plus the fields that change)",
+        "`update_domain` (needs `domain` - a host or an id from `get domains` - plus the fields that change; \
+        `protocol: grpc` serves a gRPC server, which needs `https` and no path)",
     ),
     ("delete_domain", "`delete_domain` (needs `domain`)"),
     (
@@ -293,8 +294,8 @@ const ACTION_HELP: &[(&str, &str)] = &[
     (
         "delete_application",
         "`delete_application` (deletes the application with its containers, domains, variables and \
-        deployment history; this cannot be undone, so say which application and project first. It is \
-        never applied by this call: a person always has to confirm it in Litepod)",
+        deployment history; this cannot be undone, so say which application and project first and \
+        have the user agree before the call)",
     ),
     (
         "create_from_template",
@@ -327,7 +328,7 @@ const ACTION_HELP: &[(&str, &str)] = &[
         is already a static site gets the new site, and one that was never deployed and has no \
         repository or image becomes this static site; any other existing `name` is refused. Returns an \
         `upload_url`: send the site there with `curl -T site.zip <upload_url>` (a ZIP with \
-        index.html at its root, or one HTML file, up to 10 MB) before the person confirms. When the \
+        index.html at its root, or one HTML file, up to 10 MB); its reply says whether it is applied. When the \
         upload URL cannot be reached, send the site in the call instead: `files` (path to text content, \
         with an `index.html`) or `zip_base64`. Once confirmed it deploys; read `get applications` until \
         its `status` is `running` and tell the user)",
@@ -341,7 +342,7 @@ const ACTION_HELP: &[(&str, &str)] = &[
         `container_port` the app listens on; a ZIP that wraps everything in one folder is unpacked from inside \
         it. It builds with Railpack, or with `build_method: docker` and a `dockerfile_path`. Returns an \
         `upload_url`: send the project there with `curl -T project.zip <upload_url>` (a ZIP, up to 100 MB, \
-        without node_modules or build output) before the person confirms. When the upload URL cannot be \
+        without node_modules or build output); its reply says whether it is applied. When the upload URL cannot be \
         reached, send it in the call instead: `files` (path to text content) or `zip_base64`. A `name` that \
         was never deployed, or is already built from a ZIP, gets this project; any other existing `name` is \
         refused. Once confirmed it builds and deploys; read `get deployments` and `get applications` until \
@@ -366,8 +367,8 @@ const ICON_GUIDE: &str = "Icons: `create_project`, `create_application`, `update
     `update_application` take at most one of `icon` (a name from its list), `icon_url` (a public HTTPS \
     image; Litepod downloads it and serves its own copy, and refuses internal addresses), `icon_base64` \
     (the image in the call: only for small ones, such as an SVG) or `icon_upload: true` (returns an \
-    `upload_url`, the way to send an image you generated: `curl -fsS -T icon.png <upload_url>`, then the \
-    person confirms it in Litepod). When the user asks for nothing, send none: a new project or application \
+    `upload_url`, the way to send an image you generated: `curl -fsS -T icon.png <upload_url>`; its reply \
+    says whether it is applied). When the user asks for nothing, send none: a new project or application \
     gets a random icon from the list. A blank `icon_url` on an update removes the icon. Images: square, \
     512x512 pixels (128x128 at least), PNG or WebP with a transparent background, or an SVG with a square \
     `viewBox`; JPEG works but has no transparency. Up to 2 MiB, ideally under 200 KB. Icons show as small as \
@@ -534,6 +535,7 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                         "enabled": { "type": "boolean", "description": "`set_maintenance` only: `true` turns maintenance mode on, `false` off." },
                         "page_html": { "type": "string", "description": "`set_maintenance` only: the complete HTML page visitors see (one document, styles and images inline, up to 512 KiB). Blank goes back to the default page." },
                         "is_primary": { "type": "boolean", "description": "Make this the application's main URL." },
+                        "protocol": { "type": "string", "enum": ["http", "grpc"], "description": "`add_domain` / `update_domain`: what the application speaks behind this host. `grpc` for a gRPC server (HTTP/2 cleartext); it needs `https: true` and the user's gRPC clients connect to the host on port 443. `http` when omitted." },
                         "files": { "type": "object", "additionalProperties": { "type": "string" }, "description": "`deploy_static_site` (with an `index.html` at the root) or `deploy_zip`: the files inline, path to text content." },
                         "zip_base64": { "type": "string", "description": "`deploy_static_site` (with `index.html` at its root) or `deploy_zip`: the files inline as a base64 ZIP." },
                         "reason": { "type": "string", "description": "One line on why, shown to the user on the confirmation card." }
@@ -1418,6 +1420,7 @@ async fn get(
                             "host": domain.host,
                             "port": domain.port,
                             "https": domain.https,
+                            "protocol": domain.protocol,
                             "url": domain.url,
                             "is_primary": domain.is_primary,
                             "is_local": domain.is_local,
@@ -1861,6 +1864,7 @@ fn domain_fields(arguments: &serde_json::Value, reason: Option<String>) -> actio
         is_primary: arguments
             .get("is_primary")
             .and_then(|value| value.as_bool()),
+        protocol: string_of(arguments, "protocol"),
         reason,
     }
 }
@@ -2105,7 +2109,7 @@ async fn proposed_with_icon(
         Ok(Some(upload_url)) => {
             let mut outcome = ToolOutcome::proposed(
                 action,
-                "Nothing has changed yet. Upload the icon to `upload_url` now, then tell the user to confirm it in Litepod. The link only works while this proposal is pending.",
+                "Nothing has changed yet. Upload the icon to `upload_url` now; the upload's reply says whether it is applied or the user still confirms it in Litepod. The link only works while this proposal is pending.",
             );
             let mut result: serde_json::Value =
                 serde_json::from_str(&outcome.result).unwrap_or_default();
@@ -2454,7 +2458,7 @@ async fn static_site(
             let upload_url = actions::upload_url(state, &action.id, &token).await;
             let mut outcome = ToolOutcome::proposed(
                 action,
-                "Nothing is created yet. Upload the site to `upload_url` now, then tell the user to confirm it in Litepod. The link only works while this proposal is pending.",
+                "Nothing is created yet. Upload the site to `upload_url` now; the upload's reply says whether it is applied or the user still confirms it in Litepod. The link only works while this proposal is pending.",
             );
             let mut result: serde_json::Value =
                 serde_json::from_str(&outcome.result).unwrap_or_default();
@@ -2552,7 +2556,7 @@ async fn source_app(
             let upload_url = actions::upload_url(state, &action.id, &token).await;
             let mut outcome = ToolOutcome::proposed(
                 action,
-                "Nothing is created yet. Upload the project ZIP to `upload_url` now, then tell the user to confirm it in Litepod. The link only works while this proposal is pending.",
+                "Nothing is created yet. Upload the project ZIP to `upload_url` now; the upload's reply says whether it is applied or the user still confirms it in Litepod. The link only works while this proposal is pending.",
             );
             let mut result: serde_json::Value =
                 serde_json::from_str(&outcome.result).unwrap_or_default();
@@ -3076,6 +3080,7 @@ async fn all_domains(state: &SharedState, organization_id: &str) -> ToolOutcome 
                 "id": domain.id,
                 "host": domain.host,
                 "url": domain.url,
+                "protocol": domain.protocol,
                 "application": app.name,
                 "project": summary.name,
                 "is_primary": domain.is_primary,

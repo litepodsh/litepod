@@ -78,7 +78,10 @@ pub fn sync(config: &mut Value, opt_outs: &HashSet<String>) {
         }
         return;
     }
-    let protocols = srv0.get("listen_protocols").and_then(Value::as_array).cloned();
+    let protocols = srv0
+        .get("listen_protocols")
+        .and_then(Value::as_array)
+        .cloned();
     let mut kept = Vec::new();
     let mut kept_protocols = Vec::new();
     for (index, address) in listen.into_iter().enumerate() {
@@ -212,10 +215,13 @@ mod tests {
         let opt_outs = HashSet::from(["c.example.com".to_string()]);
         sync(&mut cfg, &opt_outs);
         let servers = &cfg["apps"]["http"]["servers"];
-        assert_eq!(servers["srv0"]["listen"], json!(["fd/4", "fdgram/5", ":443"]));
+        assert_eq!(
+            servers["srv0"]["listen"],
+            json!(["fd/4", "fdgram/5", ":443"])
+        );
         assert_eq!(
             servers["srv0"]["listen_protocols"],
-            json!([["h1","h2"],["h3"],["h1","h2"]])
+            json!([["h1", "h2"], ["h3"], ["h1", "h2"]])
         );
         let http = &servers[SERVER];
         assert_eq!(http["listen"], json!(["fd/3"]));

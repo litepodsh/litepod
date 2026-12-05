@@ -324,22 +324,25 @@
 		const catalogSearch = { q: search, category, limit: 24 };
 		templatesLoading = true;
 		templatesError = null;
-		const timer = window.setTimeout(() => {
-			void listCatalogTemplates(catalogSearch)
-				.then((items) => {
-					if (requestId === catalogRequestId) templates = items;
-				})
-				.catch((error) => {
-					if (requestId === catalogRequestId)
-						templatesError =
-							error instanceof Error
-								? error.message
-								: t('projects.application_form.failed_load_templates');
-				})
-				.finally(() => {
-					if (requestId === catalogRequestId) templatesLoading = false;
-				});
-		}, search.trim() ? 300 : 0);
+		const timer = window.setTimeout(
+			() => {
+				void listCatalogTemplates(catalogSearch)
+					.then((items) => {
+						if (requestId === catalogRequestId) templates = items;
+					})
+					.catch((error) => {
+						if (requestId === catalogRequestId)
+							templatesError =
+								error instanceof Error
+									? error.message
+									: t('projects.application_form.failed_load_templates');
+					})
+					.finally(() => {
+						if (requestId === catalogRequestId) templatesLoading = false;
+					});
+			},
+			search.trim() ? 300 : 0,
+		);
 		return () => window.clearTimeout(timer);
 	});
 
@@ -556,17 +559,17 @@
 										</div>
 									</div>
 									{#if template.categories.length || template.platforms?.length}<div
-										class="mt-3 flex flex-wrap gap-1.5">
-										{#each template.categories as item (item)}<Badge
-												variant="secondary"
-												class="hidden sm:inline-flex">{item}</Badge
-											>{/each}
-										{#each catalogArchitectures(template.platforms ?? []) as arch (arch)}<Badge
-												variant="outline"
-												title={t('projects.application_form.supported_architecture')}
-												><CpuIcon class="size-3" />{arch}</Badge
-											>{/each}
-									</div>{/if}{#if template.ports.length}<p
+											class="mt-3 flex flex-wrap gap-1.5">
+											{#each template.categories as item (item)}<Badge
+													variant="secondary"
+													class="hidden sm:inline-flex">{item}</Badge
+												>{/each}
+											{#each catalogArchitectures(template.platforms ?? []) as arch (arch)}<Badge
+													variant="outline"
+													title={t('projects.application_form.supported_architecture')}
+													><CpuIcon class="size-3" />{arch}</Badge
+												>{/each}
+										</div>{/if}{#if template.ports.length}<p
 											class="mt-3 text-xs text-muted-foreground">
 											{template.ports.map((port) => port.container).join(' · ')}
 										</p>{/if}</button
@@ -621,11 +624,11 @@
 										>{/each}
 									{#each selectedTemplate.tags as item (item)}<Badge variant="outline">{item}</Badge
 										>{/each}
-										{#each catalogArchitectures(selectedTemplate.platforms ?? []) as arch (arch)}<Badge
-												variant="outline"
-												title={t('projects.application_form.supported_architecture')}
-												><CpuIcon class="size-3" />{arch}</Badge
-											>{/each}
+									{#each catalogArchitectures(selectedTemplate.platforms ?? []) as arch (arch)}<Badge
+											variant="outline"
+											title={t('projects.application_form.supported_architecture')}
+											><CpuIcon class="size-3" />{arch}</Badge
+										>{/each}
 									{#if selectedTemplate.license}<Badge variant="outline"
 											>{selectedTemplate.license}</Badge
 										>{/if}

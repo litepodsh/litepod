@@ -31,11 +31,12 @@ use crate::{
     handler::{
         access, account, application_network_probe, application_network_stats,
         application_networks, assistant, auth, backup, billing, caddy_console, catalog_templates,
-        compose, containers, dashboard, database_backup, debug, deployments, dns_providers, git_providers,
-        github_app, icons, invitations, maintenance, maintenance_site, mcp, notifications, oauth,
-        onboarding, organization_apps, organizations, permissions, personal_access_tokens,
-        podman_console, project_transfer, projects, runtime, scheduled_tasks, secret_providers, security_events, server_groups,
-        servers, sessions, settings, system, templates, users, volume_backup, webhooks,
+        compose, containers, dashboard, database_backup, debug, deployments, dns_providers,
+        git_providers, github_app, icons, invitations, maintenance, maintenance_site, mcp,
+        notifications, oauth, onboarding, organization_apps, organizations, permissions,
+        personal_access_tokens, podman_console, project_transfer, projects, runtime,
+        scheduled_tasks, secret_providers, security_events, server_groups, servers, sessions,
+        settings, system, templates, users, volume_backup, webhooks,
     },
     podman::terminal,
 };
@@ -58,6 +59,8 @@ const METRICS_ALLOWED_PATHS: &[&str] = &["/api/v1/{*path}", "/deploy/{*path}", "
     auth::login_totp_handler,
     auth::login_passkey_options_handler,
     auth::login_passkey_handler,
+    auth::passkey_signin_options_handler,
+    auth::passkey_signin_handler,
     auth::password_reset_request_handler,
     auth::password_reset_confirm_handler,
     auth::logout_handler,
@@ -305,7 +308,17 @@ pub fn create_router(state: SharedState) -> Router {
             "/api/v1/auth/login/passkey/options",
             post(auth::login_passkey_options_handler),
         )
-        .route("/api/v1/auth/login/passkey", post(auth::login_passkey_handler))
+        .route(
+            "/api/v1/auth/login/passkey",
+            post(auth::login_passkey_handler),
+        )
+        // A passkey alone, no email or password: the single-use ceremony token
+        // from `/options` is the authorization.
+        .route(
+            "/api/v1/auth/passkey/options",
+            post(auth::passkey_signin_options_handler),
+        )
+        .route("/api/v1/auth/passkey", post(auth::passkey_signin_handler))
         .route(
             "/api/v1/auth/password-reset/request",
             post(auth::password_reset_request_handler),

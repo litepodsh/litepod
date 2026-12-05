@@ -84,6 +84,7 @@
 	let port = $state<string | number | undefined>('');
 	let https = $state(false);
 	let httpsRedirect = $state(true);
+	let grpc = $state(false);
 	let primary = $state(false);
 	let certificateProvider = $state<CertificateProvider>('automatic');
 	let certificateId = $state('');
@@ -261,6 +262,7 @@
 			port = domain?.port?.toString() ?? '';
 			https = domain?.https ?? false;
 			httpsRedirect = domain?.https_redirect ?? true;
+			grpc = domain?.protocol === 'grpc';
 			primary = domain?.is_primary ?? false;
 			certificateProvider = domain?.certificate_provider ?? 'automatic';
 			certificateId = domain?.certificate_id ?? '';
@@ -275,6 +277,12 @@
 	// Caddy cannot issue a certificate for a local host, so the toggle cannot stay on.
 	$effect(() => {
 		if (isLocal && https) https = false;
+	});
+
+	// gRPC clients reach Caddy over HTTP/2, which needs TLS; a local host is not proxied at all.
+	$effect(() => {
+		if (isLocal && grpc) grpc = false;
+		else if (grpc && !https) https = true;
 	});
 
 	async function submit() {
@@ -308,10 +316,16 @@
 			return;
 		}
 
+		if (grpc && hasPath) {
+			toast.error(t('projects.domain_form.grpc_no_path'));
+			return;
+		}
+
 		const shared = {
 			port: effectivePort,
 			https,
 			https_redirect: httpsRedirect,
+			protocol: grpc ? ('grpc' as const) : ('http' as const),
 			certificate_provider: https ? certificateProvider : 'automatic',
 			...(https && certificateProvider === 'custom' ? { certificate_id: certificateId } : {}),
 			...(pinServers.length ? { server_id: serverId } : {}),
@@ -649,6 +663,17 @@
 				{/if}
 
 				<section class="lp-groove-t grid gap-4 pt-4">
+					{#if !isLocal}
+						<div class="flex items-center justify-between gap-3">
+							<div>
+								<Label for="domain-grpc">{t('projects.domain_form.grpc')}</Label>
+								<p class="mt-1 text-xs text-muted-foreground">
+									{t('projects.domain_form.grpc_hint')}
+								</p>
+							</div>
+							<SoftSwitch id="domain-grpc" bind:checked={grpc} disabled={hasPath} />
+						</div>
+					{/if}
 					{#if hasPath}
 						<p class="text-xs text-muted-foreground">
 							{t('projects.domain_form.path_https_inherited', { host: normalizedHost })}
@@ -663,12 +688,13 @@
 										: t('projects.domain_form.https_public_hint', { port: publicPort })}
 								</p>
 							</div>
-							<SoftSwitch id="domain-https" bind:checked={https} disabled={isLocal} />
+							<SoftSwitch id="domain-https" bind:checked={https} disabled={isLocal || grpc} />
 						</div>
 						{#if https}
 							<div class="flex items-center justify-between gap-3">
 								<div>
-									<Label for="domain-https-redirect">{t('projects.domain_form.https_redirect')}</Label>
+									<Label for="domain-https-redirect"
+										>{t('projects.domain_form.https_redirect')}</Label>
 									<p class="mt-1 text-xs text-muted-foreground">
 										{t('projects.domain_form.https_redirect_hint')}
 									</p>

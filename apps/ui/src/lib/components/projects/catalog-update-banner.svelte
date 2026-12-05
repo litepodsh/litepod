@@ -217,7 +217,8 @@
 					{#if replaceCompose && canUpdate}
 						<p class="text-muted-foreground text-xs">{t('projects.catalog_update.pick_lines')}</p>
 					{/if}
-					<div class="bg-muted max-h-80 overflow-auto rounded-lg p-3 font-mono text-xs leading-relaxed">
+					<div
+						class="bg-muted max-h-80 overflow-auto rounded-lg p-3 font-mono text-xs leading-relaxed">
 						{#each update.compose.diff as line, index (index)}
 							{@const changed = line.tag !== 'equal'}
 							{@const applied = !skipped.includes(index)}
@@ -228,22 +229,23 @@
 									line.tag === 'delete' && 'bg-destructive/15 text-destructive',
 									!changed && 'text-muted-foreground',
 									changed && replaceCompose && !applied && 'line-through opacity-50',
-								]}
-							>
+								]}>
 								{#if changed && replaceCompose && canUpdate}
 									<input
 										type="checkbox"
 										class="mt-0.5"
 										checked={applied}
 										aria-label={t('projects.catalog_update.apply_line')}
-										onchange={(event) => toggleLine(index, event.currentTarget.checked)}
-									/>
+										onchange={(event) => toggleLine(index, event.currentTarget.checked)} />
 								{:else if replaceCompose && canUpdate}
 									<span class="w-3.25 shrink-0"></span>
 								{/if}
 								<span class="whitespace-pre"
-									>{line.tag === 'insert' ? '+ ' : line.tag === 'delete' ? '- ' : '  '}{line.text}</span
-								>
+									>{line.tag === 'insert'
+										? '+ '
+										: line.tag === 'delete'
+											? '- '
+											: '  '}{line.text}</span>
 							</label>
 						{/each}
 					</div>

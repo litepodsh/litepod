@@ -6,6 +6,13 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import AdminCopyField from '#lib/components/admin/admin-copy-field.svelte';
+	import AdminSortHeader from '#lib/components/admin/admin-sort-header.svelte';
+	import {
+		adminTimestamp,
+		createAdminTableSort,
+		formatAdminDate,
+	} from '#lib/components/admin/admin-table-sort.svelte.js';
 	import { listAdminUsers, type UserWithOrgs } from '#lib/clients/admin-users-client.js';
 	import { formatAuditAction } from '#lib/clients/audit-log-client.js';
 	import UserDisableDialog from '#lib/components/admin/user-disable-dialog.svelte';
@@ -20,6 +27,19 @@
 	let query = $state('');
 	let toggling = $state<UserWithOrgs | null>(null);
 
+	const sortValues = {
+		user: (user) => user.name,
+		email: (user) => user.email,
+		joined: (user) => adminTimestamp(user.created_at),
+		organizations: (user) => user.organizations.length,
+		activity: (user) => Number(user.online),
+		last_login: (user) => adminTimestamp(user.last_login_at),
+		usage: (user) => user.remote_servers + user.applications,
+		status: (user) => Number(user.disabled),
+	} satisfies Record<string, (user: UserWithOrgs) => string | number | null>;
+
+	const sort = createAdminTableSort(sortValues, 'joined');
+
 	function message(error: unknown) {
 		return error instanceof Error ? error.message : t('operations.users.request_failed');
 	}
@@ -27,12 +47,7 @@
 	async function refresh(silent = false) {
 		if (!silent) loading = true;
 		try {
-			// Online first, then newest sign-ups, whatever order the API answers in.
-			users = (await listAdminUsers()).sort(
-				(a, b) =>
-					Number(b.online) - Number(a.online) ||
-					Date.parse(b.created_at) - Date.parse(a.created_at),
-			);
+			users = await listAdminUsers();
 		} catch (error) {
 			if (!silent) toast.error(message(error));
 		} finally {
@@ -91,17 +106,12 @@
 	);
 
 	const filtered = $derived(query.trim() ? fuse.search(query).map((r) => r.item) : users);
+	const sorted = $derived(sort.rows(filtered));
 
 	function roleVariant(roleId: number) {
 		if (roleId === 1) return 'default' as const;
 		if (roleId === 2) return 'secondary' as const;
 		return 'outline' as const;
-	}
-
-	function formatDate(iso: string) {
-		if (!iso) return '—';
-		const d = new Date(iso);
-		return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 	}
 
 	function applyDisabled(userId: string, disabled: boolean) {
@@ -173,35 +183,43 @@
 			<table class="w-full text-left text-sm">
 				<thead class="border-b bg-muted/40 text-muted-foreground">
 					<tr>
-						<th class="p-3 font-medium">{t('operations.users.user')}</th>
-						<th class="p-3 font-medium">{t('operations.users.email')}</th>
-						<th class="p-3 font-medium">{t('operations.users.joined')}</th>
-						<th class="p-3 font-medium">{t('operations.users.organizations')}</th>
-						<th class="p-3 font-medium">{t('operations.users.activity')}</th>
-						<th class="p-3 font-medium">{t('operations.users.last_login')}</th>
-						<th class="p-3 font-medium">{t('operations.users.usage')}</th>
-						<th class="p-3 font-medium">{t('operations.users.status')}</th>
+						{#each sort.columns as column (column)}
+							<AdminSortHeader
+								label={t(`operations.users.${column}`)}
+								direction={sort.directionFor(column)}
+								onclick={() =>
+									sort.toggle(
+										column,
+										['user', 'email', 'status'].includes(column) ? 'ascending' : 'descending',
+									)} />
+						{/each}
 						<th class="p-3"></th>
 					</tr>
 				</thead>
 				<tbody>
-					{#each filtered as user (user.id)}
+					{#each sorted as user (user.id)}
 						<tr class="border-b last:border-0">
 							<td class="p-3 font-medium">
-								<a href="/admin/users/{user.id}" class="hover:underline">{user.name}</a>
+								<AdminCopyField value={user.name}>
+									<a href="/admin/users/{user.id}" class="hover:underline">{user.name}</a>
+								</AdminCopyField>
 							</td>
-							<td class="text-muted-foreground p-3">{user.email}</td>
-							<td class="text-muted-foreground p-3">{formatDate(user.created_at)}</td>
+							<td class="text-muted-foreground p-3">
+								<AdminCopyField value={user.email} />
+							</td>
+							<td class="text-muted-foreground p-3">{formatAdminDate(user.created_at)}</td>
 							<td class="p-3">
 								{#if user.organizations.length === 0}
 									<span class="text-muted-foreground text-xs">—</span>
 								{:else}
 									<div class="flex flex-wrap gap-1.5">
 										{#each user.organizations as org (org.id)}
-											<Badge variant={roleVariant(org.role_id)}>
-												{org.name}
-												<span class="opacity-70">· {org.role_name}</span>
-											</Badge>
+											<AdminCopyField value={org.name}>
+												<Badge variant={roleVariant(org.role_id)}>
+													{org.name}
+													<span class="opacity-70">· {org.role_name}</span>
+												</Badge>
+											</AdminCopyField>
 										{/each}
 									</div>
 								{/if}
@@ -233,7 +251,7 @@
 							</td>
 							<td class="text-muted-foreground p-3 whitespace-nowrap">
 								{#if user.last_login_at}
-									<time datetime={user.last_login_at} title={formatDate(user.last_login_at)}>
+									<time datetime={user.last_login_at} title={formatAdminDate(user.last_login_at)}>
 										{relativeTime(Date.parse(user.last_login_at), Date.now(), i18n.locale)}
 									</time>
 								{:else}

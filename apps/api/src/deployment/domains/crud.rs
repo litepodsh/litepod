@@ -89,8 +89,7 @@ async fn effective_domain_server(
         })
 }
 
-pub(super) const SELECT_COLUMNS: &str =
-    "id, application_id, host, port, https, is_primary, created_at, updated_at, server_id, path, https_redirect";
+pub(super) const SELECT_COLUMNS: &str = "id, application_id, host, port, https, is_primary, created_at, updated_at, server_id, path, https_redirect, protocol";
 
 pub(super) fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<DomainDto, AppError> {
     let read = |index: usize| -> Result<String, AppError> {
@@ -125,6 +124,7 @@ pub(super) fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<DomainDto, App
         port,
         https,
         https_redirect: read_int(10)? != 0,
+        protocol: read(11)?,
         is_primary: read_int(5)? != 0,
         server_id: row
             .try_get::<Option<String>, _>(8)
@@ -268,6 +268,19 @@ pub(super) fn map_domain_write_error(error: sqlx::Error, host: &str, port: i64) 
     } else {
         AppError::DatabaseError(message)
     }
+}
+
+/// Whether Caddy speaks gRPC (h2c) to the application behind this domain. A
+/// domain that is gone reads as plain HTTP; its route is being removed anyway.
+pub(crate) async fn is_grpc(state: &SharedState, domain_id: &str) -> Result<bool, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let protocol: Option<String> =
+        sqlx::query_scalar("SELECT protocol FROM application_domains WHERE id = ?1")
+            .bind(domain_id)
+            .fetch_optional(&conn)
+            .await
+            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    Ok(protocol.as_deref() == Some(PROTOCOL_GRPC))
 }
 
 pub async fn list(state: &SharedState, application_id: &str) -> Result<Vec<DomainDto>, AppError> {
@@ -425,11 +438,13 @@ async fn create_with_origin_locked(
     let host = request.host.trim().to_ascii_lowercase();
     let path = normalize_path(request.path.as_deref())?;
     let mut https = request.https.unwrap_or(false);
+    let protocol = normalize_protocol(request.protocol.as_deref())?.unwrap_or(PROTOCOL_HTTP);
     validate(state, &host, request.port, https)?;
     reject_unproxied_preview(state, application_id, &host).await?;
     let server_id = resolve_domain_server(state, application_id, request.server_id.clone()).await?;
     let effective_server_id =
         effective_domain_server(state, application_id, server_id.clone()).await?;
+    validate_protocol(protocol, https, path.as_deref())?;
     reject_reserved_host(state, &host).await?;
     validate_domain_for_application(state, &effective_server_id, &host).await?;
     reject_conflicting_public_host(
@@ -471,7 +486,7 @@ async fn create_with_origin_locked(
     let id = Uuid::now_v7().to_string();
     let timestamp = now_ms();
     sqlx::query(
-        "INSERT INTO application_domains (id, application_id, host, port, https, is_primary, created_at, updated_at, is_generated, server_id, path, https_redirect) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "INSERT INTO application_domains (id, application_id, host, port, https, is_primary, created_at, updated_at, is_generated, server_id, path, https_redirect, protocol) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )
     .bind(id.clone())
     .bind(application_id)
@@ -485,6 +500,7 @@ async fn create_with_origin_locked(
     .bind(server_id)
     .bind(&path)
     .bind(request.https_redirect.unwrap_or(true) as i64)
+    .bind(protocol)
     .execute(&mut *tx)
     .await
     .map_err(|error| map_domain_write_error(error, &host, request.port))?;
@@ -538,6 +554,9 @@ pub async fn update(
         None => current.path.clone(),
     };
     let mut https = request.https.unwrap_or(current.https);
+    let protocol = normalize_protocol(request.protocol.as_deref())?
+        .map(str::to_owned)
+        .unwrap_or_else(|| current.protocol.clone());
     validate(state, &host, port, https)?;
     reject_unproxied_preview(state, application_id, &host).await?;
     // A pin omitted on update keeps the existing pin; an explicit one is validated.
@@ -547,6 +566,7 @@ pub async fn update(
     };
     let effective_server_id =
         effective_domain_server(state, application_id, server_id.clone()).await?;
+    validate_protocol(&protocol, https, path.as_deref())?;
     reject_reserved_host(state, &host).await?;
     validate_domain_for_application(state, &effective_server_id, &host).await?;
     reject_conflicting_public_host(
@@ -600,7 +620,7 @@ pub async fn update(
     }
 
     sqlx::query(
-        "UPDATE application_domains SET host = ?1, port = ?2, https = ?3, is_primary = ?4, server_id = ?5, updated_at = ?6, path = ?9, https_redirect = ?10 WHERE id = ?7 AND application_id = ?8",
+        "UPDATE application_domains SET host = ?1, port = ?2, https = ?3, is_primary = ?4, server_id = ?5, updated_at = ?6, path = ?9, https_redirect = ?10, protocol = ?11 WHERE id = ?7 AND application_id = ?8",
     )
     .bind(host.clone())
     .bind(port)
@@ -612,6 +632,7 @@ pub async fn update(
     .bind(application_id)
     .bind(&path)
     .bind(request.https_redirect.unwrap_or(current.https_redirect) as i64)
+    .bind(&protocol)
     .execute(&mut *tx)
     .await
     .map_err(|error| map_domain_write_error(error, &host, port))?;
@@ -635,8 +656,8 @@ pub async fn update(
             .execute(&mut *tx)
             .await
             .map_err(map_write_error)?;
-        sqlx::query("UPDATE application_domains SET host=?, port=?, https=?, is_primary=?, updated_at=?, path=?, https_redirect=? WHERE id=?")
-            .bind(&current.host).bind(current.port).bind(current.https as i64).bind(current.is_primary as i64).bind(current.updated_at).bind(&current.path).bind(current.https_redirect as i64).bind(domain_id).execute(&mut *tx).await.map_err(map_write_error)?;
+        sqlx::query("UPDATE application_domains SET host=?, port=?, https=?, is_primary=?, updated_at=?, path=?, https_redirect=?, protocol=? WHERE id=?")
+            .bind(&current.host).bind(current.port).bind(current.https as i64).bind(current.is_primary as i64).bind(current.updated_at).bind(&current.path).bind(current.https_redirect as i64).bind(&current.protocol).bind(domain_id).execute(&mut *tx).await.map_err(map_write_error)?;
         if current.path.is_none() {
             set_path_domains_https(&mut tx, &current.host, current.https).await?;
         }
@@ -905,6 +926,7 @@ pub async fn generate_with(
             https: Some(false),
             is_primary: Some(is_primary),
             https_redirect: None,
+            protocol: None,
             // A group replica pins its seeded domain to the server it is deploying.
             server_id: crate::servers::replica::current(),
         },

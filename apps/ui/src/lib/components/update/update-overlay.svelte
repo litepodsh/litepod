@@ -124,7 +124,14 @@
 		<span class="brand">
 			<svg viewBox="0 0 120 120" aria-hidden="true">
 				<rect x="10" y="10" width="100" height="100" rx="26" fill="var(--lp-accent)" />
-				<rect x="34" y="42" width="52" height="36" rx="18" fill="#fff" transform="rotate(-24 60 60)" />
+				<rect
+					x="34"
+					y="42"
+					width="52"
+					height="36"
+					rx="18"
+					fill="#fff"
+					transform="rotate(-24 60 60)" />
 			</svg>
 			Litepod
 		</span>
@@ -175,7 +182,13 @@
 		overflow-y: auto;
 		background: var(--lp-ground);
 		color: var(--lp-ink);
-		font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+		font-family:
+			ui-sans-serif,
+			system-ui,
+			-apple-system,
+			'Segoe UI',
+			Roboto,
+			sans-serif;
 		-webkit-font-smoothing: antialiased;
 	}
 	:global(.dark) .lp-update {
@@ -193,7 +206,11 @@
 		backdrop-filter: blur(6px) saturate(0.7);
 	}
 	.mono {
-		font: 500 0.75rem/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+		font:
+			500 0.75rem/1.5 ui-monospace,
+			'SF Mono',
+			Menlo,
+			monospace;
 	}
 	.grid::before {
 		content: '';
@@ -210,7 +227,10 @@
 		inset: 0;
 	}
 	.board::before {
-		mask-image: linear-gradient(#000 var(--lp-play, 58vh), transparent calc(var(--lp-play, 58vh) + 8rem));
+		mask-image: linear-gradient(
+			#000 var(--lp-play, 58vh),
+			transparent calc(var(--lp-play, 58vh) + 8rem)
+		);
 	}
 	canvas {
 		position: relative;

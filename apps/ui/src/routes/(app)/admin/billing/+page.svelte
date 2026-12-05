@@ -3,6 +3,13 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import AdminCopyField from '#lib/components/admin/admin-copy-field.svelte';
+	import AdminSortHeader from '#lib/components/admin/admin-sort-header.svelte';
+	import {
+		adminTimestamp,
+		createAdminTableSort,
+		formatAdminDate,
+	} from '#lib/components/admin/admin-table-sort.svelte.js';
 	import {
 		assignExternalPayment,
 		getAdminBillingAccounts,
@@ -22,6 +29,17 @@
 	let reconciling = $state(false);
 	let assigning = $state<string | null>(null);
 	let lastRun = $state<ReconciliationSummary | null>(null);
+
+	const sortValues = {
+		user: (account) => account.name,
+		email: (account) => account.email,
+		joined: (account) => adminTimestamp(account.created_at),
+		user_id: (account) => account.user_id,
+		status: (account) => account.status,
+		polar_subscription: (account) => account.polar_subscription_id,
+	} satisfies Record<string, (account: AdminBillingAccount) => string | number | null>;
+	const sort = createAdminTableSort(sortValues, 'joined');
+	const sorted = $derived(sort.rows(accounts));
 
 	function message(error: unknown) {
 		return error instanceof Error ? error.message : t('operations.billing.request_failed');
@@ -136,25 +154,37 @@
 		<Card.Content>
 			<div class="overflow-x-auto">
 				<table class="w-full text-left text-sm">
-					<thead class="border-b text-muted-foreground"
-						><tr
-							><th class="p-2">{t('operations.billing.user')}</th><th class="p-2"
-								>{t('operations.billing.user_id')}</th
-							><th class="p-2">{t('operations.billing.status')}</th><th
-								class="p-2 whitespace-nowrap">{t('operations.billing.polar_subscription')}</th
-							></tr
-						></thead
-					><tbody>
-						{#each accounts as account (account.user_id)}
+					<thead class="border-b text-muted-foreground">
+						<tr>
+							{#each sort.columns as column (column)}
+								<AdminSortHeader
+									label={t(
+										column === 'joined' || column === 'email'
+											? `operations.users.${column}`
+											: `operations.billing.${column}`,
+									)}
+									direction={sort.directionFor(column)}
+									onclick={() =>
+										sort.toggle(column, column === 'joined' ? 'descending' : 'ascending')} />
+							{/each}
+						</tr>
+					</thead>
+					<tbody>
+						{#each sorted as account (account.user_id)}
 							{@const progress = trialProgress(account)}
-							<tr class="border-b last:border-0"
-								><td class="p-2"
-									><p class="font-medium">{account.name}</p>
-									<p class="text-muted-foreground">{account.email}</p></td
-								><td class="p-2 font-mono text-xs">{account.user_id}</td><td class="p-2"
-									><p>{account.status ?? 'No linked payment'}</p>
-									{#if progress}<p class="mt-1 text-xs text-info">{progress}</p>{/if}</td
-								><td class="p-2 font-mono text-xs">{account.polar_subscription_id ?? '—'}</td></tr>
+							<tr class="border-b last:border-0">
+								<td class="p-3 font-medium"><AdminCopyField value={account.name} /></td>
+								<td class="text-muted-foreground p-3"><AdminCopyField value={account.email} /></td>
+								<td class="text-muted-foreground p-3 whitespace-nowrap"
+									>{formatAdminDate(account.created_at)}</td>
+								<td class="p-3 font-mono text-xs"><AdminCopyField value={account.user_id} /></td>
+								<td class="p-3">
+									<p>{account.status ?? 'No linked payment'}</p>
+									{#if progress}<p class="mt-1 text-xs text-info">{progress}</p>{/if}
+								</td>
+								<td class="p-3 font-mono text-xs"
+									><AdminCopyField value={account.polar_subscription_id} /></td>
+							</tr>
 						{/each}
 					</tbody>
 				</table>

@@ -7,8 +7,7 @@ import { expect, it } from 'vitest';
 // never opens the label's input, and our <Button> defaults to type="button", so inside a form
 // it does not submit either.
 const root = join(process.cwd(), 'src');
-const ACTION =
-	/onclick|onmouseenter|onfocus|onpointerdown|href=|type=["']?submit|\{\.\.\.|\bform=/;
+const ACTION = /onclick|onmouseenter|onfocus|onpointerdown|href=|type=["']?submit|\{\.\.\.|\bform=/;
 // Buttons whose job is to take focus, e.g. to reveal a tooltip.
 const ALLOWED = new Set(['lib/components/home/apps-table.svelte']);
 

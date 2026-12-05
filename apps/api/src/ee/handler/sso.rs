@@ -145,7 +145,7 @@ async fn complete_login(
             Some(&actor.user_id),
             &actor,
             "auth.login_sso",
-            None,
+            Some(protocol),
         )
         .await;
         // 2FA, if any, happened at the IdP, so it is not recorded here.

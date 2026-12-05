@@ -4,4 +4,4 @@
 	let { class: className = 'size-3.5' }: { class?: string } = $props();
 </script>
 
-<img src={infisicalLogo} alt="" class={["object-contain", className]} />
+<img src={infisicalLogo} alt="" class={['object-contain', className]} />

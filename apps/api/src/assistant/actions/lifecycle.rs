@@ -474,6 +474,65 @@ pub(super) async fn audit(
     .await;
 }
 
+/// Applies an upload-carrying proposal an MCP agent made, right after its upload
+/// lands. Over MCP nobody approves changes in Litepod: the agent's client asks its
+/// human before the tool call, so the upload is the last step, as an inline file
+/// already is. `None` when the proposal came from the in-app chat or is an action
+/// MCP does not confirm by itself; that one still waits for its person.
+///
+/// It confirms as the proposer, so `confirm`'s ownership and permission checks
+/// run exactly as for a click: a member who lost access since proposing is
+/// refused, and a deactivated account confirms nothing.
+pub async fn confirm_mcp_upload(
+    state: &SharedState,
+    action_id: &str,
+) -> Result<Option<ActionDto>, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let row = sqlx::query(
+        "SELECT organization_id, proposed_by, conversation_id, tool FROM assistant_actions WHERE id = ?1",
+    )
+    .bind(action_id)
+    .fetch_optional(&conn)
+    .await
+    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .ok_or(AppError::ResourceNotFound)?;
+    let column = |index: usize| -> Result<String, AppError> {
+        row.try_get(index)
+            .map_err(|error| AppError::DatabaseError(error.to_string()))
+    };
+    let (organization_id, proposed_by, conversation_id, tool) =
+        (column(0)?, column(1)?, column(2)?, column(3)?);
+    if !crate::assistant::capabilities::mcp_auto_confirm(exec_action(&tool)) {
+        return Ok(None);
+    }
+    let Some(agent) = mcp_agent(state, &conversation_id).await else {
+        return Ok(None);
+    };
+
+    let identity = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM users u WHERE u.id = ?1",
+        crate::git::repositories::user::IDENTITY_COLUMNS
+    )))
+    .bind(&proposed_by)
+    .fetch_optional(&conn)
+    .await
+    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .map(|row| crate::git::repositories::user::identity_from(state, &row, 0))
+    .filter(|identity| identity.is_active)
+    .ok_or(AppError::InsufficientPermissions)?;
+    let actor = AuthUser {
+        user_id: identity.id,
+        email: identity.email,
+        name: identity.name,
+        is_sysadmin: identity.is_sysadmin,
+        token_id: None,
+        token_name: Some(agent),
+    };
+    confirm(state, &organization_id, &actor, action_id)
+        .await
+        .map(Some)
+}
+
 /// The token behind an MCP conversation, e.g. `MCP · Claude`; `None` for an in-app chat.
 async fn mcp_agent(state: &SharedState, conversation_id: &str) -> Option<String> {
     let conn = crate::git::repositories::db::get_conn(state).await;

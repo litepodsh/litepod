@@ -165,6 +165,23 @@ export async function completePasskeyLogin(challengeToken: string): Promise<Auth
 	return resp.data!;
 }
 
+/** Sign in with a passkey alone: the browser offers the ones it holds for this
+ *  site, and the key verifies the user (PIN or biometric), so no password or code
+ *  follows. Throws if the prompt is cancelled or the key is refused. */
+export async function signInWithPasskey(): Promise<AuthResponse> {
+	const start = await api<{
+		challenge_token: string;
+		options: { publicKey: Record<string, unknown> };
+	}>('/api/v1/auth/passkey/options', { method: 'POST' });
+	const { challenge_token, options } = start.data!;
+	const credential = await getPasskey(options);
+	const resp = await api<AuthResponse>('/api/v1/auth/passkey', {
+		method: 'POST',
+		body: JSON.stringify({ challenge_token, credential }),
+	});
+	return resp.data!;
+}
+
 /** Resolves to the identity provider's logout URL when the session came from SSO. */
 export async function logout(): Promise<string | null> {
 	try {
