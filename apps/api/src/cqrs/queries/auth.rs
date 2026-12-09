@@ -16,5 +16,6 @@ pub async fn me(state: &SharedState, user_id: &str) -> Result<MeResponse, AppErr
         name: user_row.name,
         is_sysadmin,
         created_at: user_row.created_at,
+        support_view: None,
     })
 }

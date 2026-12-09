@@ -132,7 +132,7 @@ export function orgTabs(organizationId: string, isSysadmin = false, isCloud = fa
 						labelKey: 'menu.tabs.admin',
 						icon: ShieldCheckIcon,
 						href: '/admin',
-						owns: ['/admin/users', '/admin/security', '/admin/billing'],
+						owns: ['/admin/users', '/admin/organizations', '/admin/security', '/admin/billing'],
 					},
 				]
 			: []),

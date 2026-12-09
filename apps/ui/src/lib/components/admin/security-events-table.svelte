@@ -34,6 +34,7 @@
 	let loadingMore = $state(false);
 	let hasMore = $state(false);
 	let ip = $state('');
+	let signInsAndOuts = $state(false);
 
 	const sortValues = {
 		when: (event) => adminTimestamp(event.created_at),
@@ -52,6 +53,7 @@
 			user_id: userId,
 			ip: ip.trim(),
 			flagged,
+			sign_ins_and_outs: signInsAndOuts || undefined,
 			before,
 			limit: PAGE,
 		});
@@ -115,6 +117,15 @@
 			<Switch bind:checked={() => flagged, (value) => ((flagged = value), void refresh())} />
 			{t('operations.security.only_flagged')}
 		</label>
+		{#if userId}
+			<label class="text-muted-foreground flex items-center gap-2 text-sm">
+				<Switch
+					bind:checked={
+						() => signInsAndOuts, (value) => ((signInsAndOuts = value), void refresh())
+					} />
+				{t('operations.security.only_sign_ins_and_outs')}
+			</label>
+		{/if}
 		<Button type="submit" variant="outline" size="sm" disabled={loading}
 			>{t('operations.users.refresh')}</Button>
 	</form>

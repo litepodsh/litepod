@@ -5,6 +5,7 @@
 	import ReceiptIcon from '@lucide/svelte/icons/receipt';
 	import WalletIcon from '@lucide/svelte/icons/wallet';
 	import UsersIcon from '@lucide/svelte/icons/users';
+	import BuildingIcon from '@lucide/svelte/icons/building-2';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -15,6 +16,12 @@
 			descriptionKey: 'operations.admin.users_description',
 			href: '/admin/users',
 			Icon: UsersIcon,
+		},
+		{
+			titleKey: 'operations.admin.organizations_title',
+			descriptionKey: 'operations.admin.organizations_description',
+			href: '/admin/organizations',
+			Icon: BuildingIcon,
 		},
 		{
 			titleKey: 'operations.admin.security_title',

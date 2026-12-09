@@ -4,7 +4,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cqrs::commands::organization as organization_cmd;
 use crate::cqrs::queries::organization as organization_q;
@@ -14,6 +14,7 @@ use crate::dtos::organization::{
 };
 use crate::dtos::response::{AppError, ok};
 use crate::git::repositories::audit_log;
+use crate::handler::common::{require_cloud_sysadmin, require_session_auth};
 use crate::icons;
 use crate::security::authz::extract::{RequireOrg, perm};
 use crate::security::middleware::auth::AuthUser;
@@ -47,12 +48,81 @@ pub async fn list_organizations_handler(
     State(state): State<SharedState>,
     Extension(auth_user): Extension<AuthUser>,
 ) -> Result<impl IntoResponse, AppError> {
-    let organizations = if auth_user.is_sysadmin {
+    let organizations = if auth_user.is_sysadmin && !state.is_cloud {
         organization_q::list_all_organizations(&state).await?
     } else {
         organization_q::list_my_organizations(&state, &auth_user.user_id).await?
     };
     Ok(ok(organizations))
+}
+
+#[derive(Deserialize)]
+pub struct AdminOrganizationsQuery {
+    created_by: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AdminOrganization {
+    id: String,
+    name: String,
+    slug: String,
+    created_at: String,
+    created_by: String,
+    creator_name: String,
+    member_count: i64,
+}
+
+pub async fn list_admin_organizations_handler(
+    State(state): State<SharedState>,
+    Extension(actor): Extension<AuthUser>,
+    Query(query): Query<AdminOrganizationsQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    require_cloud_sysadmin(&state, &actor).await?;
+    require_session_auth(&actor)?;
+    let conn = crate::git::repositories::db::get_conn(&state).await;
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, String, i64)>(
+        "SELECT o.id, o.name, o.slug, o.created_at, o.created_by, u.name AS creator_name,
+                (SELECT COUNT(*) FROM organization_members m WHERE m.organization_id = o.id) AS member_count
+           FROM organizations o JOIN users u ON u.id = o.created_by
+          WHERE (?1 IS NULL OR o.created_by = ?1)
+          ORDER BY o.name COLLATE NOCASE, o.id",
+    )
+    .bind(query.created_by)
+    .fetch_all(&conn)
+    .await
+    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let organizations: Vec<_> = rows
+        .into_iter()
+        .map(
+            |(id, name, slug, created_at, created_by, creator_name, member_count)| {
+                AdminOrganization {
+                    id,
+                    name,
+                    slug,
+                    created_at,
+                    created_by,
+                    creator_name,
+                    member_count,
+                }
+            },
+        )
+        .collect();
+    Ok(ok(organizations))
+}
+
+pub async fn list_admin_organization_members_handler(
+    State(state): State<SharedState>,
+    RequireOrg(org, _): RequireOrg<perm::OrgRead>,
+) -> Result<impl IntoResponse, AppError> {
+    require_cloud_sysadmin(&state, &org.user).await?;
+    require_session_auth(&org.user)?;
+    organization_q::get_organization(&state, &org.organization_id).await?;
+    Ok(ok(organization_q::list_members(
+        &state,
+        &org.organization_id,
+        false,
+    )
+    .await?))
 }
 
 #[utoipa::path(

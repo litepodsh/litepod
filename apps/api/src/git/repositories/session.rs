@@ -15,6 +15,13 @@ pub struct SessionRow {
     pub expires_at: String,
 }
 
+pub struct SessionIdentity {
+    pub expires_at: String,
+    pub user: crate::git::repositories::user::Identity,
+    pub support_user_id: Option<String>,
+    pub support_active: bool,
+}
+
 /// `token` is the plaintext handed to the client; only its digest is stored.
 pub async fn create_session(
     state: &SharedState,
@@ -138,14 +145,13 @@ pub async fn get_session_by_token_result(
 pub async fn get_session_identity_result(
     state: &SharedState,
     token: &str,
-) -> Result<
-    Option<(String, crate::git::repositories::user::Identity)>,
-    crate::dtos::response::AppError,
-> {
+) -> Result<Option<SessionIdentity>, crate::dtos::response::AppError> {
     use crate::git::repositories::user::{IDENTITY_COLUMNS, identity_from};
     let conn = crate::git::repositories::db::get_conn(state).await;
     let sql = format!(
-        "SELECT s.expires_at, {IDENTITY_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_digest = ?1"
+        "SELECT s.expires_at, s.support_user_id,
+                COALESCE(s.support_expires_at > datetime('now'), 0), {IDENTITY_COLUMNS}
+         FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_digest = ?1"
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(digest(token))
@@ -153,7 +159,46 @@ pub async fn get_session_identity_result(
         .await
         .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
 
-    Ok(row.map(|row| (row.try_get(0).unwrap(), identity_from(state, &row, 1))))
+    Ok(row.map(|row| SessionIdentity {
+        expires_at: row.get(0),
+        support_user_id: row.get(1),
+        support_active: row.get(2),
+        user: identity_from(state, &row, 3),
+    }))
+}
+
+pub async fn start_support_view(
+    state: &SharedState,
+    token: &str,
+    target: &str,
+) -> Result<bool, sqlx::Error> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let result = sqlx::query(
+        "UPDATE sessions SET support_user_id = ?2, support_expires_at = datetime('now', '+15 minutes')
+         WHERE token_digest = ?1 AND expires_at > datetime('now') AND support_user_id IS NULL",
+    )
+    .bind(digest(token))
+    .bind(target)
+    .execute(&conn)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn end_support_view(
+    state: &SharedState,
+    token: &str,
+    target: &str,
+) -> Result<(), sqlx::Error> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query(
+        "UPDATE sessions SET support_user_id = NULL, support_expires_at = NULL
+         WHERE token_digest = ?1 AND support_user_id = ?2",
+    )
+    .bind(digest(token))
+    .bind(target)
+    .execute(&conn)
+    .await?;
+    Ok(())
 }
 
 /// Days an expired session is kept before the daily purge deletes it.

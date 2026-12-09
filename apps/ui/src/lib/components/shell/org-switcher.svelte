@@ -36,8 +36,7 @@
 	let editDialogOpen = $state(false);
 	let editingOrganization = $state<OrganizationDto | null>(null);
 
-	// Your current organization leads, the rest follow alphabetically: a sysadmin
-	// or cloud operator sees everyone's, and API order buries their own.
+	// Keep the current organization first, then sort the rest alphabetically.
 	const ordered = $derived(
 		[...organizations].sort(
 			(a, b) =>

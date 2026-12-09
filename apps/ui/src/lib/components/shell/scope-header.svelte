@@ -10,7 +10,7 @@
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import UpdateButton from './update-button.svelte';
 	import RuntimePill from './runtime-pill.svelte';
-	import { getMe } from '#lib/clients/auth-client.js';
+	import { getMe, type MeResponse } from '#lib/clients/auth-client.js';
 	import { listOrganizations, type OrganizationDto } from '#lib/clients/organization-client.js';
 	import { getSystemVersion, type SystemVersion } from '#lib/clients/system-client.js';
 	import { commandPaletteState } from '#lib/state/command-palette.svelte.js';
@@ -36,6 +36,7 @@
 		isSysadmin = $bindable(false),
 		isCloud = $bindable(false),
 		user = $bindable({ name: '', email: '', is_sysadmin: false }),
+		supportView = $bindable(),
 		systemVersion = $bindable(null),
 		organizationId = null,
 		organizationsLoaded = $bindable(false),
@@ -44,6 +45,7 @@
 		isSysadmin?: boolean;
 		isCloud?: boolean;
 		user?: { name: string; email: string; is_sysadmin: boolean };
+		supportView?: MeResponse['support_view'];
 		systemVersion?: SystemVersion | null;
 		organizationId?: string | null;
 		organizationsLoaded?: boolean;
@@ -53,7 +55,7 @@
 
 	$effect(() => {
 		// Hidden, not disabled: the API refuses these routes on its own.
-		assistantState.available = activeOrganization?.assistant_enabled ?? false;
+		assistantState.available = !supportView && (activeOrganization?.assistant_enabled ?? false);
 		if (activeOrganization && getSelectedOrganizationId() !== activeOrganization.id)
 			setSelectedOrganizationId(activeOrganization.id);
 	});
@@ -108,10 +110,11 @@
 		try {
 			const [me, version] = await Promise.all([getMe(), getSystemVersion()]);
 			user = { name: me.name, email: me.email, is_sysadmin: me.is_sysadmin };
+			supportView = me.support_view;
 			isSysadmin = me.is_sysadmin;
 			systemVersion = version;
 			isCloud = version.is_cloud;
-			organizations = await listOrganizations();
+			organizations = supportView?.active === false ? [] : await listOrganizations();
 		} catch {
 			// The shell can render before an authenticated session exists.
 		} finally {

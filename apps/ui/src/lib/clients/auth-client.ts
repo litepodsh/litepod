@@ -39,6 +39,7 @@ export type MeResponse = {
 	name: string;
 	is_sysadmin: boolean;
 	created_at: string;
+	support_view?: { user_id: string; active: boolean };
 };
 
 export async function checkSetup(): Promise<SetupCheckResponse> {

@@ -165,4 +165,12 @@ pub struct MeResponse {
     pub name: String,
     pub is_sysadmin: bool,
     pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub support_view: Option<SupportViewDto>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SupportViewDto {
+    pub user_id: String,
+    pub active: bool,
 }
