@@ -13,18 +13,17 @@
 	const fg = $derived(bg ? contrastColor(bg) : '');
 </script>
 
-{#if bg}
+<!-- Image icons bring their own background: painting `bg` behind them only
+     shows as a colored ring where the image doesn't reach the tile's edge.
+     The color applies to glyph icons. -->
+{#if isUrl}
+	<img src={icon} alt="" class="{className} object-contain" />
+{:else if bg}
 	<div
 		class="flex size-full items-center justify-center"
 		style="background-color: {bg}; color: {fg}">
-		{#if isUrl}
-			<img src={icon} alt="" loading="lazy" class="{className} object-contain" />
-		{:else}
-			<Comp class={className} />
-		{/if}
+		<Comp class={className} />
 	</div>
-{:else if isUrl}
-	<img src={icon} alt="" class="{className} object-contain" />
 {:else}
 	<Comp class={className} />
 {/if}

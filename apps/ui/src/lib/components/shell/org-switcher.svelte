@@ -16,6 +16,7 @@
 		setSelectedOrganizationId,
 	} from '#lib/utils/selected-organization.js';
 	import OrganizationIcon from '#lib/components/organization-icon.svelte';
+	import { isOrganizationIconUrl } from '#lib/utils/organization-icons.js';
 	import OrganizationEditDialog from '#lib/components/organizations/organization-edit-dialog.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -75,7 +76,11 @@
 		<OrganizationIcon
 			icon={organization.icon}
 			bg={organization.icon_bg}
-			class={large ? 'size-7' : 'size-5'} />
+			class={isOrganizationIconUrl(organization.icon)
+				? 'size-full'
+				: large
+					? 'size-7'
+					: 'size-5'} />
 	</span>
 {/snippet}
 
