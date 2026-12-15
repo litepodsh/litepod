@@ -4,8 +4,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
-	import { Switch } from '#lib/components/ui/switch/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
+	import DatabaseNetworkSwitches from './database-network-switches.svelte';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import PlugZapIcon from '@lucide/svelte/icons/plug-zap';
 	import type {
@@ -135,19 +134,6 @@
 		}
 	}
 
-	// One in-flight toggle at a time per row, so a double click cannot fire two
-	// requests that resolve out of order.
-	let pending = $state<string | null>(null);
-
-	async function toggle(link: ResourceNetworkLinkDto) {
-		if (!onToggleResourceLink || pending) return;
-		pending = link.resource_application_id;
-		try {
-			await onToggleResourceLink(link.resource_application_id, !link.linked);
-		} finally {
-			pending = null;
-		}
-	}
 </script>
 
 <Card.Root>
@@ -222,38 +208,10 @@
 				<p class="mb-2 text-xs text-muted-foreground">
 					{t('projects.application_networks.database_networks_hint')}
 				</p>
-				{#if resourceLinksLoading && !resourceLinks.length}
-					<SkeletonRows
-						rows={1}
-						height="h-16"
-						label={t('projects.application_networks.loading_database_resources')} />
-				{:else if !resourceLinks.length}
-					<p class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-						{t('projects.application_networks.no_database_resources')}
-					</p>
-				{:else}
-					<div class="divide-y rounded-lg border">
-						{#each resourceLinks as link (link.resource_application_id)}
-							<div class="flex items-center justify-between gap-3 px-3 py-2">
-								<div class="min-w-0">
-									<Label
-										for={`resource-network-${link.resource_application_id}`}
-										class="cursor-pointer">
-										{link.name}
-									</Label>
-									<p class="truncate font-mono text-xs text-muted-foreground">
-										{link.network_name}
-									</p>
-								</div>
-								<Switch
-									id={`resource-network-${link.resource_application_id}`}
-									checked={link.linked}
-									disabled={pending !== null}
-									onCheckedChange={() => void toggle(link)} />
-							</div>
-						{/each}
-					</div>
-				{/if}
+				<DatabaseNetworkSwitches
+					links={resourceLinks}
+					loading={resourceLinksLoading}
+					onToggle={onToggleResourceLink} />
 			</div>
 		{/if}
 		{#if error}

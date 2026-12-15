@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { allowedHere } from '#lib/state/permissions.svelte.js';
+	import { allowed } from '#lib/state/permissions.svelte.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import AccessPanel from '#lib/components/access/access-panel.svelte';
 	import ShieldIcon from '@lucide/svelte/icons/shield';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { toneBadge, toneClass, toneDot } from '#lib/utils/status-tone.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -24,6 +24,8 @@
 		startApplication,
 		stopApplication,
 		getDeployment,
+		listResourceNetworks,
+		type LinkedApplicationDto,
 		type DeploymentDto,
 		deleteEnvironment,
 		deleteProject,
@@ -57,7 +59,9 @@
 	import { toast } from '#lib/utils/toast.js';
 	import { invalidateOnboarding } from '#lib/state/onboarding.svelte.js';
 	import { setPageBreadcrumbs, setProjectsOnlyCrumb } from '#lib/state/page-header.svelte.js';
-	import { clearScopeHero, setScopeHero } from '#lib/state/shell.svelte.js';
+	import EnvironmentCanvas from '#lib/components/projects/environment-canvas.svelte';
+	import EnvironmentNetworkDialog from '#lib/components/projects/environment-network-dialog.svelte';
+	import { isDatabaseResource } from '#lib/utils/environment-graph.js';
 	import CellChart from '#lib/components/custom/cell-chart.svelte';
 	import {
 		compactNumber,
@@ -69,6 +73,9 @@
 	import { deploymentTargetNotice } from '#lib/utils/server-visibility.js';
 	import ServerMark from '#lib/components/servers/server-mark.svelte';
 	import ServerGroupMark from '#lib/components/server-groups/server-group-mark.svelte';
+	import NetworkIcon from '@lucide/svelte/icons/network';
+	import ListIcon from '@lucide/svelte/icons/list';
+	import SettingsIcon from '@lucide/svelte/icons/settings-2';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 	import LayersIcon from '@lucide/svelte/icons/layers';
@@ -118,7 +125,19 @@
 		void detail?.project.icon_url;
 		projectIconFailed = false;
 	});
-	let applicationStatus = $state<Record<string, DeploymentDto['status']>>({});
+	let view = $state<'canvas' | 'list'>('canvas');
+	let deployments = $state.raw<Record<string, DeploymentDto>>({});
+	let consumers = $state.raw<Record<string, LinkedApplicationDto[]>>({});
+	let overviewLoading = $state(false);
+	let overviewLoaded = $state(false);
+	let overviewFailed = $state(false);
+	let overviewRevision = 0;
+	let projectRevision = 0;
+	let networkApplication = $state<ApplicationDto | null>(null);
+	const applicationsById = $derived(new Map(environment?.applications.map((app) => [app.id, app])));
+	const canUpdateApps = $derived(allowed('app.update', { projectId, environmentId: environment?.id }));
+	const canDeployApps = $derived(allowed('app.deploy', { projectId, environmentId: environment?.id }));
+	const canDeleteApps = $derived(allowed('app.delete', { projectId, environmentId: environment?.id }));
 	let sparklines = $state<Sparklines | null>(null);
 	let hoveredRequests = $state<{ id: string; index: number } | null>(null);
 	// Fuzzy filter over the environment's applications (see `createApplicationSearch`).
@@ -133,6 +152,8 @@
 		if (id === queryEnvironmentId) return;
 		queryEnvironmentId = id;
 		appQuery = '';
+		selectMode = false;
+		networkApplication = null;
 	});
 	let selectMode = $state(false);
 	let selectedIds = $state<Set<string>>(new Set());
@@ -147,41 +168,20 @@
 		return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 	}
 
-	// Column count of the card grid (`sm:grid-cols-2 xl:grid-cols-3`).
-	function gridCols() {
-		if (window.matchMedia('(min-width: 1280px)').matches) return 3;
-		if (window.matchMedia('(min-width: 640px)').matches) return 2;
-		return 1;
-	}
 
 	function markCursor(id: string) {
 		const idx = visibleApplications.findIndex((application) => application.id === id);
 		if (idx >= 0) cursorIndex = idx;
 	}
 
-	const DATABASE_KINDS = new Set([
-		'postgres',
-		'mariadb',
-		'mongodb',
-		'dragonflydb',
-		'keydb',
-		'sqlserver',
-		'clickhouse',
-	]);
-
-	const statusMeta: Record<string, { dot: string; label: string }> = {
+	const statusMeta = $derived({
 		running: { dot: toneDot('ok'), label: t('projects.environment.running') },
-		// The pulse is what reads as "in progress"; the colour only says "not settled".
-		deploying: {
-			dot: `${toneDot('warn')} animate-pulse`,
-			label: t('projects.environment.deploying'),
-		},
+		deploying: { dot: `${toneDot('warn')} motion-safe:animate-pulse`, label: t('projects.environment.deploying') },
 		failed: { dot: toneDot('danger'), label: t('projects.environment.failed') },
 		stopped: { dot: toneDot('neutral'), label: t('projects.environment.stopped') },
 		ready: { dot: toneDot('info'), label: t('projects.environment.ready') },
 		not_deployed: { dot: toneDot('neutral'), label: t('projects.environment.not_deployed') },
-	};
-
+	});
 	// With a search, "select all" and the arrow keys work on the matching applications.
 	const allSelected = $derived(
 		visibleApplications.length > 0 &&
@@ -233,15 +233,10 @@
 		return () => window.removeEventListener('keyup', onKeyUp);
 	});
 
-	// While multi-select is on: arrow keys extend the selection across the grid from
+	// While multi-select is on: arrow keys extend the selection through the list from
 	// the last-touched card (like Shift + arrows in a file manager); Esc leaves the mode.
 	$effect(() => {
-		const DIRS: Record<string, (cols: number) => number> = {
-			ArrowRight: () => 1,
-			ArrowLeft: () => -1,
-			ArrowDown: (cols) => cols,
-			ArrowUp: (cols) => -cols,
-		};
+		const directions: Record<string, number> = { ArrowDown: 1, ArrowUp: -1 };
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (!selectMode) return;
 			// Esc leaves multi-select (unless a dialog is open — let it close that first).
@@ -249,7 +244,7 @@
 				if (!document.querySelector('[role="dialog"][data-state="open"]')) selectMode = false;
 				return;
 			}
-			if (!(event.key in DIRS) || typingInField()) return;
+			if (!(event.key in directions) || typingInField()) return;
 			const apps = visibleApplications;
 			if (apps.length === 0 || selectedIds.size === 0) return;
 			let from = cursorIndex;
@@ -257,7 +252,7 @@
 				from = apps.reduce((last, app, i) => (selectedIds.has(app.id) ? i : last), -1);
 			}
 			if (from < 0) return;
-			const next = Math.min(apps.length - 1, Math.max(0, from + DIRS[event.key](gridCols())));
+			const next = Math.min(apps.length - 1, Math.max(0, from + directions[event.key]));
 			if (next === from) return;
 			event.preventDefault();
 			setSelected(apps[next].id, true);
@@ -283,7 +278,7 @@
 				clear(); // another key = a real shortcut (Ctrl+C/A/…), not a hold
 				return;
 			}
-			if (selectMode || holdTimer || typingInField()) return;
+			if (view !== 'list' || selectMode || holdTimer || typingInField()) return;
 			if (!environment || environment.applications.length === 0) return;
 			holdTimer = setTimeout(() => {
 				holdTimer = null;
@@ -307,35 +302,69 @@
 	// Application id -> template version it could update to. Best effort: a slow
 	// or unreachable catalog just means no tags.
 	let templateUpdates = $state<Record<string, string>>({});
-	async function refreshTemplateUpdates(env: EnvironmentDto) {
+	async function refreshTemplateUpdates(env: EnvironmentDto, revision: number) {
 		if (!organizationId) return;
 		try {
 			const updates = await catalogUpdatesForEnvironment(organizationId, projectId, env.id);
-			if (!cancelled) templateUpdates = updates;
+			if (!cancelled && revision === projectRevision) templateUpdates = updates;
 		} catch {
 			/* no tags */
 		}
 	}
 
-	async function refreshStatuses(env: EnvironmentDto) {
-		if (!organizationId) return;
-		const results = await Promise.allSettled(
-			env.applications.map((application) =>
-				getDeployment(organizationId!, projectId, env.id, application.id),
-			),
-		);
-		if (cancelled) return;
-		const next: Record<string, DeploymentDto['status']> = {};
-		results.forEach((result, index) => {
-			if (result.status === 'fulfilled') next[env.applications[index].id] = result.value.status;
-		});
-		applicationStatus = next;
+	async function refreshOverview(env: EnvironmentDto, pId = projectId) {
+		const org = organizationId;
+		if (!org || env.id !== environment?.id) return;
+		const revision = ++overviewRevision;
+		overviewLoading = true;
+		const databases = env.applications.filter(isDatabaseResource);
+		const [statusResults, linkResults] = await Promise.all([
+			Promise.allSettled(env.applications.map((app) => getDeployment(org, pId, env.id, app.id))),
+			Promise.allSettled(databases.map((app) => listResourceNetworks(org, pId, env.id, app.id))),
+		]);
+		if (cancelled || revision !== overviewRevision) return;
+		const nextDeployments: typeof deployments = {};
+		const nextConsumers: typeof consumers = {};
+		for (const [index, app] of env.applications.entries()) {
+			const result = statusResults[index];
+			const deployment = result.status === 'fulfilled' ? result.value : deployments[app.id];
+			if (deployment) nextDeployments[app.id] = deployment;
+		}
+		for (const [index, app] of databases.entries()) {
+			const result = linkResults[index];
+			const links = result.status === 'fulfilled' ? result.value.consumers : consumers[app.id];
+			if (links) nextConsumers[app.id] = links;
+		}
+		deployments = nextDeployments;
+		consumers = nextConsumers;
+		overviewFailed = [...statusResults, ...linkResults].some((result) => result.status === 'rejected');
+		overviewLoaded = true;
+		overviewLoading = false;
 	}
 
-	async function runBulk(action: 'start' | 'stop' | 'redeploy') {
-		if (!organizationId || !environment || selectedIds.size === 0) return;
+	function applicationHref(id: string) {
+		return `${environmentApplicationsHref(projectId, environment?.name ?? '')}/${encodeURIComponent(id)}`;
+	}
+
+	function changeView(next: typeof view) {
+		view = next;
+		selectMode = false;
+	}
+
+	$effect(() => {
+		const org = organizationId;
+		if (view !== 'list' || !org || sparklines) return;
+		let active = true;
+		getRequestSparklines(org).then(
+			(result) => { if (active) sparklines = result; },
+			() => {},
+		);
+		return () => { active = false; };
+	});
+
+	async function runApplicationAction(action: 'start' | 'stop' | 'redeploy', ids = [...selectedIds]) {
+		if (!organizationId || !environment || !ids.length || bulkBusy) return;
 		const env = environment;
-		const ids = [...selectedIds];
 		const fn =
 			action === 'start'
 				? startApplication
@@ -373,7 +402,7 @@
 			bulkBusy = false;
 		}
 		selectMode = false;
-		await loadProject(projectId, environmentReference);
+		await refreshOverview(env);
 	}
 
 	async function handleBulkDelete() {
@@ -440,6 +469,8 @@
 
 	async function loadProject(pId: string, ref: string) {
 		if (!organizationId) return;
+		const revision = ++projectRevision;
+		overviewRevision++;
 		loading = true;
 		error = null;
 		try {
@@ -447,7 +478,7 @@
 				getProject(organizationId, pId),
 				listProjects(organizationId),
 			]);
-			if (cancelled) return;
+			if (cancelled || revision !== projectRevision) return;
 			const resolvedEnvironment = resolveEnvironment(projectDetail, ref);
 			if (!resolvedEnvironment) {
 				error = t('projects.common.no_environment_found');
@@ -455,14 +486,16 @@
 			}
 			detail = projectDetail;
 			projects = projectList;
+			if (environment?.id !== resolvedEnvironment.id) {
+				overviewLoaded = false;
+				overviewFailed = false;
+				deployments = {};
+				consumers = {};
+				templateUpdates = {};
+			}
 			environment = resolvedEnvironment;
-			void refreshStatuses(resolvedEnvironment);
-			void refreshTemplateUpdates(resolvedEnvironment);
-			// One call for every app card's 24h chart; on failure the charts stay hidden.
-			getRequestSparklines(organizationId).then(
-				(result) => (sparklines = cancelled ? sparklines : result),
-				() => {},
-			);
+			void refreshOverview(resolvedEnvironment, pId);
+			void refreshTemplateUpdates(resolvedEnvironment, revision);
 			setPageBreadcrumbs([
 				{ label: t('projects.common.projects'), href: '/projects', icon: FolderKanbanIcon },
 				{
@@ -493,12 +526,12 @@
 				},
 			]);
 		} catch (caught) {
-			if (cancelled) return;
+			if (cancelled || revision !== projectRevision) return;
 			detail = null;
 			environment = null;
 			error = caught instanceof Error ? caught.message : t('projects.projects.unable_to_load');
 		} finally {
-			if (!cancelled) {
+			if (!cancelled && revision === projectRevision) {
 				loading = false;
 				if (error) setProjectsOnlyCrumb();
 			}
@@ -509,7 +542,7 @@
 		const pId = projectId;
 		const ref = environmentReference;
 		if (!pId || !ref) return;
-		void (async () => {
+		void untrack(async () => {
 			if (!organizationId) {
 				try {
 					const organization = resolveSelectedOrganization(await listOrganizations());
@@ -540,43 +573,29 @@
 			if (cancelled) return;
 			systemVersion = version;
 			readyServers = servers;
-		})();
+		});
 	});
 
 	// The assistant fires this after a confirmed create or delete that has no
 	// application to name - a new application in this environment, among others.
 	$effect(() => {
 		const reload = () => void loadProject(projectId, environmentReference);
+		const refresh = (event: Event) => {
+			const applicationId = (event as CustomEvent<{ applicationId: string }>).detail?.applicationId;
+			if (environment && applicationId && applicationsById.has(applicationId)) {
+				void refreshOverview(environment);
+			}
+		};
 		window.addEventListener('projects-updated', reload);
-		return () => window.removeEventListener('projects-updated', reload);
+		window.addEventListener('application-updated', refresh);
+		return () => {
+			window.removeEventListener('projects-updated', reload);
+			window.removeEventListener('application-updated', refresh);
+		};
 	});
 
 	onDestroy(() => {
 		cancelled = true;
-		clearScopeHero();
-	});
-
-	// The project's info card lives in the shell, above the tabs.
-	$effect(() => {
-		if (!detail || !environment) return;
-		const apps = environment.applications;
-		const databases = apps.filter((app) => DATABASE_KINDS.has(app.template_kind ?? '')).length;
-		const running = apps.filter((app) => applicationStatus[app.id] === 'running').length;
-		setScopeHero({
-			title: detail.project.name,
-			avatar: heroAvatar,
-			meta: detail.project.description ? heroMeta : undefined,
-			actions: heroActions,
-			stats: [
-				{ label: t('projects.environment.applications'), value: String(apps.length - databases) },
-				{ label: t('projects.environment.databases'), value: String(databases) },
-				{ label: t('projects.environment.running'), value: `${running}/${apps.length}` },
-				{
-					label: t('projects.environment.environments'),
-					value: String(detail.environments.length),
-				},
-			],
-		});
 	});
 
 	async function handleSaveProject(input: {
@@ -873,39 +892,6 @@
 	}
 </script>
 
-{#snippet heroAvatar()}
-	<span class="grid size-full place-items-center bg-muted">
-		{#if isNamedIcon(detail?.project.icon_url)}
-			<OrganizationIcon icon={detail.project.icon_url} class="size-5" />
-		{:else if isDisplayableImageUrl(detail?.project.icon_url) && !projectIconFailed}
-			<img
-				src={detail?.project.icon_url}
-				alt=""
-				class="size-full object-contain"
-				onerror={() => (projectIconFailed = true)} />
-		{:else}
-			<FolderKanbanIcon class="size-5" />
-		{/if}
-	</span>
-{/snippet}
-
-{#snippet heroMeta()}
-	<span class="max-w-2xl">{detail?.project.description}</span>
-{/snippet}
-
-{#snippet heroActions()}
-	<Button variant="outline" size="sm" onclick={() => (accessOpen = true)}
-		><ShieldIcon />{t('organizations.access.access')}</Button>
-	<Button variant="outline" size="sm" onclick={() => (projectDialogOpen = true)}
-		><PencilIcon />{t('projects.environment.edit_project')}</Button>
-	<Button
-		variant="ghost"
-		size="icon-sm"
-		class="text-destructive hover:text-destructive"
-		aria-label={t('projects.common.delete')}
-		onclick={requestProjectDelete}><Trash2Icon /></Button>
-{/snippet}
-
 {#snippet projectItemIcon(id: string)}
 	<ProjectIcon iconUrl={projects.find((item) => item.id === id)?.icon_url} />
 {/snippet}
@@ -924,128 +910,274 @@
 	{/if}
 {/snippet}
 
-<div class="flex w-full flex-col gap-6 px-4 py-6 sm:px-6">
+{#snippet createResource(variant: 'default' | 'outline' = 'default')}
+	<DropdownMenu.Root>
+		<DropdownMenu.Trigger>
+			{#snippet child({ props })}
+				<Button {...props} {variant} size="sm" disabled={Boolean(deploymentNotice)}>
+					<PlusIcon />{t('projects.environment.new_resource')}
+				</Button>
+			{/snippet}
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content align="end">
+			<DropdownMenu.Item onclick={openCreateApplication}>
+				<AppWindowIcon />{t('projects.environment.application')}
+			</DropdownMenu.Item>
+			<DropdownMenu.Item onclick={openCreateCatalogTemplate}>
+				<BoxesIcon />{t('projects.environment.template')}
+			</DropdownMenu.Item>
+			<DropdownMenu.Item onclick={openCreateDatabase}>
+				<DatabaseIcon />{t('projects.environment.database')}
+			</DropdownMenu.Item>
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+{/snippet}
+
+{#snippet resourceMenu(application: ApplicationDto)}
+	<DropdownMenu.Root>
+		<DropdownMenu.Trigger>
+			{#snippet child({ props })}
+				<Button {...props} variant="ghost" size="icon-sm" class="nodrag nopan"
+					aria-label={t('projects.common.actions_for', { name: application.name })}>
+					<EllipsisIcon />
+				</Button>
+			{/snippet}
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content align="end">
+			<DropdownMenu.Item onclick={() => void goto(applicationHref(application.id))}>
+				<AppWindowIcon />{t('projects.environment.open_resource')}
+			</DropdownMenu.Item>
+			{#if canDeployApps}
+				<DropdownMenu.Separator />
+				{#if deployments[application.id]?.status === 'running'}
+					<DropdownMenu.Item disabled={bulkBusy} onclick={() => void runApplicationAction('stop', [application.id])}>
+						<SquareIcon />{t('projects.environment.stop')}
+					</DropdownMenu.Item>
+				{:else}
+					<DropdownMenu.Item disabled={bulkBusy} onclick={() => void runApplicationAction('start', [application.id])}>
+						<PlayIcon />{t('projects.environment.start')}
+					</DropdownMenu.Item>
+				{/if}
+				<DropdownMenu.Item disabled={bulkBusy} onclick={() => void runApplicationAction('redeploy', [application.id])}>
+					<RotateCwIcon />{t('projects.environment.redeploy')}
+				</DropdownMenu.Item>
+			{/if}
+			{#if canUpdateApps && !isDatabaseResource(application)}
+				<DropdownMenu.Item onclick={() => (networkApplication = application)}>
+					<NetworkIcon />{t('projects.application_networks.database_networks')}
+				</DropdownMenu.Item>
+			{/if}
+			{#if canUpdateApps}
+				<DropdownMenu.Item onclick={() => openEditApplication(application)}>
+					<PencilIcon />{t('projects.environment.edit_application_named', { name: application.name })}
+				</DropdownMenu.Item>
+			{/if}
+			{#if canDeleteApps && environment}
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item variant="destructive" onclick={() => {
+					if (environment) confirmDeleteApplication(environment, application);
+				}}>
+					<Trash2Icon />{t('projects.environment.delete_application_named', { name: application.name })}
+				</DropdownMenu.Item>
+			{/if}
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+{/snippet}
+
+{#snippet resourceIcon(application: ApplicationDto)}
+	<ApplicationIcon
+		templateKind={application.template_kind}
+		catalogIconUrl={application.catalog_icon_url}
+		iconUrl={application.icon_url}
+		applicationId={application.id}
+		bind:failedApplicationIds={failedIconApplicationIds}
+		class="size-5" />
+{/snippet}
+
+{#snippet resourceType(application: ApplicationDto)}
+	{isDatabaseResource(application)
+		? t('projects.environment.database')
+		: t('projects.environment.application')}
+{/snippet}
+
+{#snippet resourceStatus(application: ApplicationDto)}
+	{@const status = deployments[application.id]?.status}
+	{@const meta = status ? statusMeta[status] : undefined}
+	<span class="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+		<span class={`size-1.5 shrink-0 rounded-full ${meta?.dot ?? toneDot('neutral')}`}></span>
+		<span class="truncate">{meta?.label ?? '—'}</span>
+	</span>
+{/snippet}
+
+{#snippet canvasResource(id: string)}
+	{@const application = applicationsById.get(id)}
+	{#if application}
+		<article class="w-60 rounded-lg border bg-card text-card-foreground">
+			<div class="flex items-center gap-2 px-3 pt-2">
+				<span class="text-muted-foreground">{@render resourceIcon(application)}</span>
+				<div class="min-w-0 flex-1">
+					<a class="nodrag nopan block truncate rounded-sm text-sm font-semibold hover:underline focus-visible:outline-ring"
+						href={applicationHref(id)} title={application.name}>{application.name}</a>
+					<p class="truncate text-xs text-muted-foreground">
+						{@render resourceType(application)}
+						{#if application.preview_number}
+							· {t('projects.previews.badge', { number: application.preview_number })}
+						{/if}
+					</p>
+				</div>
+				{@render resourceMenu(application)}
+			</div>
+			<div class="mt-2 flex min-h-8 items-center justify-between gap-1.5 border-t px-3">
+				{@render resourceStatus(application)}
+				<span class="max-w-[55%] truncate text-xs text-muted-foreground"
+					title={application.server?.name ?? application.server_group?.name}>
+					{application.server?.name ?? application.server_group?.name ?? ''}
+				</span>
+			</div>
+		</article>
+	{/if}
+{/snippet}
+
+<div class="flex w-full flex-col gap-4 px-4 py-5 sm:px-6">
 	{#if loading}
-		<p class="text-muted-foreground text-sm">{t('projects.common.loading_project')}</p>
+		<p role="status" class="text-sm text-muted-foreground">{t('projects.common.loading_project')}</p>
 	{:else if error}
-		<div class="rounded-lg border border-destructive/30 bg-destructive/5 p-4">
+		<div class="rounded-lg border border-destructive/30 bg-destructive/5 p-4" role="alert">
 			<p class="font-medium">{t('projects.projects.unable_to_load')}</p>
 			<p class="mt-1 text-sm text-muted-foreground">{error}</p>
 		</div>
 	{:else if detail && environment}
 		{@const currentEnvironment = environment}
-		{@const databaseApplications = visibleApplications.filter((application) =>
-			DATABASE_KINDS.has(application.template_kind ?? ''),
-		)}
-		{@const regularApplications = visibleApplications.filter(
-			(application) => !DATABASE_KINDS.has(application.template_kind ?? ''),
-		)}
+		<header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+			<div class="flex min-w-0 items-center gap-3">
+				<span class="grid size-8 shrink-0 place-items-center rounded-md border bg-card">
+					{@render projectCrumbIcon()}
+				</span>
+				<div class="min-w-0">
+					<h1 class="truncate text-xl font-semibold tracking-tight">{detail.project.name}</h1>
+					{#if detail.project.description}
+						<p class="max-w-xl truncate text-xs text-muted-foreground" title={detail.project.description}>
+							{detail.project.description}
+						</p>
+					{/if}
+				</div>
+			</div>
+			<div class="flex items-center gap-2">
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button {...props} variant="outline" size="sm">
+								<SettingsIcon />{t('projects.environment.settings')}
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end">
+						<DropdownMenu.Item onclick={openCreateEnvironment}>
+							<PlusIcon />{t('projects.environment.add_environment')}
+						</DropdownMenu.Item>
+						{#if !currentEnvironment.is_production}
+							<DropdownMenu.Item onclick={() => openEditEnvironment(currentEnvironment)}>
+								<PencilIcon />{t('projects.environment.edit_environment')}
+							</DropdownMenu.Item>
+							<DropdownMenu.Item variant="destructive" onclick={() => confirmDeleteEnvironment(currentEnvironment)}>
+								<Trash2Icon />{t('projects.environment.delete_environment')}
+							</DropdownMenu.Item>
+						{/if}
+						<DropdownMenu.Separator />
+						<DropdownMenu.Item onclick={() => (accessOpen = true)}>
+							<ShieldIcon />{t('organizations.access.access')}
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onclick={() => (projectDialogOpen = true)}>
+							<PencilIcon />{t('projects.environment.edit_project')}
+						</DropdownMenu.Item>
+						<DropdownMenu.Item variant="destructive" onclick={requestProjectDelete}>
+							<Trash2Icon />{t('projects.environment.delete_project')}
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+				{@render createResource()}
+			</div>
+		</header>
 
 		{#if deploymentNotice}
-			<div
-				class={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm ${toneBadge('warn')}`}
-				role="alert">
+			<div class={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm ${toneBadge('warn')}`} role="alert">
 				<span class="flex items-center gap-2">
 					<TriangleAlertIcon class="size-4 shrink-0" />{deploymentNotice}
 				</span>
 				{#if organizationId}
-					<Button
-						variant="outline"
-						size="sm"
-						href={`/organizations/${encodeURIComponent(organizationId)}/servers`}
-						>{t('projects.environment.connect_server')}</Button>
+					<Button variant="outline" size="sm" href={`/organizations/${encodeURIComponent(organizationId)}/servers`}>
+						{t('projects.environment.connect_server')}
+					</Button>
 				{/if}
 			</div>
 		{/if}
 
-		<section class="flex flex-col gap-5">
-			<div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-				<div class="min-w-0">
-					<h2 class="text-lg font-semibold">{t('projects.environment.applications')}</h2>
-					<p class="text-sm text-muted-foreground">
-						{t('projects.environment.choose_environment')}
-					</p>
-				</div>
-				<Button variant="outline" onclick={openCreateEnvironment}
-					><PlusIcon class="size-4" />{t('projects.environment.add_environment')}</Button>
+		<div class="flex flex-wrap items-center justify-between gap-x-3 border-b">
+			<div role="group" aria-label={t('projects.environment.resource_views')} class="flex gap-4">
+				<button type="button" aria-pressed={view === 'canvas'} onclick={() => changeView('canvas')}
+					class="flex h-9 items-center gap-2 border-b border-transparent text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground">
+					<NetworkIcon class="size-4" />{t('projects.environment.canvas')}
+				</button>
+				<button type="button" aria-pressed={view === 'list'} onclick={() => changeView('list')}
+					class="flex h-9 items-center gap-2 border-b border-transparent text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground">
+					<ListIcon class="size-4" />{t('projects.environment.resources')}
+				</button>
 			</div>
+			{#if currentEnvironment.applications.length}
+				<Button variant="ghost" size="icon-sm" title={t('projects.application_general.refresh')}
+					aria-label={t('projects.application_general.refresh')} disabled={overviewLoading}
+					onclick={() => void refreshOverview(currentEnvironment)}>
+					<RotateCwIcon class={overviewLoading ? 'motion-safe:animate-spin' : ''} />
+				</Button>
+			{/if}
+		</div>
 
-			<div
-				class="lp-lifted flex flex-col gap-3 rounded-[min(var(--radius-4xl),28px)] bg-card p-5 ring-1 ring-foreground/8 sm:flex-row sm:items-center sm:justify-between">
-				<div class="flex min-w-0 items-center gap-3">
-					<SearchableDropdown
-						items={environmentItems}
-						selectedValue={currentEnvironment.id}
-						onSelect={switchEnvironment}
-						label={t('projects.common.select_environment')}
-						searchPlaceholder={t('projects.common.search_environments')}
-						emptyText={t('projects.common.no_environment_found')} />
-					{#if currentEnvironment.is_production}<span
-							class={`rounded-full corner-soft px-2 py-0.5 text-xs font-medium ${toneClass('ok')}`}
-							>prod</span
-						>{/if}
-				</div>
-				<div class="flex gap-2">
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger
-							>{#snippet child({ props })}<Button
-									{...props}
-									variant="outline"
-									size="icon"
-									aria-label={t('projects.common.actions_for', { name: currentEnvironment.name })}
-									><EllipsisIcon class="size-4" /></Button
-								>{/snippet}</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="end">
-							{#if !currentEnvironment.is_production}<DropdownMenu.Item
-									onclick={() => openEditEnvironment(currentEnvironment)}
-									><PencilIcon class="size-4" />{t(
-										'projects.environment.edit_environment',
-									)}</DropdownMenu.Item
-								>{/if}
-							{#if !currentEnvironment.is_production}<DropdownMenu.Item
-									class="text-destructive focus:text-destructive"
-									onclick={() => confirmDeleteEnvironment(currentEnvironment)}
-									><Trash2Icon class="size-4" />{t(
-										'projects.environment.delete_environment',
-									)}</DropdownMenu.Item
-								>{/if}
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger
-							>{#snippet child({ props })}<Button {...props} disabled={Boolean(deploymentNotice)}
-									><PlusIcon class="size-4" />{t('projects.environment.new_resource')}</Button
-								>{/snippet}</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="end">
-							<DropdownMenu.Item
-								onclick={openCreateApplication}
-								disabled={Boolean(deploymentNotice)}
-								><AppWindowIcon class="size-4" />{t(
-									'projects.environment.application',
-								)}</DropdownMenu.Item>
-							<DropdownMenu.Item
-								onclick={openCreateCatalogTemplate}
-								disabled={Boolean(deploymentNotice)}
-								><BoxesIcon class="size-4" />{t(
-									'projects.environment.template',
-								)}</DropdownMenu.Item>
-							<DropdownMenu.Item onclick={openCreateDatabase} disabled={Boolean(deploymentNotice)}
-								><DatabaseIcon class="size-4" />{t(
-									'projects.environment.database',
-								)}</DropdownMenu.Item>
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
+		{#if overviewFailed}
+			<p role="status" class="text-sm text-muted-foreground">{t('projects.environment.overview_incomplete')}</p>
+		{/if}
+
+		{#if currentEnvironment.applications.length === 0}
+			<div class="grid min-h-64 place-items-center rounded-lg border bg-card p-6 text-center">
+				<div>
+					<BoxesIcon class="mx-auto size-6 text-muted-foreground" />
+					<h2 class="mt-3 font-medium">{t('projects.environment.no_applications', { name: currentEnvironment.name })}</h2>
+					<p class="mt-1 text-sm text-muted-foreground">{t('projects.environment.no_applications_hint')}</p>
+					{#if !deploymentNotice}
+						<div class="mt-4">{@render createResource('outline')}</div>
+					{/if}
 				</div>
 			</div>
-
-			{#if currentEnvironment.applications.length > 0}
-				<InputGroup.Root class="sm:max-w-sm">
+		{:else if view === 'canvas'}
+			{#if overviewLoaded}
+				<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+					<span class="inline-flex items-center gap-2">
+						<span class="w-5 border-t border-muted-foreground" aria-hidden="true"></span>
+						{t('projects.environment.domain_route')}
+					</span>
+					<span class="inline-flex items-center gap-2">
+						<span class="w-5 border-t border-dashed border-primary" aria-hidden="true"></span>
+						{t('projects.environment.private_network')}
+					</span>
+				</div>
+				{#key currentEnvironment.id}
+					<EnvironmentCanvas
+						applications={currentEnvironment.applications}
+						{deployments} {consumers} {applicationHref} resource={canvasResource} />
+				{/key}
+			{:else}
+				<p role="status" class="grid min-h-64 place-items-center rounded-lg border text-sm text-muted-foreground">
+					{t('projects.environment.loading_canvas')}
+				</p>
+			{/if}
+		{:else}
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<InputGroup.Root class="w-full sm:max-w-xs">
 					<InputGroup.Addon><SearchIcon class="size-4" /></InputGroup.Addon>
 					<InputGroup.Input
 						type="search"
 						bind:value={appQuery}
-						placeholder={t('projects.environment.search_applications')}
-						aria-label={t('projects.environment.search_applications')}
+						placeholder={t('projects.environment.search_resources')}
+						aria-label={t('projects.environment.search_resources')}
 						onkeydown={(event) => {
 							if (event.key === 'Escape' && appQuery) {
 								event.stopPropagation();
@@ -1054,284 +1186,128 @@
 						}} />
 					{#if appQuery}
 						<InputGroup.Addon align="inline-end">
-							<InputGroup.Button
-								size="icon-xs"
-								aria-label={t('projects.common.clear')}
+							<InputGroup.Button size="icon-xs" aria-label={t('projects.common.clear')}
 								onclick={() => (appQuery = '')}><XIcon class="size-3.5" /></InputGroup.Button>
 						</InputGroup.Addon>
 					{/if}
 				</InputGroup.Root>
-				<div class="flex min-h-9 flex-wrap items-center gap-2">
-					<label class="flex cursor-pointer items-center gap-2 text-sm font-medium select-none">
-						<SoftCheckbox
-							bind:checked={selectMode}
-							aria-label={t('projects.environment.enable_multiple_select')} />
+				<div class="flex flex-wrap items-center gap-2">
+					<Button variant="outline" size="sm" aria-pressed={selectMode} onclick={() => (selectMode = !selectMode)}>
 						{t('projects.environment.select_multiple')}
-					</label>
+					</Button>
 					{#if selectMode}
 						<Button variant="ghost" size="sm" onclick={toggleSelectAll}>
 							{allSelected ? t('projects.common.clear') : t('projects.environment.select_all')}
 						</Button>
-						<span class="text-xs text-muted-foreground"
-							>{t('projects.environment.selected', { count: selectedIds.size })}</span>
-						<div class="ml-auto flex flex-wrap gap-2">
-							{#if allowedHere('app.deploy')}
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={selectedIds.size === 0 || bulkBusy}
-									onclick={() => runBulk('start')}
-									><PlayIcon class="size-4" />{t('projects.environment.start')}</Button>
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={selectedIds.size === 0 || bulkBusy}
-									onclick={() => runBulk('stop')}
-									><SquareIcon class="size-4" />{t('projects.environment.stop')}</Button>
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={selectedIds.size === 0 || bulkBusy}
-									onclick={() => runBulk('redeploy')}
-									><RotateCwIcon class="size-4" />{t('projects.environment.redeploy')}</Button>
-							{/if}
-							<Button
-								variant="outline"
-								size="sm"
-								class="text-destructive hover:text-destructive"
-								disabled={selectedIds.size === 0 || bulkBusy}
-								onclick={() => (bulkDeleteDialogOpen = true)}
-								><Trash2Icon class="size-4" />{t('projects.common.delete')}</Button>
-						</div>
+						<span class="text-xs text-muted-foreground">{t('projects.environment.selected', { count: selectedIds.size })}</span>
 					{/if}
 				</div>
-				<p class="-mt-2 min-h-8 text-xs text-muted-foreground">
-					{#if selectMode}
-						{t('projects.environment.paint_hint_1')}
-						<kbd class="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl</kbd>
-						{t('projects.environment.paint_hint_2')}
-						<kbd class="rounded border px-1 py-0.5 font-mono text-[10px]">⌘</kbd>
-						{t('projects.environment.paint_hint_3')}
-						<kbd class="rounded border px-1 py-0.5 font-mono text-[10px]">←↑↓→</kbd>
-						{t('projects.environment.paint_hint_4')}
-						<kbd class="rounded border px-1 py-0.5 font-mono text-[10px]">Esc</kbd>
-						{t('projects.environment.paint_hint_5')}
-					{:else}
-						{t('projects.environment.tip_hint_1')}
-						<kbd class="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl</kbd>
-						{t('projects.environment.paint_hint_2')}
-						<kbd class="rounded border px-1 py-0.5 font-mono text-[10px]">⌘</kbd>
-						{t('projects.environment.tip_hint_2')}
+			</div>
+			{#if selectMode}
+				<div class="flex flex-wrap items-center gap-2">
+					{#if canDeployApps}
+						<Button variant="outline" size="sm" disabled={selectedIds.size === 0 || bulkBusy} onclick={() => runApplicationAction('start')}>
+							<PlayIcon />{t('projects.environment.start')}
+						</Button>
+						<Button variant="outline" size="sm" disabled={selectedIds.size === 0 || bulkBusy} onclick={() => runApplicationAction('stop')}>
+							<SquareIcon />{t('projects.environment.stop')}
+						</Button>
+						<Button variant="outline" size="sm" disabled={selectedIds.size === 0 || bulkBusy} onclick={() => runApplicationAction('redeploy')}>
+							<RotateCwIcon />{t('projects.environment.redeploy')}
+						</Button>
 					{/if}
-				</p>
+					{#if canDeleteApps}
+						<Button variant="outline" size="sm" class="text-destructive hover:text-destructive"
+							disabled={selectedIds.size === 0 || bulkBusy} onclick={() => (bulkDeleteDialogOpen = true)}>
+							<Trash2Icon />{t('projects.common.delete')}
+						</Button>
+					{/if}
+				</div>
 			{/if}
-
-			{#if currentEnvironment.applications.length === 0}
-				<div
-					class="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed p-8 text-center">
-					<BoxesIcon class="text-muted-foreground size-8" />
-					<h3 class="mt-3 font-medium">
-						{t('projects.environment.no_applications', { name: currentEnvironment.name })}
-					</h3>
-					<p class="mt-1 text-sm text-muted-foreground">
-						{t('projects.environment.no_applications_hint')}
-					</p>
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger
-							>{#snippet child({ props })}<Button
-									class="mt-4"
-									{...props}
-									disabled={Boolean(deploymentNotice)}
-									><PlusIcon class="size-4" />{t('projects.environment.new_resource')}</Button
-								>{/snippet}</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="center">
-							<DropdownMenu.Item
-								onclick={openCreateApplication}
-								disabled={Boolean(deploymentNotice)}
-								><AppWindowIcon class="size-4" />{t(
-									'projects.environment.application',
-								)}</DropdownMenu.Item>
-							<DropdownMenu.Item
-								onclick={openCreateCatalogTemplate}
-								disabled={Boolean(deploymentNotice)}
-								><BoxesIcon class="size-4" />{t(
-									'projects.environment.template',
-								)}</DropdownMenu.Item>
-							<DropdownMenu.Item onclick={openCreateDatabase} disabled={Boolean(deploymentNotice)}
-								><DatabaseIcon class="size-4" />{t(
-									'projects.environment.database',
-								)}</DropdownMenu.Item>
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-				</div>
+			{#if visibleApplications.length === 0}
+				<p class="rounded-lg border p-6 text-sm text-muted-foreground">
+					{t('projects.environment.no_applications_match', { query: appQuery.trim() })}
+				</p>
 			{:else}
-				{#if visibleApplications.length === 0}
-					<div
-						class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed p-8 text-center">
-						<SearchIcon class="text-muted-foreground size-6" />
-						<p class="mt-3 text-sm text-muted-foreground">
-							{t('projects.environment.no_applications_match', { query: appQuery.trim() })}
-						</p>
-						<Button variant="ghost" size="sm" class="mt-2" onclick={() => (appQuery = '')}
-							>{t('projects.common.clear')}</Button>
-					</div>
-				{/if}
-				{#snippet applicationCard(application: ApplicationDto, appIndex: number)}
-					{@const meta = statusMeta[applicationStatus[application.id] ?? '']}
-					{@const selected = selectMode && selectedIds.has(application.id)}
-					<article
-						data-app-index={appIndex}
-						class="lp-lifted group relative overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/8 transition-[background-color,box-shadow] hover:bg-accent/30 hover:ring-primary/40"
-						class:ring-2={selected}
-						class:ring-inset={selected}
-						class:ring-primary={selected}>
-						<a
-							class="absolute inset-0 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-							class:pointer-events-none={selectMode}
-							href={`${environmentApplicationsHref(projectId, currentEnvironment.name)}/${encodeURIComponent(application.id)}`}
-							aria-label={t('projects.environment.open_application_aria', {
-								name: application.name,
-							})}
-							tabindex={selectMode ? -1 : 0}></a>
-						{#if selectMode}
-							<button
-								type="button"
-								class="absolute inset-0 z-10 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
-								aria-pressed={selectedIds.has(application.id)}
-								aria-label={t('projects.environment.select_application_named', {
-									name: application.name,
-								})}
-								onclick={() => toggleSelected(application.id)}
-								onmouseenter={(event) => paintEnter(event, application.id)}></button>
-							<div class="absolute right-3 top-3 z-20 rounded-md bg-card/80 backdrop-blur-sm">
-								<SoftCheckbox
-									checked={selectedIds.has(application.id)}
-									onCheckedChange={(value) => setSelected(application.id, value === true)}
-									aria-label={t('projects.environment.select_application_named', {
-										name: application.name,
-									})} />
-							</div>
-						{/if}
-						<div class="flex items-start gap-3 p-4">
-							<div class="bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg">
-								<ApplicationIcon
-									templateKind={application.template_kind}
-									catalogIconUrl={application.catalog_icon_url}
-									iconUrl={application.icon_url}
-									applicationId={application.id}
-									bind:failedApplicationIds={failedIconApplicationIds} />
-							</div>
+				<ul class="divide-y rounded-lg border bg-card">
+					{#each visibleApplications as application, index (application.id)}
+						{@const selected = selectMode && selectedIds.has(application.id)}
+						{@const requests = sparklines?.applications[application.id] ?? []}
+						{@const hovered = hoveredRequests?.id === application.id ? hoveredRequests.index : null}
+						<li data-app-index={index} class={`flex min-w-0 items-center gap-3 px-3 py-2.5 first:rounded-t-lg last:rounded-b-lg sm:px-4 ${selected ? 'bg-primary/5' : ''}`}
+							onpointerenter={(event) => paintEnter(event, application.id)}>
+							{#if selectMode}
+								<SoftCheckbox checked={selected}
+									onCheckedChange={() => toggleSelected(application.id)}
+									aria-label={t('projects.environment.select_application_named', { name: application.name })} />
+							{/if}
+							<span class="shrink-0 text-muted-foreground">{@render resourceIcon(application)}</span>
 							<div class="min-w-0 flex-1">
-								<div class="flex min-w-0 items-center gap-2">
-									<h3 class="truncate font-semibold">{application.name}</h3>
+								<div class="flex items-center gap-2">
+									<a class="truncate rounded-sm text-sm font-medium hover:underline focus-visible:outline-ring"
+										href={applicationHref(application.id)} title={application.name}>{application.name}</a>
 									{#if application.preview_number}
-										<span
-											class={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClass('warn')}`}
-											>{t('projects.previews.badge', { number: application.preview_number })}</span>
+										<span class={`hidden rounded px-1.5 text-xs sm:inline ${toneClass('warn')}`}>
+											{t('projects.previews.badge', { number: application.preview_number })}
+										</span>
 									{/if}
 									{#if templateUpdates[application.id]}
-										<span
-											class={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClass('info')}`}
-											title={t('projects.catalog_update.title', {
-												version: templateUpdates[application.id],
-											})}>{t('projects.catalog_update.badge')}</span>
+										<span class={`hidden rounded px-1.5 text-xs md:inline ${toneClass('info')}`}
+											title={t('projects.catalog_update.title', { version: templateUpdates[application.id] })}>
+											{t('projects.catalog_update.badge')}
+										</span>
 									{/if}
 								</div>
-								<p class="mt-1 line-clamp-2 min-h-10 text-sm text-muted-foreground">
-									{application.description || t('projects.projects.no_description')}
+								<p class="truncate text-xs text-muted-foreground" title={application.description || undefined}>
+									{@render resourceType(application)}
+									{#if application.description} · {application.description}{/if}
 								</p>
 							</div>
-						</div>
-						{#if sparklines}
-							{@const requests = sparklines.applications[application.id] ?? []}
-							{@const hovered =
-								hoveredRequests?.id === application.id ? hoveredRequests.index : null}
-							<!-- relative: lift above the card's stretched link so the chart gets hover -->
-							<div class="relative flex flex-col gap-1.5 px-4 pb-3">
-								<CellChart
-									values={requests}
-									cols={48}
-									rows={6}
-									tone="muted"
-									onhover={(index) =>
-										(hoveredRequests = index === null ? null : { id: application.id, index })}
-									ariaLabel={t('projects.environment.requests_24h')} />
-								<span class="flex items-center justify-between text-[11px] text-muted-foreground">
-									{#if hovered !== null}
-										<span class="font-mono">{sparklineTime(sparklines, i18n.locale)(hovered)}</span>
-										<b class="font-mono font-medium text-foreground tabular-nums"
-											>{t('analytics.panel.requests_count', { count: requests[hovered] ?? 0 })}</b>
-									{:else}
-										{t('projects.environment.requests_24h')}
-										<span class="tabular-nums"
-											>{compactNumber(
-												requests.reduce((a, b) => a + b, 0),
-												i18n.locale,
-											)}</span>
+							{#if application.server || application.server_group}
+								<div class="hidden min-w-0 w-32 lg:block">
+									{#if application.server}
+										<ServerMark server={application.server} />
+									{:else if application.server_group}
+										<ServerGroupMark group={application.server_group} />
 									{/if}
-								</span>
-							</div>
-						{/if}
-						<div class="lp-groove-t flex items-center justify-between gap-2 px-4 py-3">
-							<div class="flex min-w-0 items-center gap-2">
-								{#if application.server}
-									<ServerMark server={application.server} />
-								{:else if application.server_group}
-									<ServerGroupMark group={application.server_group} />
-								{/if}
-								{#if meta}
-									<span class="flex items-center gap-1.5 text-xs text-muted-foreground">
-										<span class={`size-1.5 shrink-0 rounded-full ${meta.dot}`}></span>{meta.label}
+								</div>
+							{/if}
+							{#if sparklines}
+								<div class="hidden w-28 shrink-0 flex-col gap-1 xl:flex">
+									<CellChart values={requests} cols={48} rows={6} tone="muted"
+										onhover={(idx) => (hoveredRequests = idx === null ? null : { id: application.id, index: idx })}
+										ariaLabel={t('projects.environment.requests_24h')} />
+									<span class="truncate text-right text-xs text-muted-foreground tabular-nums"
+										title={t('projects.environment.requests_24h')}>
+										{#if hovered !== null}
+											{sparklineTime(sparklines, i18n.locale)(hovered)} · {requests[hovered] ?? 0}
+										{:else}
+											{t('analytics.panel.requests_count', { count: compactNumber(requests.reduce((a, b) => a + b, 0), i18n.locale) })}
+										{/if}
 									</span>
-								{/if}
-							</div>
-							<div class="relative z-10 flex gap-1">
-								<Button
-									variant="ghost"
-									size="icon"
-									aria-label={t('projects.environment.edit_application_named', {
-										name: application.name,
-									})}
-									onclick={() => openEditApplication(application)}
-									><PencilIcon class="size-4" /></Button>
-								<Button
-									variant="ghost"
-									size="icon"
-									class="text-destructive hover:text-destructive"
-									aria-label={t('projects.environment.delete_application_named', {
-										name: application.name,
-									})}
-									onclick={() => confirmDeleteApplication(currentEnvironment, application)}
-									><Trash2Icon class="size-4" /></Button>
-							</div>
-						</div>
-					</article>
-				{/snippet}
-
-				{#if regularApplications.length > 0}
-					<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-						{#each regularApplications as application, appIndex (application.id)}
-							{@render applicationCard(application, appIndex)}
-						{/each}
-					</div>
-				{/if}
-				{#if databaseApplications.length > 0}
-					<div class="mt-8 flex items-center gap-2">
-						<DatabaseIcon class="size-4" />
-						<h2 class="text-sm font-semibold tracking-tight">
-							{t('projects.environment.databases')}
-						</h2>
-					</div>
-					<div class="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-						{#each databaseApplications as application, appIndex (application.id)}
-							{@render applicationCard(application, appIndex)}
-						{/each}
-					</div>
-				{/if}
+								</div>
+							{/if}
+							<div class="max-w-[30%] sm:w-24">{@render resourceStatus(application)}</div>
+							{#if !selectMode}{@render resourceMenu(application)}{/if}
+						</li>
+					{/each}
+				</ul>
 			{/if}
-		</section>
+		{/if}
 	{/if}
 </div>
+
+{#if networkApplication && organizationId && environment}
+	{@const currentEnvironment = environment}
+	{#key networkApplication.id}
+		<EnvironmentNetworkDialog
+			{organizationId} {projectId} environmentId={currentEnvironment.id}
+			applicationId={networkApplication.id} name={networkApplication.name}
+			href={applicationHref(networkApplication.id)}
+			onClose={() => (networkApplication = null)}
+			onChange={() => void refreshOverview(currentEnvironment)} />
+	{/key}
+{/if}
 
 {#if detail}
 	<ProjectFormDialog
