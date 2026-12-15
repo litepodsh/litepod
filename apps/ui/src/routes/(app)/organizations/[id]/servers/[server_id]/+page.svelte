@@ -94,7 +94,9 @@
 		!server
 			? ''
 			: isRemote
-				? `${server.ssh_user}@${server.ssh_host}:${server.ssh_port}`
+				? server.reverse_ssh
+					? `${server.ssh_user} · ${t('servers.connect.reverse_ssh')}`
+					: `${server.ssh_user}@${server.ssh_host}:${server.ssh_port}`
 				: (server.public_address ?? t('organizations.servers.installed_locally')),
 	);
 	const os = $derived(

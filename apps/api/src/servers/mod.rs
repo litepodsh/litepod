@@ -12,10 +12,12 @@ pub mod ports;
 pub mod registries;
 pub mod replica;
 pub mod repository;
+pub mod reverse_ssh;
 pub mod runtime;
 pub mod security;
 pub mod setup;
 pub mod ssh;
+pub mod ssh_gateway;
 pub mod terminal;
 pub mod vulnerabilities;
 

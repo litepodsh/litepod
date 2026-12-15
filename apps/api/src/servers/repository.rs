@@ -15,6 +15,7 @@ pub struct ServerRecord {
     pub id: String,
     pub kind: String,
     pub name: String,
+    pub reverse_ssh: bool,
     pub ssh_host: Option<String>,
     pub ssh_port: Option<u16>,
     pub ssh_user: Option<String>,
@@ -79,6 +80,7 @@ fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ServerRecord, AppError> {
         name: record
             .try_get(2)
             .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        reverse_ssh: record.try_get(25)?,
         ssh_host: record
             .try_get(3)
             .map_err(|error| AppError::DatabaseError(error.to_string()))?,
@@ -149,7 +151,7 @@ fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ServerRecord, AppError> {
 
 /// Column order is the contract with `row`, which reads by index. New columns
 /// go at the end so every existing index keeps pointing at the same column.
-const SELECT: &str = "id, kind, name, ssh_host, ssh_port, ssh_user, host_key_fingerprint, host_key_known_hosts, private_key_encrypted, ingress_mode, state, public_address, facts_json, last_error_code, last_error_message, podman_mode, organization_id, latitude, longitude, geo_city, geo_country, geo_asn, geo_timezone, geo_resolved_at, role";
+const SELECT: &str = "id, kind, name, ssh_host, ssh_port, ssh_user, host_key_fingerprint, host_key_known_hosts, private_key_encrypted, ingress_mode, state, public_address, facts_json, last_error_code, last_error_message, podman_mode, organization_id, latitude, longitude, geo_city, geo_country, geo_asn, geo_timezone, geo_resolved_at, role, reverse_ssh";
 
 /// Every server an organization may use: the ones it owns, plus the shared
 /// `local` server of a self-hosted install (`organization_id IS NULL`).
@@ -325,6 +327,7 @@ pub async fn insert_pending(
     podman_mode: PodmanMode,
     public_address: Option<&str>,
     role: &str,
+    reverse_ssh: bool,
 ) -> Result<ServerRecord, AppError> {
     // SQLite cannot express "kind='ssh' implies organization_id IS NOT NULL" as
     // a CHECK added by ALTER, so the invariant is enforced at the only place
@@ -337,7 +340,7 @@ pub async fn insert_pending(
     let now = Utc::now().timestamp_millis();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
-        "INSERT INTO servers (id, kind, name, ssh_host, ssh_port, ssh_user, private_key_encrypted, ingress_mode, podman_mode, state, public_address, organization_id, created_at, updated_at, role) VALUES (?1, 'ssh', ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'needs_verification', ?9, ?10, ?11, ?11, ?12)",
+        "INSERT INTO servers (id, kind, name, ssh_host, ssh_port, ssh_user, private_key_encrypted, ingress_mode, podman_mode, state, public_address, organization_id, created_at, updated_at, role, reverse_ssh) VALUES (?1, 'ssh', ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'needs_verification', ?9, ?10, ?11, ?11, ?12, ?13)",
     )
     .bind(id)
     .bind(name)
@@ -351,6 +354,7 @@ pub async fn insert_pending(
     .bind(organization_id)
     .bind(now)
     .bind(role)
+    .bind(reverse_ssh)
     .execute(&conn)
     .await
     .map_err(|error| {

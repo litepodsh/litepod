@@ -53,6 +53,7 @@ export type Server = {
 	podman_mode: PodmanMode;
 	state: ServerState;
 	public_address: string | null;
+	reverse_ssh?: boolean;
 	ssh_host: string | null;
 	ssh_port: number | null;
 	ssh_user: string | null;
@@ -164,6 +165,7 @@ export type ServerMaintenanceResult = {
 };
 
 export type CreateServerInput = {
+	reverse_ssh?: boolean;
 	name: string;
 	host: string;
 	port: number;
@@ -239,6 +241,12 @@ export async function getServerPublicKey(
 	id: string,
 ): Promise<ServerPublicKey> {
 	return (await api<ServerPublicKey>(path(organizationId, id, '/public-key'))).data!;
+}
+export async function getTunnelCommand(organizationId: string, id: string): Promise<string | null> {
+	return (
+		(await api<string | null>(path(organizationId, id, '/tunnel-command'), { method: 'POST' }))
+			.data ?? null
+	);
 }
 export async function preflightServer(
 	organizationId: string,

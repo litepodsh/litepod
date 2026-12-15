@@ -739,6 +739,7 @@ mod tests {
             kind: "ssh".into(),
             name: id.into(),
             ssh_host: None,
+            reverse_ssh: false,
             ssh_port: None,
             ssh_user: None,
             host_key_fingerprint: None,

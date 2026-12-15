@@ -939,9 +939,13 @@ pub(crate) async fn configure_fail2ban(server: &ServerRecord) -> Result<(), AppE
         }
         _ => {}
     }
-    let port = server
-        .ssh_port
-        .ok_or_else(|| AppError::InternalError("Remote server has no SSH port".into()))?;
+    let port = if server.reverse_ssh {
+        22
+    } else {
+        server
+            .ssh_port
+            .ok_or_else(|| AppError::InternalError("Remote server has no SSH port".into()))?
+    };
     install_root_file(
         server,
         &fail2ban_sshd_conf(port),

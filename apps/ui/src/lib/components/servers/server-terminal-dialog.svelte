@@ -80,7 +80,10 @@
 					<Dialog.Title class="truncate"
 						>{server?.name ?? t('organizations.servers.remote_console')}</Dialog.Title
 					><Dialog.Description class="truncate font-mono text-xs"
-						>{server?.ssh_user}@{server?.ssh_host}:{server?.ssh_port}</Dialog.Description>
+						>{server?.ssh_user}{#if server?.reverse_ssh}
+							· {t(
+								'servers.connect.reverse_ssh',
+							)}{:else}@{server?.ssh_host}:{server?.ssh_port}{/if}</Dialog.Description>
 				</div>
 			</div></Dialog.Header>
 		<div class="flex items-center gap-2 overflow-hidden border-b bg-muted/20 px-3 py-2">

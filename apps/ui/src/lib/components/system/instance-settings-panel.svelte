@@ -10,6 +10,8 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import {
 		getServerDomainSettings,
+		getReverseSshSettings,
+		updateReverseSshSettings,
 		restartInfrastructure,
 		updateServerDomainSettings,
 		type CertificateProvider,
@@ -37,6 +39,38 @@
 		{ key: 'caddy', label: 'Caddy', description: t('account.settings.caddy_description') },
 		{ key: 'api', label: 'API', description: t('account.settings.api_description') },
 	];
+
+	let { isCloud }: { isCloud: boolean } = $props();
+	let reverseHost = $state('');
+	let reverseEnabled = $state(false);
+	let reverseReady = $state(false);
+	let savingReverse = $state(false);
+
+	onMount(async () => {
+		if (isCloud) return;
+		try {
+			const saved = await getReverseSshSettings();
+			reverseHost = saved.host;
+			reverseEnabled = saved.enabled;
+			reverseReady = true;
+		} catch (err) {
+			toast.error(String(err));
+		}
+	});
+
+	async function saveReverse(host: string) {
+		savingReverse = true;
+		try {
+			const saved = await updateReverseSshSettings(host);
+			reverseHost = saved.host;
+			reverseEnabled = saved.enabled;
+			toast.success(t('servers.connect.reverse_saved'));
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : String(err));
+		} finally {
+			savingReverse = false;
+		}
+	}
 
 	let loading = $state(true);
 	let domain = $state('');
@@ -211,6 +245,46 @@
 			{@render saveButton(savingDomain, loading || savingDomain)}
 		</form>
 	</SettingsSection>
+
+	{#if !isCloud}
+		<div id="reverse-ssh">
+			<SettingsSection
+				title={t('servers.connect.reverse_ssh')}
+				description={t('servers.connect.reverse_description')}>
+				<form
+					class="grid gap-3"
+					onsubmit={(event) => {
+						event.preventDefault();
+						void saveReverse(reverseHost.trim());
+					}}>
+					<Label for="reverse-host">{t('servers.connect.reverse_host')}</Label>
+					<Input
+						id="reverse-host"
+						bind:value={reverseHost}
+						placeholder="panel.example.com"
+						disabled={!reverseReady || savingReverse}
+						required
+						maxlength={253} />
+					<p class="text-xs text-muted-foreground">{t('servers.connect.reverse_firewall')}</p>
+					<div class="flex justify-end gap-2">
+						{#if reverseEnabled}
+							<Button
+								type="button"
+								variant="outline"
+								disabled={savingReverse}
+								onclick={() => saveReverse('')}>{t('servers.connect.reverse_disable')}</Button>
+						{/if}
+						<Button type="submit" disabled={!reverseReady || savingReverse || !reverseHost.trim()}
+							>{savingReverse
+								? t('account.common.saving')
+								: reverseEnabled
+									? t('account.common.save')
+									: t('servers.connect.reverse_enable')}</Button>
+					</div>
+				</form>
+			</SettingsSection>
+		</div>
+	{/if}
 
 	<SettingsSection
 		title={t('account.settings.infrastructure')}

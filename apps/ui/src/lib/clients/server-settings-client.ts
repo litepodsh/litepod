@@ -47,3 +47,18 @@ export async function restartInfrastructure(
 		)
 	).data!;
 }
+
+type ReverseSshSettings = { host: string; enabled: boolean };
+
+export async function getReverseSshSettings(): Promise<ReverseSshSettings> {
+	return (await api<ReverseSshSettings>('/api/v1/settings/reverse-ssh')).data!;
+}
+
+export async function updateReverseSshSettings(host: string): Promise<ReverseSshSettings> {
+	return (
+		await api<ReverseSshSettings>('/api/v1/settings/reverse-ssh', {
+			method: 'PUT',
+			body: JSON.stringify({ host }),
+		})
+	).data!;
+}

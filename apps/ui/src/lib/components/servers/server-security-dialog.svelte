@@ -51,7 +51,7 @@
 	const doneCount = $derived(status ? STEPS.filter((step) => status[step] === 'done').length : 0);
 	const connectsAsRoot = $derived(server?.ssh_user === 'root');
 	const firewall = $derived(
-		report
+		report && !server?.reverse_ssh
 			? firewallCommands(
 					report.firewall,
 					server?.ssh_port ?? null,
@@ -294,27 +294,33 @@
 											{/each}
 										</div>
 									{/if}
-									<div class="space-y-1 rounded-md border p-2 text-xs">
-										<p class="font-medium">{t('servers.security.firewall_option_provider')}</p>
-										<p class="text-muted-foreground">
-											{t('servers.security.firewall_option_provider_desc')}
+									{#if server?.reverse_ssh}
+										<p class="text-xs text-muted-foreground">
+											{t('servers.connect.reverse_requirements')}
 										</p>
-										<ul class="list-disc space-y-0.5 pl-4 text-muted-foreground">
-											<li>
-												{t('servers.connect.fw_ssh', { port: String(server?.ssh_port ?? 22) })}
-											</li>
-											{#if server?.ingress_mode === 'public_edge'}
-												<li>{t('servers.connect.fw_tls')}</li>
-											{/if}
-										</ul>
-									</div>
-									<div class="space-y-2 rounded-md border p-2 text-xs">
-										<p class="font-medium">{t('servers.security.firewall_option_host')}</p>
-										<p class="text-muted-foreground">
-											{t('servers.security.firewall_option_host_desc')}
-										</p>
-										{@render commandBlock(firewall)}
-									</div>
+									{:else}
+										<div class="space-y-1 rounded-md border p-2 text-xs">
+											<p class="font-medium">{t('servers.security.firewall_option_provider')}</p>
+											<p class="text-muted-foreground">
+												{t('servers.security.firewall_option_provider_desc')}
+											</p>
+											<ul class="list-disc space-y-0.5 pl-4 text-muted-foreground">
+												<li>
+													{t('servers.connect.fw_ssh', { port: String(server?.ssh_port ?? 22) })}
+												</li>
+												{#if server?.ingress_mode === 'public_edge'}
+													<li>{t('servers.connect.fw_tls')}</li>
+												{/if}
+											</ul>
+										</div>
+										<div class="space-y-2 rounded-md border p-2 text-xs">
+											<p class="font-medium">{t('servers.security.firewall_option_host')}</p>
+											<p class="text-muted-foreground">
+												{t('servers.security.firewall_option_host_desc')}
+											</p>
+											{@render commandBlock(firewall)}
+										</div>
+									{/if}
 									{#if server?.podman_mode === 'rootful'}
 										<p class="flex items-start gap-1.5 text-xs text-warning">
 											<TriangleAlertIcon class="mt-0.5 size-3.5 shrink-0" />

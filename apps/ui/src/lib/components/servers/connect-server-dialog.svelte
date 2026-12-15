@@ -18,6 +18,7 @@
 		confirmHostKey,
 		createServer,
 		getServerPublicKey,
+		getTunnelCommand,
 		healthcheckServer,
 		preflightServer,
 		setupServer,
@@ -35,6 +36,7 @@
 		open = $bindable(false),
 		organizationId,
 		cloudMode,
+		reverseAvailable = false,
 		isSysadmin,
 		resume = null,
 		resumeStep = null,
@@ -45,6 +47,7 @@
 		organizationId: string;
 		/** Cloud remote servers always expose their own public Caddy edge. */
 		cloudMode: boolean;
+		reverseAvailable?: boolean;
 		/** The installation owner is exempt from Litepod Cloud Billing. */
 		isSysadmin: boolean;
 		/** Reopens the wizard on an already-registered server at the step its state implies. */
@@ -103,6 +106,8 @@
 
 	// Step 1
 	let name = $state('');
+	let reverse = $state(false);
+	let tunnelCommand = $state<string | null | undefined>();
 	let host = $state('');
 	let port = $state('22');
 	let user = $state('litepod');
@@ -174,6 +179,8 @@
 		busy = false;
 		stepError = '';
 		name = '';
+		reverse = false;
+		tunnelCommand = undefined;
 		host = '';
 		port = '22';
 		user = 'litepod';
@@ -213,6 +220,7 @@
 		server = resume;
 		serverId = resume.id;
 		name = resume.name;
+		reverse = !!resume.reverse_ssh;
 		host = resume.ssh_host ?? '';
 		port = String(resume.ssh_port ?? 22);
 		user = resume.ssh_user ?? '';
@@ -225,21 +233,23 @@
 		podmanMode = resume.podman_mode;
 		publicAddress = resume.public_address ?? '';
 		step = resumeStep ?? stepForState(resume);
-		if (step === 2) void loadPublicKey(resume.id);
+		if (step === 2) void loadAuthorization(resume.id);
 	});
 
 	function detailsError(): string | null {
 		const trimmedName = name.trim();
 		if (!trimmedName || trimmedName.length > 100) return t('servers.connect.name_invalid_len');
-		const trimmedHost = host.trim();
-		const isIp = /^[0-9.]+$/.test(trimmedHost) || trimmedHost.includes(':');
-		const isHostname = /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$/.test(
-			trimmedHost,
-		);
-		if (!trimmedHost || (!isIp && !isHostname)) return t('servers.connect.host_invalid');
-		const parsedPort = Number(port);
-		if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535)
-			return t('servers.connect.port_invalid');
+		if (!reverse) {
+			const trimmedHost = host.trim();
+			const isIp = /^[0-9.]+$/.test(trimmedHost) || trimmedHost.includes(':');
+			const isHostname = /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$/.test(
+				trimmedHost,
+			);
+			if (!trimmedHost || (!isIp && !isHostname)) return t('servers.connect.host_invalid');
+			const parsedPort = Number(port);
+			if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535)
+				return t('servers.connect.port_invalid');
+		}
 		if (!/^[A-Za-z0-9_.-]{1,32}$/.test(user.trim())) return t('servers.connect.user_invalid');
 		if (podmanMode === 'rootless' && user.trim() === 'root')
 			return t('servers.connect.rootless_user_invalid');
@@ -257,18 +267,35 @@
 		return null;
 	}
 
-	/** Step 1 only checks the connection details; the key is chosen on step 2. */
-	function continueToKey() {
+	/** Reverse SSH generates its management key automatically. */
+	function continueFromDetails() {
 		const invalid = detailsError();
 		if (invalid) {
 			stepError = invalid;
 			return;
 		}
 		stepError = '';
-		step = 1;
+		if (reverse) {
+			keySource = 'generate';
+			privateKey = '';
+			void doRegister();
+		} else step = 1;
 	}
 
-	async function loadPublicKey(id: string) {
+	async function loadAuthorization(id: string) {
+		if (reverse) {
+			busy = true;
+			stepError = '';
+			try {
+				const command = await getTunnelCommand(organizationId, id);
+				if (id === serverId) tunnelCommand = command;
+			} catch (caught) {
+				stepError = caught instanceof Error ? caught.message : t('servers.connect.register_failed');
+			} finally {
+				busy = false;
+			}
+			return;
+		}
 		const key = await getServerPublicKey(organizationId, id);
 		publicKey = key.public_key;
 		authorizedKeysCommand = key.authorized_keys_command;
@@ -289,8 +316,9 @@
 		try {
 			const registration = await createServer(organizationId, {
 				name: name.trim(),
-				host: host.trim(),
-				port: Number(port),
+				reverse_ssh: reverse,
+				host: reverse ? '' : host.trim(),
+				port: reverse ? 22 : Number(port),
 				user: user.trim(),
 				ingress_mode: role === 'build' ? 'private_only' : ingress,
 				podman_mode: podmanMode,
@@ -305,7 +333,7 @@
 			server = registration.server;
 			serverId = registration.server.id;
 			privateKey = '';
-			await loadPublicKey(registration.server.id);
+			await loadAuthorization(registration.server.id);
 			step = 2;
 		} catch (caught) {
 			stepError = caught instanceof Error ? caught.message : t('servers.connect.register_failed');
@@ -331,7 +359,7 @@
 			step = 3;
 		} catch (caught) {
 			stepError = caught instanceof Error ? caught.message : t('servers.connect.ssh_unreachable');
-			step = 3;
+			step = reverse && !server?.host_key_fingerprint ? 2 : 3;
 		} finally {
 			busy = false;
 		}
@@ -414,25 +442,31 @@
 			     back would desynchronize the remote server's real state from the wizard. -->
 			<ol class="hidden gap-1 border-r bg-muted/30 p-4 sm:grid sm:content-start">
 				{#each STEPS as entry, index (entry.title)}
-					<li
-						class="flex items-start gap-3 rounded-md p-2 {index === step
-							? 'bg-background shadow-sm'
-							: ''}">
-						<span
-							class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-medium
+					{#if !(reverse && index === 1)}
+						<li
+							class="flex items-start gap-3 rounded-md p-2 {index === step
+								? 'bg-background shadow-sm'
+								: ''}">
+							<span
+								class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-medium
 								{index < step ? 'border-success/40 bg-success/10 text-success' : ''}
 								{index === step ? 'border-primary bg-primary text-primary-foreground' : ''}
 								{index > step ? 'text-muted-foreground' : ''}">
-							{#if index < step}<CheckIcon class="size-3" />{:else}{index + 1}{/if}
-						</span>
-						<span class="min-w-0">
-							<span
-								class="block text-sm leading-tight font-medium {index > step
-									? 'text-muted-foreground'
-									: ''}">{entry.title}</span>
-							<span class="block text-xs leading-tight text-muted-foreground">{entry.hint}</span>
-						</span>
-					</li>
+								{#if index < step}<CheckIcon class="size-3" />{:else}{reverse && index > 1
+										? index
+										: index + 1}{/if}
+							</span>
+							<span class="min-w-0">
+								<span
+									class="block text-sm leading-tight font-medium {index > step
+										? 'text-muted-foreground'
+										: ''}"
+									>{reverse && index === 2 ? t('servers.connect.reverse_ssh') : entry.title}</span>
+								<span class="block text-xs leading-tight text-muted-foreground"
+									>{reverse && index === 2 ? t('servers.connect.run_on_server') : entry.hint}</span>
+							</span>
+						</li>
+					{/if}
 				{/each}
 			</ol>
 
@@ -458,7 +492,20 @@
 				{/if}
 
 				{#if step === 0}
-					<div class="space-y-5">
+					<fieldset disabled={busy} class="min-w-0 space-y-5">
+						{#if reverseAvailable && !cloudMode}
+							<AnimatedTabs
+								shortcuts={false}
+								items={[
+									{ value: 'direct', label: t('servers.connect.direct_ssh') },
+									{ value: 'reverse', label: t('servers.connect.reverse_ssh') },
+								]}
+								value={reverse ? 'reverse' : 'direct'}
+								onValueChange={(next) => {
+									reverse = next === 'reverse';
+									if (reverse && ingress === 'public_edge') ingress = 'private_relay';
+								}} />
+						{/if}
 						<div class="grid gap-4 sm:grid-cols-2">
 							<div class="grid gap-2">
 								<Label for="server-name">{t('organizations.common.name')}</Label>
@@ -469,18 +516,20 @@
 									placeholder="web-01"
 									autocomplete="off" />
 							</div>
-							<div class="grid gap-2">
-								<Label for="server-host">{t('servers.connect.label_ssh_host')}</Label>
-								<Input
-									id="server-host"
-									bind:value={host}
-									placeholder="203.0.113.10"
-									autocomplete="off" />
-							</div>
-							<div class="grid gap-2">
-								<Label for="server-port">{t('servers.connect.label_ssh_port')}</Label>
-								<Input id="server-port" bind:value={port} inputmode="numeric" placeholder="22" />
-							</div>
+							{#if !reverse}
+								<div class="grid gap-2">
+									<Label for="server-host">{t('servers.connect.label_ssh_host')}</Label>
+									<Input
+										id="server-host"
+										bind:value={host}
+										placeholder="203.0.113.10"
+										autocomplete="off" />
+								</div>
+								<div class="grid gap-2">
+									<Label for="server-port">{t('servers.connect.label_ssh_port')}</Label>
+									<Input id="server-port" bind:value={port} inputmode="numeric" placeholder="22" />
+								</div>
+							{/if}
 							<div class="grid gap-2">
 								<Label for="server-user">{t('servers.connect.label_ssh_user')}</Label>
 								<Input
@@ -490,12 +539,14 @@
 									autocomplete="off" />
 							</div>
 						</div>
-						{#if !cloudMode}
+						{#if !cloudMode && !reverseAvailable}
 							<p class="text-xs text-muted-foreground">
-								{t('servers.connect.reverse_tunnel_before')}<code class="font-mono"
-									>host.containers.internal</code
-								>{t('servers.connect.reverse_tunnel_middle')}<code class="font-mono">127.0.0.1</code
-								>{t('servers.connect.reverse_tunnel_after')}
+								{#if isSysadmin}
+									<a class="underline" href="/system?tab=general#reverse-ssh"
+										>{t('servers.connect.reverse_setup')}</a>
+								{:else}
+									{t('servers.connect.reverse_admin')}
+								{/if}
 							</p>
 						{/if}
 
@@ -578,7 +629,7 @@
 									<Select.Trigger id="server-ingress" class="w-full"
 										>{selectedIngress.label}</Select.Trigger>
 									<Select.Content>
-										{#each INGRESS_OPTIONS as option (option.value)}
+										{#each INGRESS_OPTIONS.filter((option) => !reverse || option.value !== 'public_edge') as option (option.value)}
 											<Select.Item value={option.value}>{option.label}</Select.Item>
 										{/each}
 									</Select.Content>
@@ -586,39 +637,47 @@
 								<p class="text-xs text-muted-foreground">{selectedIngress.hint}</p>
 							{/if}
 
-							<div class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-								<p class="font-medium text-foreground">{t('servers.connect.ports_title')}</p>
-								<ul class="mt-1 list-disc space-y-1 pl-4">
-									{#each firewallRules as rule (rule)}
-										<li>{rule}</li>
-									{/each}
-								</ul>
-								<p class="mt-2">
-									{t('servers.connect.nothing_before')}
-									<code class="font-mono">127.0.0.1</code>{t('servers.connect.nothing_middle')}
-									<code class="font-mono">localhost:2019</code>{t('servers.connect.nothing_after')}
+							{#if reverse}
+								<p class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
+									{t('servers.connect.reverse_requirements')}
 								</p>
+							{:else}
+								<div class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
+									<p class="font-medium text-foreground">{t('servers.connect.ports_title')}</p>
+									<ul class="mt-1 list-disc space-y-1 pl-4">
+										{#each firewallRules as rule (rule)}
+											<li>{rule}</li>
+										{/each}
+									</ul>
+									<p class="mt-2">
+										{t('servers.connect.nothing_before')}
+										<code class="font-mono">127.0.0.1</code>{t('servers.connect.nothing_middle')}
+										<code class="font-mono">localhost:2019</code>{t(
+											'servers.connect.nothing_after',
+										)}
+									</p>
 
-								<p class="mt-3 font-medium text-foreground">{t('servers.connect.where_title')}</p>
-								<p class="mt-1">
-									{t('servers.connect.vps_firewall')}
-								</p>
-								<p class="mt-2">
-									{t('servers.connect.ufw_before')}<code class="font-mono">ufw</code>{t(
-										'servers.connect.ufw_after',
-									)}
-								</p>
-								<div class="mt-2 space-y-2">
-									{#each ufwCommands as command (command)}
-										{@render remoteCommand(command)}
-									{/each}
+									<p class="mt-3 font-medium text-foreground">{t('servers.connect.where_title')}</p>
+									<p class="mt-1">
+										{t('servers.connect.vps_firewall')}
+									</p>
+									<p class="mt-2">
+										{t('servers.connect.ufw_before')}<code class="font-mono">ufw</code>{t(
+											'servers.connect.ufw_after',
+										)}
+									</p>
+									<div class="mt-2 space-y-2">
+										{#each ufwCommands as command (command)}
+											{@render remoteCommand(command)}
+										{/each}
+									</div>
+									<p class="mt-2">
+										{t('servers.connect.allow_before')}<code class="font-mono">allow</code>{t(
+											'servers.connect.allow_mid',
+										)}<code class="font-mono">ufw enable</code>{t('servers.connect.allow_after')}
+									</p>
 								</div>
-								<p class="mt-2">
-									{t('servers.connect.allow_before')}<code class="font-mono">allow</code>{t(
-										'servers.connect.allow_mid',
-									)}<code class="font-mono">ufw enable</code>{t('servers.connect.allow_after')}
-								</p>
-							</div>
+							{/if}
 						</div>
 
 						{#if role === 'deploy' && ingress === 'public_edge'}
@@ -635,7 +694,7 @@
 								</p>
 							</div>
 						{/if}
-					</div>
+					</fieldset>
 				{:else if step === 1}
 					<div class="space-y-5">
 						<div>
@@ -705,6 +764,34 @@
 							</p>
 						{/snippet}
 						{@render onYourServer(t('servers.connect.before_you_continue'), prepareCommands)}
+					</div>
+				{:else if step === 2 && reverse}
+					<div class="space-y-4">
+						<h3 class="text-sm font-medium">{t('servers.connect.reverse_ssh')}</h3>
+						{#if tunnelCommand === null}
+							<p class="text-sm">{t('servers.connect.reverse_paired')}</p>
+						{:else}
+							<p class="text-sm text-muted-foreground">
+								{t('servers.connect.reverse_run', { user: sshUser })}
+							</p>
+							{#if tunnelCommand}
+								<CopyButton
+									value={tunnelCommand}
+									label={t('servers.connect.reverse_copy')}
+									copiedLabel={t('common.common.copied')}
+									revealOnHover={false} />
+								<details class="text-xs">
+									<summary class="cursor-pointer">{t('servers.connect.reverse_review')}</summary>
+									<pre class="mt-2 whitespace-pre-wrap break-all">{tunnelCommand}</pre>
+								</details>
+							{/if}
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={busy}
+								onclick={() => serverId && loadAuthorization(serverId)}
+								>{t('servers.connect.reverse_refresh')}</Button>
+						{/if}
 					</div>
 				{:else if step === 2}
 					<div class="space-y-5">
@@ -863,7 +950,12 @@
 			{#if step === 0}
 				<Button variant="outline" onclick={() => (open = false)}
 					>{t('organizations.common.cancel')}</Button>
-				<Button onclick={continueToKey}>{t('servers.connect.continue')}</Button>
+				<Button onclick={continueFromDetails} disabled={busy}
+					>{busy
+						? t('servers.connect.registering')
+						: reverse
+							? t('servers.connect.register')
+							: t('servers.connect.continue')}</Button>
 			{:else if step === 1}
 				<!-- Going back is only safe before the server exists; later steps stay one-way. -->
 				<Button
@@ -880,7 +972,9 @@
 				</Button>
 			{:else if step === 2}
 				<Button variant="outline" onclick={close}>{t('servers.connect.finish_later')}</Button>
-				<Button onclick={() => void testConnection()} disabled={busy || !publicKey}>
+				<Button
+					onclick={() => void testConnection()}
+					disabled={busy || (reverse ? tunnelCommand === undefined : !publicKey)}>
 					{#if busy}<LoaderCircleIcon class="size-4 animate-spin" />{/if}
 					{busy ? t('servers.connect.connecting') : t('servers.connect.test_connection')}
 				</Button>
