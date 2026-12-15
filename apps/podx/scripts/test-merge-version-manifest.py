@@ -31,11 +31,11 @@ def run_merge(current: dict, *, version: str, channel: str, caddy: str, dragonfl
     return json.loads(result.stdout)
 
 
-def test_stable_updates_root_mirror_without_touching_next() -> None:
+def test_stable_updates_root_mirror_without_touching_a_newer_next() -> None:
     doc = run_merge(
         {
             "version": "v0.1.21",
-            "channels": {"next": {"version": "v0.1.22-next.1"}},
+            "channels": {"next": {"version": "v0.1.23-next.1"}},
         },
         version="v0.1.22",
         channel="stable",
@@ -45,7 +45,21 @@ def test_stable_updates_root_mirror_without_touching_next() -> None:
     assert doc["channels"]["stable"]["version"] == "v0.1.22"
     assert doc["channels"]["stable"]["caddy"]["tag"] == "2.11.4"
     assert doc["channels"]["stable"]["dragonfly"]["tag"] == "v1.39.0"
-    assert doc["channels"]["next"]["version"] == "v0.1.22-next.1"
+    assert doc["channels"]["next"] == {"version": "v0.1.23-next.1"}
+
+
+def test_stable_replaces_next_unless_next_is_newer() -> None:
+    digest = "sha256:" + "b" * 64
+    for old in ("v0.1.22-next.12", "v0.1.9", "v0.1.22"):
+        doc = run_merge(
+            {"channels": {"next": {"version": old, "digest": "sha256:" + "a" * 64}}},
+            version="v0.1.22",
+            channel="stable",
+            caddy="2.11.4",
+            digest=digest,
+        )
+        assert doc["channels"]["next"] == doc["channels"]["stable"], old
+        assert doc["channels"]["next"]["digest"] == digest
 
 
 def test_next_preserves_stable_and_root_mirror() -> None:
@@ -135,7 +149,8 @@ def test_publishes_a_valid_digest_and_rejects_a_bad_one() -> None:
 
 def main() -> int:
     tests = [
-        test_stable_updates_root_mirror_without_touching_next,
+        test_stable_updates_root_mirror_without_touching_a_newer_next,
+        test_stable_replaces_next_unless_next_is_newer,
         test_next_preserves_stable_and_root_mirror,
         test_merge_preserves_unknown_document_and_channel_fields,
         test_rejects_missing_or_invalid_channel,

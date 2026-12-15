@@ -2,6 +2,8 @@
 # Exercise the actual installer transaction with directories standing in for Podman volumes.
 set -euo pipefail
 source "$(dirname "$0")/install.sh"
+# Defined below the installer's main guard, so sourcing it does not set them.
+eval "$(grep -E '^(stable|next)_tag_re=' "$(dirname "$0")/install.sh")"
 install_dir="$(mktemp -d)"
 trap 'rm -rf -- "${install_dir}"' EXIT
 cd "${install_dir}"
@@ -9,8 +11,6 @@ env_file="${install_dir}/.env"
 podman_mode=rootful
 current_channel=next
 requested_channel=stable
-stable_tag_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
-next_tag_re='^v[0-9]+\.[0-9]+\.[0-9]+-next\.[0-9]+$'
 resolve_litepod_image_tag() {
 	if [[ "${requested_channel}" == stable ]]; then litepod_image_tag=v1.0.0
 	else litepod_image_tag=v1.0.1-next.1
@@ -151,4 +151,16 @@ python3 - <<'PYCODE'
 import sqlite3
 assert sqlite3.connect('data/litepod.db').execute('SELECT count(*) FROM applications').fetchone() == (2,)
 PYCODE
+# Next serves the Stable release when nothing newer is pending.
+resolve_litepod_image_tag() { litepod_image_tag=v1.0.0; }
+current_channel=stable
+requested_channel=next
+switch_channel
+[[ "$(cat api-image)" == v1.0.0 ]]
+grep -qx 'LITEPOD_UPDATE_CHANNEL=next' .env
+current_channel=next
+requested_channel=stable
+switch_channel
+[[ "$(cat api-image)" == v1.0.0 ]]
+grep -qx 'LITEPOD_UPDATE_CHANNEL=stable' .env
 echo 'channel retry tests passed'
