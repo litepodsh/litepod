@@ -15,7 +15,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
   dragonfly:
-    image: docker.dragonflydb.io/dragonflydb/dragonfly:${DRAGONFLY_IMAGE_TAG:-v2.1.0}
+    image: docker.dragonflydb.io/dragonflydb/dragonfly:${DRAGONFLY_IMAGE_TAG:-v2.2.0}
     container_name: litepod-dragonfly
     restart: unless-stopped
     environment:

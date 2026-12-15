@@ -55,3 +55,18 @@ it('sorts loaded events without changing the cursor used to load older ones', as
 	expect(firstRow().getByRole('button', { name: 'Copy alma@example.com' })).toBeTruthy();
 	expect(firstRow().getByRole('button', { name: 'Copy 192.0.2.1' })).toBeTruthy();
 });
+
+it('filters the selected user’s activity to sign-ins and sign-outs', async () => {
+	vi.mocked(listSecurityEvents)
+		.mockResolvedValueOnce([event('2', 'auth.login'), event('1', 'user.updated')])
+		.mockResolvedValueOnce([event('0', 'auth.logout')]);
+	render(SecurityEventsTable, { userId: 'u1' });
+
+	await screen.findByText('auth.login');
+	await fireEvent.click(screen.getByRole('switch', { name: 'Only sign-ins and sign-outs' }));
+	expect(listSecurityEvents).toHaveBeenLastCalledWith(
+		expect.objectContaining({ user_id: 'u1', sign_ins_and_outs: true }),
+	);
+	expect(await screen.findByText('auth.logout')).toBeTruthy();
+	expect(screen.queryByText('user.updated')).toBeNull();
+});

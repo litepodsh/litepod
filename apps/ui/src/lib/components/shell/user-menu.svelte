@@ -13,6 +13,7 @@
 	import MessageSquareWarningIcon from '@lucide/svelte/icons/message-square-warning';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import PaletteIcon from '@lucide/svelte/icons/palette';
+	import ShieldIcon from '@lucide/svelte/icons/shield';
 	import LocaleFlag from '#lib/components/shell/locale-flag.svelte';
 	import ThemePicker from '#lib/components/custom/theme-picker.svelte';
 	import { i18n, setLocale, t } from '#lib/i18n/index.svelte.js';
@@ -112,6 +113,12 @@
 					</div>
 				</DropdownMenu.Label>
 				<DropdownMenu.Separator />
+				{#if user.is_sysadmin && systemVersion?.is_cloud}
+					<DropdownMenu.Item onclick={() => goto('/admin')}>
+						<ShieldIcon />
+						{t('operations.admin.title')}
+					</DropdownMenu.Item>
+				{/if}
 				<DropdownMenu.Item onclick={() => goto('/account')}>
 					<BadgeCheckIcon />
 					{t('menu.user_menu.account')}

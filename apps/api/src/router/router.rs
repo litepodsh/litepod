@@ -515,6 +515,19 @@ pub fn create_router(state: SharedState) -> Router {
         .route("/api/v1/users/{user_id}/disabled", put(users::set_user_disabled_handler))
         .route("/api/v1/admin/security-events", get(security_events::list_security_events_handler))
         .route("/api/v1/admin/users", get(users::admin_list_users_handler))
+        .route("/api/v1/admin/organizations", get(organizations::list_admin_organizations_handler))
+        .route(
+            "/api/v1/admin/organizations/{organization_id}/members",
+            get(organizations::list_admin_organization_members_handler),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/support-view",
+            post(users::start_support_view_handler),
+        )
+        .route(
+            crate::security::middleware::auth::SUPPORT_VIEW_PATH,
+            delete(users::end_support_view_handler),
+        )
         .route(
             "/api/v1/admin/users/{user_id}/disabled",
             put(users::admin_set_user_disabled_handler),

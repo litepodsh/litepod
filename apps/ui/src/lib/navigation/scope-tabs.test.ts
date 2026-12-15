@@ -46,7 +46,13 @@ it('adds the Admin portal tab for the cloud sysadmin only', () => {
 
 	const tabs = orgTabs('org1', true, true);
 	expect(tabs.at(-1)).toMatchObject({ id: 'admin', href: '/admin' });
-	for (const path of ['/admin', '/admin/users', '/admin/security', '/admin/billing'])
+	for (const path of [
+		'/admin',
+		'/admin/users',
+		'/admin/organizations',
+		'/admin/security',
+		'/admin/billing',
+	])
 		expect(activeTab(path, tabs)).toBe('admin');
 	expect(scopeOf('/admin')).toBe('org');
 });

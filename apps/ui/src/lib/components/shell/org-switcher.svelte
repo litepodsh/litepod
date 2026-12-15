@@ -16,6 +16,7 @@
 		setSelectedOrganizationId,
 	} from '#lib/utils/selected-organization.js';
 	import OrganizationIcon from '#lib/components/organization-icon.svelte';
+	import { isOrganizationIconUrl } from '#lib/utils/organization-icons.js';
 	import OrganizationEditDialog from '#lib/components/organizations/organization-edit-dialog.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -36,8 +37,7 @@
 	let editDialogOpen = $state(false);
 	let editingOrganization = $state<OrganizationDto | null>(null);
 
-	// Your current organization leads, the rest follow alphabetically: a sysadmin
-	// or cloud operator sees everyone's, and API order buries their own.
+	// Keep the current organization first, then sort the rest alphabetically.
 	const ordered = $derived(
 		[...organizations].sort(
 			(a, b) =>
@@ -76,7 +76,11 @@
 		<OrganizationIcon
 			icon={organization.icon}
 			bg={organization.icon_bg}
-			class={large ? 'size-7' : 'size-5'} />
+			class={isOrganizationIconUrl(organization.icon)
+				? 'size-full'
+				: large
+					? 'size-7'
+					: 'size-5'} />
 	</span>
 {/snippet}
 

@@ -26,6 +26,7 @@ export type SecurityEventFilter = {
 	ip?: string;
 	action?: string;
 	flagged?: boolean;
+	sign_ins_and_outs?: boolean;
 	before?: string;
 	limit?: number;
 };

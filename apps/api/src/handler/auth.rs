@@ -851,8 +851,16 @@ async fn idp_logout_url(
 pub async fn me_handler(
     State(state): State<SharedState>,
     Extension(auth_user): Extension<AuthUser>,
+    support: Option<Extension<crate::security::middleware::auth::SupportView>>,
 ) -> Result<impl IntoResponse, AppError> {
-    let resp = auth_queries::me(&state, &auth_user.user_id).await?;
+    let mut resp = auth_queries::me(&state, &auth_user.user_id).await?;
+    if let Some(Extension(view)) = support {
+        resp.is_sysadmin = false;
+        resp.support_view = Some(crate::dtos::auth::SupportViewDto {
+            user_id: view.user_id,
+            active: view.active,
+        });
+    }
     Ok(ok(resp))
 }
 

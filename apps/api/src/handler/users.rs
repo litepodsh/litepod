@@ -4,14 +4,79 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
+use axum_extra::extract::cookie::CookieJar;
 
 use crate::cqrs::queries::user as user_queries;
 use crate::dtos::response::{AppError, ok};
 use crate::dtos::user::{SetUserDisabledRequest, UpdateUserRequest};
-use crate::git::repositories::user;
+use crate::git::repositories::{session, user};
 use crate::handler::common::{require_cloud_sysadmin, require_session_auth};
-use crate::security::middleware::auth::AuthUser;
+use crate::security::middleware::auth::{AuthUser, SupportView};
 use crate::state::state::SharedState;
+use crate::utils::cookie::session_token;
+
+pub async fn start_support_view_handler(
+    State(state): State<SharedState>,
+    Extension(actor): Extension<AuthUser>,
+    Path(user_id): Path<String>,
+    jar: CookieJar,
+) -> Result<StatusCode, AppError> {
+    require_cloud_sysadmin(&state, &actor).await?;
+    require_session_auth(&actor)?;
+    let token = session_token(&jar).ok_or(AppError::InvalidCredentials)?;
+    let target = user::get_user_by_id(&state, &user_id)
+        .await
+        .ok_or(AppError::UserNotFound)?;
+    if user_id == actor.user_id
+        || !user::is_active(&target)
+        || user::is_sysadmin(&state, &user_id).await
+    {
+        return Err(AppError::InsufficientPermissions);
+    }
+    crate::security::security_events::record(
+        &state,
+        Some(&user_id),
+        &actor,
+        "support.view_requested",
+        None,
+    )
+    .await
+    .map_err(AppError::DatabaseError)?;
+    let started = session::start_support_view(&state, &token, &user_id)
+        .await
+        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    if !started {
+        return Err(AppError::AlreadyExists);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn end_support_view_handler(
+    State(state): State<SharedState>,
+    Extension(actor): Extension<AuthUser>,
+    view: Option<Extension<SupportView>>,
+    jar: CookieJar,
+) -> Result<StatusCode, AppError> {
+    if !state.is_cloud {
+        return Err(AppError::ResourceNotFound);
+    }
+    require_session_auth(&actor)?;
+    let token = session_token(&jar).ok_or(AppError::InvalidCredentials)?;
+    if let Some(Extension(view)) = view {
+        session::end_support_view(&state, &token, &view.user_id)
+            .await
+            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let _ = crate::security::security_events::record(
+            &state,
+            Some(&view.user_id),
+            &actor,
+            "support.view_ended",
+            None,
+        )
+        .await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
 
 /// The Admin portal's own view of the accounts on the instance.
 ///
@@ -309,6 +374,215 @@ mod tests {
     use super::*;
     use crate::testing::{cleanup_database, sysadmin_user, test_state_for};
     use axum::response::IntoResponse;
+
+    #[tokio::test]
+    async fn cloud_admin_directory_and_support_view_respect_tenant_boundaries() {
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            http::{Method, Request},
+            middleware,
+            routing::{delete, get, post},
+        };
+        use tower::ServiceExt;
+
+        use crate::handler::{auth, organizations};
+        use crate::security::middleware::auth::{SUPPORT_VIEW_PATH, auth_middleware};
+
+        for cloud in [false, true] {
+            let (state, path) = test_state_for(cloud).await;
+            user::make_sysadmin(&state, "outsider").await.unwrap();
+            crate::git::repositories::organization_member::add_member(
+                &state,
+                "organization-b",
+                "outsider",
+                1,
+            )
+            .await
+            .unwrap();
+            for id in ["outsider", "viewer"] {
+                session::create_session(&state, id, id, id, "2999-01-01 00:00:00", None)
+                    .await
+                    .unwrap();
+            }
+            let router = Router::new()
+                .route("/api/v1/auth/me", get(auth::me_handler))
+                .route(
+                    "/api/v1/organizations",
+                    get(organizations::list_organizations_handler)
+                        .post(organizations::create_organization_handler),
+                )
+                .route(
+                    "/api/v1/organizations/{organization_id}",
+                    get(organizations::get_organization_handler),
+                )
+                .route(
+                    "/api/v1/admin/organizations",
+                    get(organizations::list_admin_organizations_handler),
+                )
+                .route(
+                    "/api/v1/admin/organizations/{organization_id}/members",
+                    get(organizations::list_admin_organization_members_handler),
+                )
+                .route(
+                    "/api/v1/admin/users/{user_id}/support-view",
+                    post(start_support_view_handler),
+                )
+                .route(SUPPORT_VIEW_PATH, delete(end_support_view_handler))
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    auth_middleware,
+                ))
+                .with_state(state.clone());
+            let request = async |method: Method, route: &str, token: &str| {
+                let response = router
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(method)
+                            .uri(route)
+                            .header("cookie", format!("session_token={token}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = response.status();
+                let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                let json = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+                (status, json["data"].clone())
+            };
+            let orgs = "/api/v1/organizations";
+            let directory = "/api/v1/admin/organizations";
+            let start = "/api/v1/admin/users/viewer/support-view";
+            let me = "/api/v1/auth/me";
+            let (status, org_list) = request(Method::GET, orgs, "outsider").await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                org_list.as_array().unwrap().len(),
+                if cloud { 1 } else { 2 }
+            );
+            assert_eq!(
+                request(Method::GET, orgs, "viewer").await.1[0]["id"],
+                "organization-a"
+            );
+            assert_eq!(
+                request(
+                    Method::GET,
+                    "/api/v1/organizations/organization-b",
+                    "viewer"
+                )
+                .await
+                .0,
+                StatusCode::FORBIDDEN
+            );
+            if !cloud {
+                assert_eq!(
+                    request(Method::GET, directory, "outsider").await.0,
+                    StatusCode::NOT_FOUND
+                );
+                assert_eq!(
+                    request(Method::POST, start, "outsider").await.0,
+                    StatusCode::NOT_FOUND
+                );
+                cleanup_database(&path);
+                continue;
+            }
+
+            assert_eq!(org_list[0]["id"], "organization-b");
+            assert_eq!(
+                request(Method::GET, directory, "viewer").await.0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                request(Method::POST, start, "viewer").await.0,
+                StatusCode::FORBIDDEN
+            );
+            let (status, rows) = request(Method::GET, directory, "outsider").await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(rows.as_array().unwrap().len(), 2);
+            assert_eq!(rows[0]["created_by"], "editor");
+            assert_eq!(rows[0]["member_count"], 2);
+            let members = "/api/v1/admin/organizations/organization-a/members";
+            assert_eq!(
+                request(Method::GET, members, "viewer").await.0,
+                StatusCode::FORBIDDEN
+            );
+            let (status, rows) = request(Method::GET, members, "outsider").await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(
+                rows.as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["user_id"] == "viewer")
+            );
+
+            assert_eq!(
+                request(Method::POST, start, "outsider").await.0,
+                StatusCode::NO_CONTENT
+            );
+            let (_, profile) = request(Method::GET, me, "outsider").await;
+            assert_eq!(profile["user_id"], "viewer");
+            assert_eq!(profile["is_sysadmin"], false);
+            assert_eq!(profile["support_view"]["active"], true);
+            let (status, rows) = request(Method::GET, orgs, "outsider").await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(rows[0]["id"], "organization-a");
+            assert_eq!(rows.as_array().unwrap().len(), 1);
+            assert_eq!(
+                request(
+                    Method::GET,
+                    "/api/v1/organizations/organization-b",
+                    "outsider"
+                )
+                .await
+                .0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                request(Method::GET, directory, "outsider").await.0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                request(Method::POST, orgs, "outsider").await.0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                request(Method::POST, start, "outsider").await.0,
+                StatusCode::FORBIDDEN
+            );
+            sqlx::query("UPDATE sessions SET support_expires_at = datetime('now', '-1 second') WHERE id = 'outsider'")
+                .execute(&state.db).await.unwrap();
+            assert_eq!(
+                request(Method::GET, me, "outsider").await.1["support_view"]["active"],
+                false
+            );
+            assert_eq!(
+                request(Method::GET, orgs, "outsider").await.0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                request(Method::DELETE, SUPPORT_VIEW_PATH, "outsider")
+                    .await
+                    .0,
+                StatusCode::NO_CONTENT
+            );
+            assert_eq!(
+                request(Method::GET, me, "outsider").await.1["user_id"],
+                "outsider"
+            );
+            assert_eq!(
+                request(Method::GET, directory, "outsider").await.0,
+                StatusCode::OK
+            );
+            let audit_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM security_events
+                 WHERE user_id = 'viewer' AND actor_user_id = 'outsider' AND action LIKE 'support.%'",
+            ).fetch_one(&state.db).await.unwrap();
+            assert_eq!(audit_count, 2);
+            cleanup_database(&path);
+        }
+    }
 
     async fn seed_grant(state: &SharedState, user_id: &str, name: &str) -> String {
         use crate::git::repositories::oauth;

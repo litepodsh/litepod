@@ -22,6 +22,8 @@ pub struct SecurityEventsQuery {
     /// Only rows the anomaly detector flagged.
     #[serde(default)]
     pub flagged: bool,
+    #[serde(default)]
+    pub sign_ins_and_outs: bool,
     /// Keyset cursor: the last `id` of the previous page.
     pub before: Option<String>,
     pub limit: Option<i64>,
@@ -59,6 +61,7 @@ async fn require_cloud_sysadmin(state: &SharedState, user: &AuthUser) -> Result<
         ("ip" = Option<String>, Query, description = "Exact source IP"),
         ("action" = Option<String>, Query, description = "Exact action, e.g. auth.login"),
         ("flagged" = Option<bool>, Query, description = "Only suspicious events"),
+        ("sign_ins_and_outs" = Option<bool>, Query, description = "Only sign-ins and sign-outs"),
         ("before" = Option<String>, Query, description = "Return events older than this id"),
         ("limit" = Option<i64>, Query, description = "Page size, at most 200"),
     ),
@@ -86,6 +89,7 @@ pub async fn list_security_events_handler(
            AND (?3 IS NULL OR e.action = ?3)
            AND (?4 = 0 OR e.flag IS NOT NULL)
            AND (?5 IS NULL OR e.id < ?5)
+           AND (?7 = 0 OR e.action IN ('auth.login', 'auth.login_sso', 'auth.logout'))
          ORDER BY e.id DESC
          LIMIT ?6",
     )
@@ -95,6 +99,7 @@ pub async fn list_security_events_handler(
     .bind(query.flagged)
     .bind(blank(query.before))
     .bind(query.limit.unwrap_or(100).clamp(1, MAX_LIMIT))
+    .bind(query.sign_ins_and_outs)
     .fetch_all(&conn)
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?;

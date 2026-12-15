@@ -1,7 +1,44 @@
 import { api } from './base-client';
 import type { UserWithOrgs } from './auth-client';
+import type { OrganizationMemberDto } from './organization-client';
 
 export type { UserWithOrgs };
+
+export type AdminOrganization = {
+	id: string;
+	name: string;
+	slug: string;
+	created_at: string;
+	created_by: string;
+	creator_name: string;
+	member_count: number;
+};
+
+export function adminOrganizationHref(organizationId: string): string {
+	return `/admin/organizations?organization=${encodeURIComponent(organizationId)}`;
+}
+
+export async function listAdminOrganizations(creatorId?: string): Promise<AdminOrganization[]> {
+	const query = creatorId === undefined ? '' : `?created_by=${encodeURIComponent(creatorId)}`;
+	return (await api<AdminOrganization[]>(`/api/v1/admin/organizations${query}`)).data ?? [];
+}
+
+export async function listAdminOrganizationMembers(
+	organizationId: string,
+): Promise<OrganizationMemberDto[]> {
+	const path = `/api/v1/admin/organizations/${encodeURIComponent(organizationId)}/members`;
+	return (await api<OrganizationMemberDto[]>(path)).data ?? [];
+}
+
+export async function startSupportView(userId: string): Promise<void> {
+	await api<void>(`/api/v1/admin/users/${encodeURIComponent(userId)}/support-view`, {
+		method: 'POST',
+	});
+}
+
+export async function endSupportView(): Promise<void> {
+	await api<void>('/api/v1/admin/support-view', { method: 'DELETE' });
+}
 
 /**
  * The Admin portal's own account list. It is a different route from the

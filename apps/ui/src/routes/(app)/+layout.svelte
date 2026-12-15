@@ -15,12 +15,14 @@
 	import ScopeTabs from '#lib/components/shell/scope-tabs.svelte';
 	import AssistantRail from '#lib/components/shell/assistant-rail.svelte';
 	import type { OrganizationDto } from '#lib/clients/organization-client.js';
+	import type { MeResponse } from '#lib/clients/auth-client.js';
+	import { endSupportView } from '#lib/clients/admin-users-client.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { t } from '#lib/i18n/index.svelte.js';
+	import { toast } from '#lib/utils/toast.js';
 	import type { SystemVersion } from '#lib/clients/system-client.js';
 	import { restoreAssistant } from '#lib/state/assistant.svelte.js';
-	import {
-		getSelectedOrganizationId,
-		resolveSelectedOrganization,
-	} from '#lib/utils/selected-organization.js';
+	import { resolveSelectedOrganization } from '#lib/utils/selected-organization.js';
 	import { resolveBreadcrumbs } from '#lib/state/page-header.svelte.js';
 	import { loadPermissions } from '#lib/state/permissions.svelte.js';
 	let { children } = $props();
@@ -31,6 +33,8 @@
 	let isSysadmin = $state(false);
 	let isCloud = $state(false);
 	let user = $state({ name: '', email: '', is_sysadmin: false });
+	let supportView = $state<MeResponse['support_view']>();
+	let endingSupport = $state(false);
 	let systemVersion = $state<SystemVersion | null>(null);
 	let organizationsLoaded = $state(false);
 	// The primitive writes this cookie but never reads it back.
@@ -70,7 +74,7 @@
 	let organizationId = $derived.by(() => {
 		const fromRoute = page.url.pathname.match(/^\/organizations\/([^/]+)/);
 		if (fromRoute && fromRoute[1] !== 'add') return decodeURIComponent(fromRoute[1]);
-		return resolveSelectedOrganization(organizations)?.id ?? getSelectedOrganizationId();
+		return resolveSelectedOrganization(organizations)?.id ?? null;
 	});
 
 	let organizationName = $derived(organizations.find((o) => o.id === organizationId)?.name);
@@ -79,6 +83,17 @@
 	$effect(() => {
 		void loadPermissions(organizationId);
 	});
+
+	async function returnToAdmin(userId: string) {
+		endingSupport = true;
+		try {
+			await endSupportView();
+			window.location.replace(`/admin/users/${encodeURIComponent(userId)}`);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : t('operations.users.support_failed'));
+			endingSupport = false;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -107,18 +122,40 @@
 			bind:isSysadmin
 			bind:isCloud
 			bind:user
+			bind:supportView
 			bind:systemVersion
 			bind:organizationsLoaded
 			{organizationId} />
+		{#if supportView}
+			<div
+				class="sticky top-(--app-header-height) z-20 flex flex-wrap items-center justify-between gap-2 border-b bg-muted px-4 py-2 text-sm">
+				<span role="status">
+					{supportView.active
+						? t('operations.users.support_viewing', { name: user.name })
+						: t('operations.users.support_unavailable')}
+				</span>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={endingSupport}
+					onclick={() => supportView && returnToAdmin(supportView.user_id)}>
+					{t('operations.users.support_end')}
+				</Button>
+			</div>
+		{/if}
 		<ScopeHero />
 		<ScopeTabs {organizationId} {isSysadmin} {isCloud} />
 		<main class="shell-col flex min-w-0 flex-1 flex-col gap-4">
-			{@render children()}
+			{#if supportView?.active !== false}
+				{@render children()}
+			{/if}
 		</main>
 	</div>
 </Sidebar.Provider>
-<AssistantRail {organizationId} scope={organizationName} />
-<OnboardingDock {organizationId} />
+{#if !supportView}
+	<AssistantRail {organizationId} scope={organizationName} />
+	<OnboardingDock {organizationId} />
+{/if}
 
 <style>
 	@media (max-width: 640px) {

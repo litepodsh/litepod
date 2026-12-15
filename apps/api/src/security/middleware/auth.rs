@@ -1,10 +1,13 @@
 use axum::{
-    extract::Request, extract::State, http::StatusCode, middleware::Next, response::Response,
+    extract::{MatchedPath, Request, State},
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::Response,
 };
 use axum_extra::extract::cookie::CookieJar;
 use chrono::Utc;
 
-use crate::git::repositories::{personal_access_token, session};
+use crate::git::repositories::{personal_access_token, session, user};
 use crate::state::state::SharedState;
 
 #[derive(Clone, Debug)]
@@ -28,6 +31,41 @@ pub struct AuthUser {
 #[derive(Clone, Debug)]
 pub struct TokenScopes(pub Vec<String>);
 
+#[derive(Clone)]
+pub struct SupportView {
+    pub user_id: String,
+    pub active: bool,
+}
+
+pub const SUPPORT_VIEW_PATH: &str = "/api/v1/admin/support-view";
+
+// Only these reads can run as the customer. Account secrets, downloads,
+// terminal upgrades and routes added later stay outside the support view.
+fn support_read(route: &str) -> bool {
+    matches!(
+        route,
+        "/api/v1/auth/me"
+            | "/api/v1/system/version"
+            | "/api/v1/runtime"
+            | "/api/v1/organizations/{organization_id}/onboarding"
+            | "/api/v1/organizations"
+            | "/api/v1/organizations/{organization_id}"
+            | "/api/v1/organizations/{organization_id}/icon/{filename}"
+            | "/api/v1/organizations/{organization_id}/me/permissions"
+            | "/api/v1/organizations/{organization_id}/members"
+            | "/api/v1/organizations/{organization_id}/dashboard"
+            | "/api/v1/organizations/{organization_id}/apps/summary"
+            | "/api/v1/organizations/{organization_id}/applications-stats"
+            | "/api/v1/organizations/{organization_id}/deployment-queue"
+            | "/api/v1/organizations/{organization_id}/servers"
+            | "/api/v1/organizations/{organization_id}/projects"
+            | "/api/v1/organizations/{organization_id}/projects/{project_id}"
+            | "/api/v1/organizations/{organization_id}/projects/{project_id}/icon/{filename}"
+            | "/api/v1/organizations/{organization_id}/analytics/sparklines"
+            | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment"
+    )
+}
+
 pub async fn auth_middleware(
     State(state): State<SharedState>,
     jar: CookieJar,
@@ -41,34 +79,79 @@ pub async fn auth_middleware(
         // file briefly unavailable (the window of a backup snapshot). Map that to 503
         // so the client doesn't mistake it for a missing/invalid session and log the
         // user out.
-        let (expires_at, user_row) = session::get_session_identity_result(&state, &token)
+        let identity = session::get_session_identity_result(&state, &token)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
 
         let now = Utc::now().naive_utc();
-        let expires = chrono::NaiveDateTime::parse_from_str(&expires_at, "%Y-%m-%d %H:%M:%S")
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let expires =
+            chrono::NaiveDateTime::parse_from_str(&identity.expires_at, "%Y-%m-%d %H:%M:%S")
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if now > expires {
             let _ = session::revoke_session(&state, &token).await;
             return Err(StatusCode::UNAUTHORIZED);
         }
 
+        let user_row = identity.user;
         if !user_row.is_active {
             return Err(StatusCode::UNAUTHORIZED);
         }
 
-        (
-            AuthUser {
-                user_id: user_row.id,
-                email: user_row.email,
-                name: user_row.name,
-                is_sysadmin: user_row.is_sysadmin,
-                token_id: None,
-                token_name: None,
-            },
-            None,
-        )
+        let mut actor = AuthUser {
+            user_id: user_row.id,
+            email: user_row.email,
+            name: user_row.name,
+            is_sysadmin: user_row.is_sysadmin,
+            token_id: None,
+            token_name: None,
+        };
+        let mut scopes = None;
+        if let Some(target_id) = identity.support_user_id {
+            let route = request
+                .extensions()
+                .get::<MatchedPath>()
+                .map_or("", MatchedPath::as_str);
+            let ending = request.method() == Method::DELETE && route == SUPPORT_VIEW_PATH;
+            if ending {
+                request.extensions_mut().insert(SupportView {
+                    user_id: target_id,
+                    active: false,
+                });
+            } else {
+                if request.method() != Method::GET || !support_read(route) {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+                let can_view = state.is_cloud && actor.is_sysadmin && identity.support_active;
+                let target = if can_view {
+                    user::get_user_by_id(&state, &target_id)
+                        .await
+                        .filter(user::is_active)
+                } else {
+                    None
+                };
+                actor.is_sysadmin = false;
+                let active = if let Some(target) = target
+                    && !user::is_sysadmin(&state, &target.id).await
+                {
+                    actor.user_id = target.id;
+                    actor.name = target.name;
+                    actor.email = target.email;
+                    scopes = Some(TokenScopes(vec!["read".to_owned()]));
+                    true
+                } else {
+                    if route != "/api/v1/auth/me" && route != "/api/v1/system/version" {
+                        return Err(StatusCode::FORBIDDEN);
+                    }
+                    false
+                };
+                request.extensions_mut().insert(SupportView {
+                    user_id: target_id,
+                    active,
+                });
+            }
+        }
+        (actor, scopes)
     } else if let Some(bearer) = bearer_token(&request) {
         let (token_row, user_row) =
             personal_access_token::find_active_identity_by_digest(&state, &bearer)
@@ -121,7 +204,18 @@ pub async fn auth_middleware(
     if let Some(scopes) = token_scopes {
         request.extensions_mut().insert(scopes);
     }
-    Ok(next.run(request).await)
+    let changes_identity = request.extensions().get::<SupportView>().is_some()
+        || matches!(
+            request.uri().path(),
+            "/api/v1/auth/me" | "/api/v1/organizations"
+        );
+    let mut response = next.run(request).await;
+    if state.is_cloud && changes_identity {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    Ok(response)
 }
 
 fn bearer_token(request: &Request) -> Option<String> {
