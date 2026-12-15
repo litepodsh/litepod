@@ -595,6 +595,7 @@
 	bind:open={wizardOpen}
 	{organizationId}
 	cloudMode={isCloud}
+	reverseAvailable={runtime?.reverse_ssh ?? false}
 	{isSysadmin}
 	resume={wizardResume}
 	resumeStep={wizardStep}

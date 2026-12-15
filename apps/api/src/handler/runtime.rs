@@ -72,6 +72,7 @@ pub fn runtime_response(
     podman_host: Option<PodmanHostInfo>,
 ) -> RuntimeResponse {
     RuntimeResponse {
+        reverse_ssh: crate::servers::reverse_ssh::enabled(),
         server_time: now.to_rfc3339(),
         started_at: started_at.to_rfc3339(),
         utc_offset_seconds: now.offset().local_minus_utc(),

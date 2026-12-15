@@ -57,6 +57,9 @@ fn main() {
     // any reconciler when the only thing the operator needs is a single
     // SQL update against the database. See `cli::run`.
     let argv: Vec<String> = std::env::args().collect();
+    if let [_, command, api] = argv.as_slice() && command == "ssh-gateway" {
+        return crate::servers::ssh_gateway::run(api.clone()).expect("Reverse SSH gateway failed");
+    }
     if argv.len() > 1 {
         std::process::exit(cli::run(argv));
     }
@@ -526,6 +529,7 @@ async fn async_main(sentry_kind: Option<&'static str>) {
     crate::git::repositories::audit_log::spawn(shared_state.clone());
     crate::security::security_events::spawn(shared_state.clone());
     crate::billing::audit::spawn(shared_state.clone());
+    crate::servers::reverse_ssh::start(&shared_state).await;
     crate::servers::monitor::spawn(shared_state.clone());
     crate::servers::vulnerabilities::spawn(shared_state.clone());
     crate::metrics_history::spawn(shared_state.clone());

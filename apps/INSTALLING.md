@@ -168,7 +168,7 @@ same installation user to repair them.
 
 ## Preparing a remote application server
 
-Remote servers must be directly reachable by SSH from the litepod host, running
+For **Direct SSH**, remote servers must be directly reachable by SSH from the litepod host, running
 Debian, Ubuntu, Fedora, or Arch Linux. Use a dedicated unprivileged deployment user for rootless
 Podman. Add the key litepod generates in **Servers** to that user's
 `~/.ssh/authorized_keys`; use `chmod 700 ~/.ssh` and `chmod 600
@@ -196,6 +196,45 @@ applications. If a route is unhealthy, run Health check then Repair from
 Servers. Repair validates Caddy before reload and preserves the old route on
 failure. Check the application's loopback listener with a redeploy/start when
 the server is healthy but a relay cannot be recreated.
+
+### Reverse SSH for self-hosted Litepod
+
+After updating Litepod, a sysadmin can open **System → Instance → General →
+Reverse SSH**, enter the DNS name or IPv4 address of the Litepod host and
+enable the receiver. Use a direct DNS record without an HTTP-only proxy.
+Allow inbound TCP 2222 at the Litepod host and provider firewall. On Podman,
+Litepod starts a private, unprivileged gateway container to publish that port
+independently of API updates. Native installations listen directly.
+
+This is off by default. No reinstall or manual environment edit is required.
+For unattended installation, set `LITEPOD_REVERSE_SSH_HOST=panel.example.com`
+when running `scripts/install.sh`. The setting saved in the panel takes
+precedence and persists across updates on both channels.
+
+1. In **Servers → Connect server**, select **Reverse SSH**. Choose **Private
+   Relay** for public apps or **Private Only** for internal workloads.
+2. On the remote Linux server, use the selected SSH account with passwordless
+   sudo. It needs Bash, systemd, OpenSSH listening on 127.0.0.1:22 and outbound
+   TCP 2222. Run the copied script within ten minutes. Keep it private. If it
+   expires before pairing, generate a new one in the wizard.
+3. Test the connection, compare the fingerprint with the one printed on the
+   remote server, confirm it and continue setup. No inbound firewall rule is
+   needed on the remote server.
+
+The script adds the management public key to `~/.ssh/authorized_keys` and
+generates a separate tunnel key on the remote. The systemd unit
+`litepod-tunnel-<server-id>.service` retries after disconnects and starts at
+boot. Use `systemctl status` and `journalctl -u` with that unit for diagnostics.
+The receiver only accepts the assigned loopback forward. Keep the Litepod
+encryption key stable across updates because it also protects the receiver
+identity.
+
+Deleting the server revokes tunnel access. On the remote, disable and stop the
+unit with `sudo systemctl disable --now litepod-tunnel-<server-id>.service`,
+remove its file from `/etc/systemd/system/`, run `sudo systemctl daemon-reload`,
+and remove the corresponding `~/.ssh/litepod-<server-id>` directory and **only**
+the matching management key from `authorized_keys`. After removing all reverse SSH servers,
+disable the receiver in **System → Instance → General** and close TCP 2222.
 
 ## Lost your sysadmin password?
 

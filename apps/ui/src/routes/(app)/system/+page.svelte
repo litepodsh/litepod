@@ -212,7 +212,7 @@
 			{:else if visibleTab === 'caddy' && organizationId}
 				<CaddyPanel {organizationId} />
 			{:else if visibleTab === 'general'}
-				<InstanceSettingsPanel />
+				<InstanceSettingsPanel {isCloud} />
 			{:else if visibleTab === 'certificates'}
 				<CertificatesSettings />
 			{:else if visibleTab === 'builds'}

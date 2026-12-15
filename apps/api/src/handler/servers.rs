@@ -128,8 +128,17 @@ fn dto_with_count(
             .zip(server.last_error_message)
             .map(|(code, message)| ServerErrorDto { code, message }),
         assigned_application_count,
-        ssh_host: server.ssh_host,
-        ssh_port: server.ssh_port,
+        reverse_ssh: server.reverse_ssh,
+        ssh_host: if server.reverse_ssh {
+            None
+        } else {
+            server.ssh_host
+        },
+        ssh_port: if server.reverse_ssh {
+            None
+        } else {
+            server.ssh_port
+        },
         ssh_user: server.ssh_user,
         host_key_fingerprint: server.host_key_fingerprint,
         organization_id: server.organization_id,
@@ -203,6 +212,21 @@ pub async fn get_handler(
             .ok_or(AppError::ResourceNotFound)?,
     )
     .await?))
+}
+
+pub async fn tunnel_command_handler(
+    State(state): State<SharedState>,
+    RequireOrg(org, _): RequireOrg<perm::ServerManage>,
+    Path((_, server_id)): Path<(String, String)>,
+) -> Result<impl IntoResponse, AppError> {
+    let server = repository::get_for_server_route(&state, &server_id, &org.organization_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let command = crate::servers::reverse_ssh::command(&state, &server).await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        ok(command),
+    ))
 }
 
 /// Recomputes the public key so a sysadmin can install it on the host after the one-time
@@ -721,7 +745,11 @@ pub async fn create_handler(
             "Server name must be between 1 and 100 characters".into(),
         ));
     }
-    let target = SshTarget::parse(&request.host, request.port.unwrap_or(22), &request.user)?;
+    let target = if request.reverse_ssh {
+        crate::servers::reverse_ssh::target(&state, &request).await?
+    } else {
+        SshTarget::parse(&request.host, request.port.unwrap_or(22), &request.user)?
+    };
     let role = request.role.as_deref().unwrap_or("deploy");
     match role {
         // A build server serves no traffic, so it needs no Caddy or public address.
@@ -777,6 +805,7 @@ pub async fn create_handler(
         request.podman_mode,
         request.public_address.as_deref(),
         role,
+        request.reverse_ssh,
     )
     .await?;
     crate::git::repositories::audit_log::record(

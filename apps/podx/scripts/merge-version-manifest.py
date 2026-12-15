@@ -14,6 +14,7 @@ Env: VERSION, CHANNEL (stable or next), CADDY_TAG, DRAGONFLY_TAG.
 import datetime
 import json
 import os
+import re
 import sys
 
 
@@ -49,6 +50,15 @@ def app_digest() -> str | None:
     if any(char not in DIGEST_CHARS for char in digest[len("sha256:"):]):
         raise ValueError("DIGEST must be sha256: followed by 64 hex characters")
     return digest
+
+
+def version_key(version: object) -> tuple[int, ...] | None:
+    """Sort key for vX.Y.Z and vX.Y.Z-next.N; a release sorts after its -next.N."""
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-next\.(\d+))?", str(version))
+    if match is None:
+        return None
+    major, minor, patch, counter = match.groups()
+    return (int(major), int(minor), int(patch), counter is None, int(counter or 0))
 
 
 def main() -> int:
@@ -100,6 +110,14 @@ def main() -> int:
     if channel == "stable":
         doc["version"] = version
         doc["released_at"] = timestamp
+        # Next never falls behind Stable: without a newer -next.N it serves the
+        # same release, with its digest and core services.
+        next_entry = channels.get("next")
+        if isinstance(next_entry, dict):
+            next_key = version_key(next_entry.get("version"))
+            stable_key = version_key(version)
+            if next_key and stable_key and next_key <= stable_key:
+                channels["next"] = dict(entry)
 
     json.dump(doc, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")

@@ -302,6 +302,45 @@ pub async fn restart_infrastructure_handler(
     Ok(ok(json!({ "target": target, "restarting": false })))
 }
 
+#[derive(Deserialize)]
+pub struct ReverseSshRequest {
+    host: String,
+}
+
+pub async fn get_reverse_ssh_handler(
+    State(state): State<SharedState>,
+    Extension(user): Extension<AuthUser>,
+) -> Result<impl IntoResponse, AppError> {
+    if !user.is_sysadmin || state.is_cloud {
+        return Err(AppError::InsufficientPermissions);
+    }
+    Ok(ok(json!({
+        "host": crate::servers::reverse_ssh::settings(&state).await?,
+        "enabled": crate::servers::reverse_ssh::enabled(),
+    })))
+}
+
+pub async fn update_reverse_ssh_handler(
+    State(state): State<SharedState>,
+    Extension(user): Extension<AuthUser>,
+    Json(request): Json<ReverseSshRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    if !user.is_sysadmin || state.is_cloud {
+        return Err(AppError::InsufficientPermissions);
+    }
+    let host = request.host.trim();
+    crate::servers::reverse_ssh::configure(&state, host, true).await?;
+    let _ = crate::security::security_events::record(
+        &state,
+        None,
+        &user,
+        "settings.reverse_ssh_updated",
+        Some(host),
+    )
+    .await;
+    get_reverse_ssh_handler(State(state), Extension(user)).await
+}
+
 static SERVER_DOMAIN_WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const SERVER_DOMAIN_ROUTE_ID: &str = "litepod-server-domain";

@@ -1173,6 +1173,7 @@ mod tests {
             crate::servers::model::PodmanMode::Rootless,
             None,
             "deploy",
+            false,
         )
         .await
         .unwrap_err();
