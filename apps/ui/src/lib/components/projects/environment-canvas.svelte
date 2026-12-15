@@ -37,7 +37,7 @@
 	});
 </script>
 
-<div class="environment-canvas relative min-h-[26rem] h-[max(26rem,calc(100dvh-15rem))] overflow-hidden rounded-lg border bg-background">
+<div class="environment-canvas relative h-[max(24rem,calc(100dvh-18rem))] overflow-hidden rounded-lg border bg-background sm:h-[max(26rem,calc(100dvh-15rem))]">
 	<SvelteFlow
 		bind:nodes
 		edges={graph.edges}
