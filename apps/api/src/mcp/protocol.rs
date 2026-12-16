@@ -95,16 +95,25 @@ pub fn unsupported_version(id: &Value, requested: &str) -> Value {
     )
 }
 
-fn server_info(version: &str) -> Value {
-    json!({ "name": "litepod", "version": version })
+/// `ui_url` is where the UI's static files are served. The PNG goes first:
+/// clients must support PNG, and SVG only should be.
+fn server_info(version: &str, ui_url: &str) -> Value {
+    json!({
+        "name": "litepod",
+        "version": version,
+        "icons": [
+            { "src": format!("{ui_url}/favicon.png"), "mimeType": "image/png", "sizes": ["128x128"] },
+            { "src": format!("{ui_url}/favicon.svg"), "mimeType": "image/svg+xml", "sizes": ["any"] },
+        ],
+    })
 }
 
-pub fn discover(version: &str) -> Value {
+pub fn discover(version: &str, ui_url: &str) -> Value {
     json!({
         "resultType": "complete",
         "supportedVersions": supported(),
         "capabilities": { "tools": {} },
-        "_meta": { META_SERVER_INFO: server_info(version) },
+        "_meta": { META_SERVER_INFO: server_info(version, ui_url) },
         "instructions": INSTRUCTIONS,
         "ttlMs": DISCOVER_TTL_MS,
         // Per organization and per caller: no shared cache may reuse it.
@@ -112,14 +121,14 @@ pub fn discover(version: &str) -> Value {
     })
 }
 
-pub fn initialize(requested: Option<&str>, version: &str) -> Value {
+pub fn initialize(requested: Option<&str>, version: &str, ui_url: &str) -> Value {
     let chosen = requested
         .filter(|requested| LEGACY.contains(requested))
         .unwrap_or(LEGACY[0]);
     json!({
         "protocolVersion": chosen,
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": server_info(version),
+        "serverInfo": server_info(version, ui_url),
         "instructions": INSTRUCTIONS,
     })
 }
@@ -171,6 +180,8 @@ pub fn tool_result(text: String, is_error: bool) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const UI: &str = "https://panel.test";
 
     #[test]
     fn the_list_is_the_assistants_two_tools_with_hints() {
@@ -240,19 +251,29 @@ mod tests {
     #[test]
     fn a_legacy_client_gets_the_version_it_asked_for_when_we_have_it() {
         assert_eq!(
-            initialize(Some("2025-06-18"), "1.0")["protocolVersion"],
+            initialize(Some("2025-06-18"), "1.0", UI)["protocolVersion"],
             "2025-06-18"
         );
         assert_eq!(
-            initialize(Some("2024-01-01"), "1.0")["protocolVersion"],
+            initialize(Some("2024-01-01"), "1.0", UI)["protocolVersion"],
             LEGACY[0]
         );
-        assert_eq!(initialize(None, "1.0")["protocolVersion"], LEGACY[0]);
+        assert_eq!(initialize(None, "1.0", UI)["protocolVersion"], LEGACY[0]);
+    }
+
+    #[test]
+    fn both_handshakes_carry_the_icon_as_an_absolute_png_first() {
+        let legacy = initialize(None, "1.0", UI)["serverInfo"].clone();
+        let modern = discover("1.0", UI)["_meta"][META_SERVER_INFO].clone();
+        for info in [legacy, modern] {
+            assert_eq!(info["icons"][0]["src"], "https://panel.test/favicon.png");
+            assert_eq!(info["icons"][0]["mimeType"], "image/png");
+        }
     }
 
     #[test]
     fn discover_is_cacheable_and_names_the_server() {
-        let found = discover("9.9.9");
+        let found = discover("9.9.9", UI);
         assert_eq!(found["resultType"], "complete");
         assert_eq!(found["supportedVersions"][0], MODERN);
         assert_eq!(

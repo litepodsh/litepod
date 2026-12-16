@@ -201,6 +201,8 @@ pub struct DeploymentRunDto {
     pub triggered_by: Option<String>,
     /// The MCP client that started this run, when one did.
     pub mcp_client: Option<String>,
+    /// Which known agent that client is, for its icon.
+    pub mcp_agent: Option<String>,
     pub branch: Option<String>,
     pub job_id: Option<String>,
     pub actor: Option<DeploymentRunActorDto>,

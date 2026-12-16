@@ -331,6 +331,7 @@ export type DeploymentRunDto = {
 	commit_author_email: string | null;
 	triggered_by: string | null;
 	mcp_client: string | null;
+	mcp_agent: string | null;
 	branch: string | null;
 	job_id: string | null;
 	actor: DeploymentRunActorDto | null;
@@ -407,6 +408,7 @@ export type DeploymentJobDto = {
 	commit_author_email: string | null;
 	triggered_by: string | null;
 	mcp_client: string | null;
+	mcp_agent: string | null;
 	actor: DeploymentRunActorDto | null;
 };
 export type DeploymentQueueEvent = {

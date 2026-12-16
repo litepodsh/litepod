@@ -3,6 +3,7 @@
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { avatarUrl } from '#lib/utils/avatar.js';
 	import { deploymentAuthor } from '#lib/utils/deployment-author.js';
+	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 
 	let {
@@ -11,12 +12,14 @@
 		commitAuthorName = null,
 		commitAuthorEmail = null,
 		mcpClient = null,
+		mcpAgent = null,
 	}: {
 		actor?: DeploymentRunActorDto | null;
 		triggeredBy?: string | null;
 		commitAuthorName?: string | null;
 		commitAuthorEmail?: string | null;
 		mcpClient?: string | null;
+		mcpAgent?: string | null;
 	} = $props();
 
 	let author = $derived(
@@ -34,6 +37,8 @@
 				alt={author.label.toLocaleLowerCase()} />
 			<Avatar.Fallback>{author.initials.toLocaleLowerCase()}</Avatar.Fallback>
 		</Avatar.Root>
+	{:else if mcpClient}
+		<AgentIcon agent={mcpAgent} class="size-3.5 shrink-0" />
 	{:else if author.kind === 'assistant'}
 		<!-- No avatar to show, and "ai assistant" alone reads as a username. -->
 		<SparklesIcon class="text-primary size-3.5 shrink-0" aria-hidden="true" />

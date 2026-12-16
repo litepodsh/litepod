@@ -22,6 +22,7 @@
 		type AuditLogDto,
 		type AuditLogFilters,
 	} from '#lib/clients/audit-log-client.js';
+	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
 	import AuditLogDetail from './audit-log-detail.svelte';
 	import { updateOrganization, type OrganizationDto } from '#lib/clients/organization-client.js';
 	import { toast } from '#lib/utils/toast.js';
@@ -407,9 +408,17 @@
 				{entry.actor_email ? initials(entry.actor_name || entry.actor_email) : '?'}
 			</Avatar.Fallback>
 		</Avatar.Root>
-		<span class="min-w-0 truncate text-sm">
-			{entry.actor_email ?? t('organizations.audit_logs.deleted_user')}
-		</span>
+		<div class="min-w-0">
+			<p class="truncate text-sm">
+				{entry.actor_email ?? t('organizations.audit_logs.deleted_user')}
+			</p>
+			{#if entry.mcp_client}
+				<p class="text-muted-foreground flex items-center gap-1 text-xs">
+					<AgentIcon agent={entry.mcp_agent} class="size-3.5 shrink-0" />
+					<span class="truncate">{entry.mcp_client}</span>
+				</p>
+			{/if}
+		</div>
 	{/snippet}
 
 	{#snippet outcomeBadge(entry: AuditLogDto)}

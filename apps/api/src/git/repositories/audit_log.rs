@@ -2,6 +2,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::dtos::audit_log::{AuditLogDto, AuditLogFilters};
+use crate::mcp::agent::agent_for;
 use crate::security::middleware::auth::AuthUser;
 use crate::security::middleware::request_context::RequestContext;
 use crate::state::state::SharedState;
@@ -125,8 +126,29 @@ pub async fn record(
     Ok(())
 }
 
+/// The MCP client an entry names: the one that proposed the change, else the
+/// token that made it, else the client a person just connected.
+fn mcp_client(entry: &AuditLogDto) -> Option<String> {
+    let metadata: serde_json::Value = serde_json::from_str(entry.metadata.as_deref()?).ok()?;
+    if metadata["source"] != "mcp" {
+        return None;
+    }
+    let connected = (entry.action == "mcp.connected")
+        .then_some(entry.target_name.as_deref())
+        .flatten();
+    let name = metadata["proposed_via"]
+        .as_str()
+        .or(connected)
+        .or(entry.actor_token_name.as_deref())?;
+    Some(
+        name.strip_prefix(crate::mcp::session::TITLE_PREFIX)
+            .unwrap_or(name)
+            .to_owned(),
+    )
+}
+
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> AuditLogDto {
-    AuditLogDto {
+    let mut entry = AuditLogDto {
         id: row.try_get(0).unwrap(),
         action: row.try_get(1).unwrap(),
         target_type: row.try_get(2).unwrap_or_default(),
@@ -144,7 +166,15 @@ fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> AuditLogDto {
         outcome: row.try_get(14).unwrap_or_default(),
         error_message: row.try_get(15).unwrap_or_default(),
         created_at: row.try_get(16).unwrap(),
-    }
+        mcp_client: None,
+        mcp_agent: None,
+    };
+    entry.mcp_client = mcp_client(&entry);
+    entry.mcp_agent = entry
+        .mcp_client
+        .as_deref()
+        .map(|client| agent_for(client, &[]).to_owned());
+    entry
 }
 
 /// Keyset pagination on `id` (a time-ordered UUIDv7): `before` is the last id
@@ -357,6 +387,65 @@ mod tests {
         audit(&state, &auth_user("editor"), "deployment.triggered").await;
         assert_eq!(audit_rows(&state).await, 0);
         assert_eq!(security_rows(&state).await.len(), 1);
+        cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn an_entry_names_the_agent_behind_it_only_when_it_came_over_mcp() {
+        let (state, path) = test_state_for(false).await;
+        enable_audit_logs(&state).await;
+        let mut token = auth_user("editor");
+        token.token_name = Some("MCP · Codex".into());
+        let person = auth_user("editor");
+        let rows = [
+            // A direct start, a confirmed proposal, a new connection, a plain API token.
+            (&token, "deployment.started", r#"{"source":"mcp"}"#),
+            (
+                &person,
+                "domain.created",
+                r#"{"source":"mcp","proposed_via":"Hermes"}"#,
+            ),
+            (&person, "mcp.connected", r#"{"source":"mcp"}"#),
+            (&token, "project.updated", r#"{"source":"assistant"}"#),
+        ];
+        for (actor, action, metadata) in rows {
+            record(
+                &state,
+                "organization-a",
+                actor,
+                action,
+                None,
+                None,
+                Some("OpenClaw MCP"),
+                Some(metadata),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+
+        let entries = list_for_organization(
+            &state,
+            "organization-a",
+            10,
+            None,
+            &AuditLogFilters::default(),
+        )
+        .await
+        .unwrap();
+        let agent = |action: &str| {
+            let entry = entries.iter().find(|entry| entry.action == action).unwrap();
+            (entry.mcp_client.as_deref(), entry.mcp_agent.as_deref())
+        };
+        assert_eq!(agent("deployment.started"), (Some("Codex"), Some("codex")));
+        assert_eq!(agent("domain.created"), (Some("Hermes"), Some("hermes")));
+        assert_eq!(
+            agent("mcp.connected"),
+            (Some("OpenClaw MCP"), Some("openclaw"))
+        );
+        assert_eq!(agent("project.updated"), (None, None));
         cleanup_database(&path);
     }
 }

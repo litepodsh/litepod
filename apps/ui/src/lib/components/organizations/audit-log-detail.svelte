@@ -8,6 +8,7 @@
 	import { avatarUrl, initials } from '#lib/utils/avatar.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { formatAuditAction, type AuditLogDto } from '#lib/clients/audit-log-client.js';
+	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
 	import AuditMetadataNode from './audit-metadata-node.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -57,15 +58,6 @@
 	}
 
 	const metadata = $derived(entry ? parseMetadata(entry.metadata) : null);
-
-	type McpMeta = { source?: unknown; proposed_via?: unknown };
-	const mcpClient = $derived.by(() => {
-		if (!metadata || typeof metadata !== 'object' || (metadata as McpMeta).source !== 'mcp')
-			return null;
-		const via = (metadata as McpMeta).proposed_via;
-		const name = typeof via === 'string' ? via : entry?.actor_token_name;
-		return name?.replace(/^MCP · /, '') ?? null;
-	});
 
 	type LoginMeta = { method: string; mfa?: boolean; mfa_method?: string; sso_protocol?: string };
 	const login = $derived(
@@ -155,17 +147,23 @@
 								{/if}
 							</div>
 						</div>
-						{#if mcpClient || entry.actor_token_name}
+						{#if entry.mcp_client || entry.actor_token_name}
 							<div
 								class="bg-muted/30 flex items-center justify-between rounded-md px-2 py-1.5 text-xs">
 								<span class="text-muted-foreground">
 									{t(
-										mcpClient
+										entry.mcp_client
 											? 'organizations.audit_logs.via_mcp_client'
 											: 'organizations.audit_logs.via_api_token',
 									)}
 								</span>
-								<code class="font-mono">{mcpClient ?? entry.actor_token_name}</code>
+								<span class="flex min-w-0 items-center gap-1.5">
+									{#if entry.mcp_client}
+										<AgentIcon agent={entry.mcp_agent} class="size-4 shrink-0" />
+									{/if}
+									<code class="truncate font-mono"
+										>{entry.mcp_client ?? entry.actor_token_name}</code>
+								</span>
 							</div>
 						{/if}
 					</section>

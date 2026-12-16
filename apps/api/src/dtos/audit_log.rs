@@ -20,6 +20,10 @@ pub struct AuditLogDto {
     /// of a browser session — the token's own id/name, not the user's.
     pub actor_token_id: Option<String>,
     pub actor_token_name: Option<String>,
+    /// The MCP client behind the action, e.g. `Claude Code`, and which known
+    /// agent that is (see `mcp::agent`). `None` when it did not come over MCP.
+    pub mcp_client: Option<String>,
+    pub mcp_agent: Option<String>,
     /// Provenance at request time. Always populated for HTTP-driven writes
     /// (set by `request_context_middleware`); `None` for rows written by a
     /// background job or CLI that never had a request to stamp.

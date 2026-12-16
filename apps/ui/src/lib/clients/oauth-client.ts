@@ -2,6 +2,8 @@ import { api } from './base-client';
 
 export type ConsentInfo = {
 	client_name: string;
+	/** Detected agent: claude | chatgpt | codex | hermes | openclaw | other. */
+	agent: string;
 	organization: { id: string; name: string };
 	redirect_host: string;
 	/** The code leaves the user's device for a hosted client. */

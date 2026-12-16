@@ -485,8 +485,10 @@ title = "Organizations"
 
 [mcp]
 chatgpt_hint = "ChatGPT and claude.ai connectors call the endpoint from their own servers, so it must be a public HTTPS address."
+codex = "ChatGPT Codex"
+codex_hint = "Run once in a terminal. It opens Litepod to sign in; check it with /mcp inside Codex."
 create_token = "Create a token"
-description = "Lets your own AI agent (Claude Code, Cursor, any MCP client) read this organization and start or stop its applications. Every other change it asks for waits for someone to confirm it in the assistant panel. Off by default."
+description = "Lets your own AI agent (Claude Code, Codex, Cursor, any MCP client) read this organization and start or stop its applications. Every other change it asks for waits for someone to confirm it in the assistant panel. Off by default."
 desktop = "Claude Desktop"
 desktop_hint = "Settings → Developer → Edit Config, paste into claude_desktop_config.json, then quit and reopen Claude. Needs Node.js."
 endpoint = "Endpoint"

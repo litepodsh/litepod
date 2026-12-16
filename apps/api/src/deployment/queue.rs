@@ -153,6 +153,8 @@ pub struct DeploymentJobDto {
     pub commit_author_email: Option<String>,
     pub triggered_by: Option<String>,
     pub mcp_client: Option<String>,
+    /// Which known agent that client is, for its icon.
+    pub mcp_agent: Option<String>,
     pub actor: Option<DeploymentRunActorDto>,
 }
 
@@ -239,6 +241,10 @@ fn row_to_job(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentJobDto, AppErro
         triggered_by: row
             .try_get(24)
             .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        mcp_agent: row
+            .try_get::<Option<String>, _>(28)
+            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .map(|client| crate::mcp::agent::agent_for(&client, &[]).to_owned()),
         mcp_client: row
             .try_get(28)
             .map_err(|e| AppError::DatabaseError(e.to_string()))?,

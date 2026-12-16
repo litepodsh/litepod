@@ -12,6 +12,9 @@ export type AuditLogDto = {
 	actor_name: string | null;
 	actor_token_id: string | null;
 	actor_token_name: string | null;
+	/** The MCP client behind the action and which known agent it is; null off MCP. */
+	mcp_client: string | null;
+	mcp_agent: string | null;
 	source_ip: string | null;
 	user_agent: string | null;
 	request_id: string | null;
@@ -95,6 +98,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'network.detached': 'Detached a resource from a network',
 	'github_app.manifest_started': 'Started GitHub App setup',
 	'github_app.install_started': 'Started GitHub App installation',
+	'mcp.connected': 'Connected an MCP client',
 	'assistant.action_proposed': 'Proposed a change',
 	'assistant.action_rejected': 'Rejected a proposed change',
 	'assistant.action_expired': 'A proposed change expired',

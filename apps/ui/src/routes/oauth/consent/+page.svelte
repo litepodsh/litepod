@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import {
 		getConsent,
@@ -16,6 +17,7 @@
 	const organizationId = organizationFromResource(params.get('resource') ?? '') ?? '';
 
 	let clientName = $state('');
+	let agent = $state<string | null>(null);
 	let organizationName = $state('');
 	let redirectHost = $state('');
 	let remote = $state(false);
@@ -34,6 +36,7 @@
 		try {
 			const info = await getConsent(organizationId, clientId, redirectUri);
 			clientName = info.client_name;
+			agent = info.agent;
 			organizationName = info.organization.name;
 			redirectHost = info.redirect_host;
 			remote = info.remote;
@@ -77,6 +80,13 @@
 <div class="bg-muted flex min-h-svh flex-col items-center justify-center p-6 md:p-10">
 	<Card.Root class="w-full max-w-md">
 		<Card.Header class="text-center">
+			{#if agent}
+				<div
+					class="lp-raised bg-card mx-auto mb-2 flex size-12 items-center justify-center rounded-xl border">
+					<!-- Codex signs in as OpenAI here; its own mark names it in the logs. -->
+					<AgentIcon agent={agent === 'codex' ? 'chatgpt' : agent} class="size-6" />
+				</div>
+			{/if}
 			<Card.Title>{t('organizations.oauth.title')}</Card.Title>
 		</Card.Header>
 		<Card.Content class="flex flex-col gap-4">
