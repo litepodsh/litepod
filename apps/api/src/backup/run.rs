@@ -580,11 +580,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn backup_before_update_is_off_until_the_default_target_enables_it() {
+    async fn backup_before_update_is_on_with_storage_until_turned_off() {
         let (state, path) = crate::testing::test_state().await;
         assert!(
             !config::backup_before_update(&state).await.unwrap(),
-            "no target yet"
+            "no storage yet, so nothing to back up to"
+        );
+        assert!(
+            config::set_backup_before_update(&state, true)
+                .await
+                .is_err()
         );
 
         let request = config::UpdateS3ConfigRequest {
@@ -596,24 +601,20 @@ mod tests {
             schedule_enabled: false,
             schedule_interval: None,
             schedule_time: None,
-            backup_before_update: false,
+            backup_before_update: None,
         };
-        config::save(&state, &request, "secret").await.unwrap();
+        let saved = config::save(&state, &request, "secret").await.unwrap();
+        assert!(saved.backup_before_update, "new storage turns it on");
+
+        config::set_backup_before_update(&state, false)
+            .await
+            .unwrap();
         assert!(!config::backup_before_update(&state).await.unwrap());
 
-        let on = config::UpdateS3ConfigRequest {
-            backup_before_update: true,
-            ..request
-        };
-        let saved = config::save(&state, &on, "secret").await.unwrap();
-        assert!(saved.backup_before_update);
-        assert!(config::backup_before_update(&state).await.unwrap());
+        let saved = config::save(&state, &request, "secret").await.unwrap();
         assert!(
-            config::load_dto(&state)
-                .await
-                .unwrap()
-                .unwrap()
-                .backup_before_update
+            !saved.backup_before_update,
+            "saving the storage form keeps the choice"
         );
         crate::testing::cleanup_database(&path);
     }

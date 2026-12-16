@@ -53,8 +53,9 @@ pub struct UpdateS3ConfigRequest {
     pub schedule_interval: Option<String>,
     #[serde(default)]
     pub schedule_time: Option<String>,
+    /// `None` keeps the stored choice, or turns it on when the storage is new.
     #[serde(default)]
-    pub backup_before_update: bool,
+    pub backup_before_update: Option<bool>,
 }
 
 fn master_key() -> [u8; 32] {
@@ -255,6 +256,27 @@ pub async fn backup_before_update(state: &SharedState) -> Result<bool, AppError>
     Ok(flag.is_some_and(|flag| flag != 0))
 }
 
+/// Turns the backup before an update on or off. The choice lives on the default storage, so there
+/// is nothing to set until one is configured.
+pub async fn set_backup_before_update(state: &SharedState, enabled: bool) -> Result<(), AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let updated = sqlx::query(
+        "UPDATE backup_s3_targets SET backup_before_update = ?1, updated_at = ?2 WHERE is_default = 1",
+    )
+    .bind(i64::from(enabled))
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(&conn)
+    .await
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .rows_affected();
+    if updated == 0 {
+        return Err(AppError::ValidationError(
+            "No default S3 storage is configured".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn load_dto(state: &SharedState) -> Result<Option<S3ConfigDto>, AppError> {
     let backup_before_update = backup_before_update(state).await?;
     Ok(load(state).await?.map(|config| S3ConfigDto {
@@ -288,7 +310,7 @@ pub async fn save(
         "INSERT INTO backup_s3_targets \
          (id, name, endpoint_url, bucket, region, access_key_id, wrapped_dek, dek_nonce, ciphertext, nonce, \
           created_at, updated_at, created_by, is_default, schedule_enabled, schedule_interval, schedule_time, backup_before_update) \
-         VALUES ('system-default', 'Default (system backups)', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, 1, ?11, ?12, ?13, ?14) \
+         VALUES ('system-default', 'Default (system backups)', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, 1, ?11, ?12, ?13, COALESCE(?14, 1)) \
          ON CONFLICT(id) DO UPDATE SET \
            name = 'Default (system backups)', \
            endpoint_url = excluded.endpoint_url, \
@@ -304,7 +326,7 @@ pub async fn save(
            schedule_enabled = excluded.schedule_enabled, \
            schedule_interval = excluded.schedule_interval, \
            schedule_time = excluded.schedule_time, \
-           backup_before_update = excluded.backup_before_update",
+           backup_before_update = COALESCE(?14, backup_s3_targets.backup_before_update)",
     )
     .bind(req.endpoint_url.clone())
     .bind(req.bucket.clone())
@@ -319,7 +341,7 @@ pub async fn save(
     .bind(req.schedule_enabled as i64)
     .bind(req.schedule_interval.clone())
     .bind(req.schedule_time.clone())
-    .bind(req.backup_before_update as i64)
+    .bind(req.backup_before_update.map(i64::from))
     .execute(&conn)
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?;
@@ -333,6 +355,6 @@ pub async fn save(
         schedule_enabled: req.schedule_enabled,
         schedule_interval: req.schedule_interval.clone(),
         schedule_time: req.schedule_time.clone(),
-        backup_before_update: req.backup_before_update,
+        backup_before_update: backup_before_update(state).await?,
     })
 }

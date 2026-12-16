@@ -496,6 +496,7 @@ pub fn create_router(state: SharedState) -> Router {
         .route("/api/v1/settings/infrastructure/{target}/restart", post(settings::restart_infrastructure_handler))
         .route("/api/v1/settings/backup/s3-config", get(backup::get_s3_config_handler).put(backup::update_s3_config_handler))
         .route("/api/v1/settings/backup/s3-config/test", post(backup::test_s3_config_handler))
+        .route("/api/v1/settings/backup/before-update", put(backup::update_backup_before_update_handler))
         .route("/api/v1/organizations/{organization_id}/backup-targets", get(backup::list_s3_targets_handler).post(backup::create_s3_target_handler))
         .route("/api/v1/organizations/{organization_id}/backup-targets/meta", get(backup::list_s3_target_meta_handler))
         .route("/api/v1/organizations/{organization_id}/backup-targets/{target_id}", put(backup::update_s3_target_handler).delete(backup::delete_s3_target_handler))
