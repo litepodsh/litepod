@@ -4,6 +4,7 @@
 	import * as Input from '#lib/components/ui/input/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import BackupIcon from '@lucide/svelte/icons/database-backup';
 	import LoaderIcon from '@lucide/svelte/icons/loader-circle';
@@ -244,19 +245,21 @@
 					<div class="grid gap-1">
 						<label class="text-sm font-medium leading-none" for="backup-target"
 							>{t('projects.db_backup.destination')}</label>
-						<select
+						<SearchableDropdown
 							id="backup-target"
-							class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
-							bind:value={targetInput}
-							disabled={saving}>
-							<option value=""
-								>{isCloud
-									? t('projects.db_backup.destination_none')
-									: t('projects.db_backup.destination_default')}</option>
-							{#each targets as target}
-								<option value={target.id}>{target.name}</option>
-							{/each}
-						</select>
+							label={t('projects.db_backup.destination')}
+							items={[
+								{
+									value: '',
+									label: isCloud
+										? t('projects.db_backup.destination_none')
+										: t('projects.db_backup.destination_default'),
+								},
+								...targets.map((target) => ({ value: target.id, label: target.name })),
+							]}
+							bind:selectedValue={targetInput}
+							disabled={saving}
+							triggerClass="w-full min-w-0" />
 						<p class="text-xs text-muted-foreground">
 							{isCloud
 								? t('projects.db_backup.destination_hint_cloud')

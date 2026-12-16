@@ -4,7 +4,7 @@
 	import { Badge, badgeVariants } from '#lib/components/ui/badge/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import * as Select from '#lib/components/ui/select/index.js';
+	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { AnimatedTabs } from '#lib/components/custom/animated-tabs/index.js';
@@ -85,10 +85,6 @@
 	let targetMode = $state<'server' | 'group'>('server');
 	let groupId = $state('');
 	let groups = $state<ServerGroupSummary[]>([]);
-	const groupTriggerLabel = $derived(
-		groups.find((group) => group.id === groupId)?.name ??
-			t('projects.application_form.choose_group'),
-	);
 	const selectedGroup = $derived(groups.find((group) => group.id === groupId) ?? null);
 	let saving = $state(false);
 	let wasOpen = $state(false);
@@ -866,15 +862,12 @@
 									{t('projects.application_form.no_ready_servers')}
 								</p>{/if}
 						{:else}
-							<Select.Root type="single" bind:value={groupId}>
-								<Select.Trigger id="application-server-group" class="w-full"
-									>{groupTriggerLabel}</Select.Trigger>
-								<Select.Content>
-									{#each groups as group (group.id)}
-										<Select.Item value={group.id}>{group.name}</Select.Item>
-									{/each}
-								</Select.Content>
-							</Select.Root>
+							<SearchableDropdown
+								id="application-server-group"
+								items={groups.map((group) => ({ value: group.id, label: group.name }))}
+								bind:selectedValue={groupId}
+								label={t('projects.application_form.choose_group')}
+								triggerClass="w-full min-w-0" />
 							{#if selectedGroup}<p class="text-xs text-muted-foreground">
 									{t('projects.application_form.server_group_hint', {
 										count: selectedGroup.member_count,

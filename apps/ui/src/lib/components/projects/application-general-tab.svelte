@@ -2,6 +2,7 @@
 	import { allowedHere } from '#lib/state/permissions.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
 	import GitProviderIcon from '#lib/components/custom/git-provider-icon.svelte';
@@ -1070,11 +1071,11 @@
 				</div>
 				<div class="grid gap-2">
 					<Label for="restart-policy">{t('projects.application_general.restart_policy')}</Label>
-					<select
+					<NativeSelect.Root
 						id="restart-policy"
 						bind:value={restartPolicy}
 						disabled={busy}
-						class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50">
+						class="w-full">
 						<option value="unless-stopped"
 							>{t('projects.application_general.restart_policy_unless_stopped')}</option>
 						<option value="always"
@@ -1082,7 +1083,7 @@
 						<option value="on-failure"
 							>{t('projects.application_general.restart_policy_on_failure')}</option>
 						<option value="no">{t('projects.application_general.restart_policy_no')}</option>
-					</select>
+					</NativeSelect.Root>
 					<p class="text-xs text-muted-foreground">
 						{t('projects.application_general.restart_policy_hint')}
 					</p>

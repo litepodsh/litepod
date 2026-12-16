@@ -1,4 +1,4 @@
-import Root from './checkbox.svelte';
+import Root from '../../custom/soft-checkbox.svelte';
 export {
 	Root,
 	//

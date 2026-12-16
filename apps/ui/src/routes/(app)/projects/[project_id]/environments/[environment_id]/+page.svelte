@@ -74,7 +74,9 @@
 	import ServerMark from '#lib/components/servers/server-mark.svelte';
 	import ServerGroupMark from '#lib/components/server-groups/server-group-mark.svelte';
 	import NetworkIcon from '@lucide/svelte/icons/network';
-	import ListIcon from '@lucide/svelte/icons/list';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { readCanvasView, saveCanvasView } from '#lib/state/project-view.js';
 	import SettingsIcon from '@lucide/svelte/icons/settings-2';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
@@ -125,7 +127,7 @@
 		void detail?.project.icon_url;
 		projectIconFailed = false;
 	});
-	let view = $state<'canvas' | 'list'>('canvas');
+	let canvasView = $derived(readCanvasView(projectId));
 	let deployments = $state.raw<Record<string, DeploymentDto>>({});
 	let consumers = $state.raw<Record<string, LinkedApplicationDto[]>>({});
 	let overviewLoading = $state(false);
@@ -143,7 +145,10 @@
 	// Fuzzy filter over the environment's applications (see `createApplicationSearch`).
 	let appQuery = $state('');
 	const searchApplications = $derived(createApplicationSearch(environment?.applications ?? []));
-	const visibleApplications = $derived(searchApplications(appQuery));
+	const matches = $derived(searchApplications(appQuery));
+	const regularApplications = $derived(matches.filter((app) => !isDatabaseResource(app)));
+	const databaseApplications = $derived(matches.filter(isDatabaseResource));
+	const visibleApplications = $derived([...regularApplications, ...databaseApplications]);
 	// A query belongs to the environment it was typed in. The page swaps in a fresh
 	// `environment` object on every reload, so compare ids, not objects.
 	let queryEnvironmentId: string | undefined;
@@ -168,6 +173,12 @@
 		return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 	}
 
+	// Column count of the card grid (`sm:grid-cols-2 xl:grid-cols-3`).
+	function gridCols() {
+		if (window.matchMedia('(min-width: 1280px)').matches) return 3;
+		if (window.matchMedia('(min-width: 640px)').matches) return 2;
+		return 1;
+	}
 
 	function markCursor(id: string) {
 		const idx = visibleApplications.findIndex((application) => application.id === id);
@@ -233,10 +244,15 @@
 		return () => window.removeEventListener('keyup', onKeyUp);
 	});
 
-	// While multi-select is on: arrow keys extend the selection through the list from
+	// While multi-select is on: arrow keys extend the selection across the grid from
 	// the last-touched card (like Shift + arrows in a file manager); Esc leaves the mode.
 	$effect(() => {
-		const directions: Record<string, number> = { ArrowDown: 1, ArrowUp: -1 };
+		const DIRS: Record<string, (cols: number) => number> = {
+			ArrowRight: () => 1,
+			ArrowLeft: () => -1,
+			ArrowDown: (cols) => cols,
+			ArrowUp: (cols) => -cols,
+		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (!selectMode) return;
 			// Esc leaves multi-select (unless a dialog is open — let it close that first).
@@ -244,7 +260,7 @@
 				if (!document.querySelector('[role="dialog"][data-state="open"]')) selectMode = false;
 				return;
 			}
-			if (!(event.key in directions) || typingInField()) return;
+			if (!(event.key in DIRS) || typingInField()) return;
 			const apps = visibleApplications;
 			if (apps.length === 0 || selectedIds.size === 0) return;
 			let from = cursorIndex;
@@ -252,7 +268,7 @@
 				from = apps.reduce((last, app, i) => (selectedIds.has(app.id) ? i : last), -1);
 			}
 			if (from < 0) return;
-			const next = Math.min(apps.length - 1, Math.max(0, from + directions[event.key]));
+			const next = Math.min(apps.length - 1, Math.max(0, from + DIRS[event.key](gridCols())));
 			if (next === from) return;
 			event.preventDefault();
 			setSelected(apps[next].id, true);
@@ -278,7 +294,7 @@
 				clear(); // another key = a real shortcut (Ctrl+C/A/…), not a hold
 				return;
 			}
-			if (view !== 'list' || selectMode || holdTimer || typingInField()) return;
+			if (canvasView || selectMode || holdTimer || typingInField()) return;
 			if (!environment || environment.applications.length === 0) return;
 			holdTimer = setTimeout(() => {
 				holdTimer = null;
@@ -346,14 +362,15 @@
 		return `${environmentApplicationsHref(projectId, environment?.name ?? '')}/${encodeURIComponent(id)}`;
 	}
 
-	function changeView(next: typeof view) {
-		view = next;
+	function changeView(checked: boolean) {
+		canvasView = checked;
+		saveCanvasView(projectId, checked);
 		selectMode = false;
 	}
 
 	$effect(() => {
 		const org = organizationId;
-		if (view !== 'list' || !org || sparklines) return;
+		if (canvasView || !org || sparklines) return;
 		let active = true;
 		getRequestSparklines(org).then(
 			(result) => { if (active) sparklines = result; },
@@ -1113,15 +1130,16 @@
 		{/if}
 
 		<div class="flex flex-wrap items-center justify-between gap-x-3 border-b">
-			<div role="group" aria-label={t('projects.environment.resource_views')} class="flex gap-4">
-				<button type="button" aria-pressed={view === 'canvas'} onclick={() => changeView('canvas')}
-					class="flex h-9 items-center gap-2 border-b border-transparent text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground">
+			<div role="group" aria-label={t('projects.environment.resource_views')}
+				class="flex h-10 items-center gap-3 text-sm font-medium">
+				<span class="flex items-center gap-2" class:text-muted-foreground={canvasView}>
+					<LayoutGridIcon class="size-4" />{t('projects.environment.cards')}
+				</span>
+				<Switch size="sm" checked={canvasView} onCheckedChange={changeView}
+					aria-label={t('projects.environment.canvas')} />
+				<span class="flex items-center gap-2" class:text-muted-foreground={!canvasView}>
 					<NetworkIcon class="size-4" />{t('projects.environment.canvas')}
-				</button>
-				<button type="button" aria-pressed={view === 'list'} onclick={() => changeView('list')}
-					class="flex h-9 items-center gap-2 border-b border-transparent text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground">
-					<ListIcon class="size-4" />{t('projects.environment.resources')}
-				</button>
+				</span>
 			</div>
 			{#if currentEnvironment.applications.length}
 				<Button variant="ghost" size="icon-sm" title={t('projects.application_general.refresh')}
@@ -1147,7 +1165,7 @@
 					{/if}
 				</div>
 			</div>
-		{:else if view === 'canvas'}
+		{:else if canvasView}
 			{#if overviewLoaded}
 				<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
 					<span class="inline-flex items-center gap-2">
@@ -1229,69 +1247,132 @@
 					{t('projects.environment.no_applications_match', { query: appQuery.trim() })}
 				</p>
 			{:else}
-				<ul class="divide-y rounded-lg border bg-card">
-					{#each visibleApplications as application, index (application.id)}
-						{@const selected = selectMode && selectedIds.has(application.id)}
-						{@const requests = sparklines?.applications[application.id] ?? []}
-						{@const hovered = hoveredRequests?.id === application.id ? hoveredRequests.index : null}
-						<li data-app-index={index} class={`flex min-w-0 items-center gap-3 px-3 py-2.5 first:rounded-t-lg last:rounded-b-lg sm:px-4 ${selected ? 'bg-primary/5' : ''}`}
-							onpointerenter={(event) => paintEnter(event, application.id)}>
-							{#if selectMode}
-								<SoftCheckbox checked={selected}
-									onCheckedChange={() => toggleSelected(application.id)}
-									aria-label={t('projects.environment.select_application_named', { name: application.name })} />
-							{/if}
-							<span class="shrink-0 text-muted-foreground">{@render resourceIcon(application)}</span>
+				{#snippet applicationCard(application: ApplicationDto, appIndex: number)}
+					{@const selected = selectMode && selectedIds.has(application.id)}
+					<article
+						data-app-index={appIndex}
+						class="lp-lifted group relative overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/8 transition-[background-color,box-shadow] hover:bg-accent/30 hover:ring-primary/40"
+						class:ring-2={selected}
+						class:ring-inset={selected}
+						class:ring-primary={selected}>
+						<a
+							class="absolute inset-0 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+							class:pointer-events-none={selectMode}
+							href={applicationHref(application.id)}
+							aria-label={t('projects.environment.open_application_aria', {
+								name: application.name,
+							})}
+							tabindex={selectMode ? -1 : 0}></a>
+						{#if selectMode}
+							<button
+								type="button"
+								class="absolute inset-0 z-10 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								aria-pressed={selectedIds.has(application.id)}
+								aria-label={t('projects.environment.select_application_named', {
+									name: application.name,
+								})}
+								onclick={() => toggleSelected(application.id)}
+								onmouseenter={(event) => paintEnter(event, application.id)}></button>
+							<div class="absolute right-3 top-3 z-20 rounded-md bg-card/80 backdrop-blur-sm">
+								<SoftCheckbox
+									checked={selectedIds.has(application.id)}
+									onCheckedChange={(value) => setSelected(application.id, value === true)}
+									aria-label={t('projects.environment.select_application_named', {
+										name: application.name,
+									})} />
+							</div>
+						{/if}
+						<div class="flex items-start gap-3 p-4">
+							<div class="bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg">
+								{@render resourceIcon(application)}
+							</div>
 							<div class="min-w-0 flex-1">
-								<div class="flex items-center gap-2">
-									<a class="truncate rounded-sm text-sm font-medium hover:underline focus-visible:outline-ring"
-										href={applicationHref(application.id)} title={application.name}>{application.name}</a>
+								<div class="flex min-w-0 items-center gap-2">
+									<h3 class="truncate font-semibold">{application.name}</h3>
 									{#if application.preview_number}
-										<span class={`hidden rounded px-1.5 text-xs sm:inline ${toneClass('warn')}`}>
-											{t('projects.previews.badge', { number: application.preview_number })}
-										</span>
+										<span
+											class={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClass('warn')}`}
+											>{t('projects.previews.badge', { number: application.preview_number })}</span>
 									{/if}
 									{#if templateUpdates[application.id]}
-										<span class={`hidden rounded px-1.5 text-xs md:inline ${toneClass('info')}`}
-											title={t('projects.catalog_update.title', { version: templateUpdates[application.id] })}>
-											{t('projects.catalog_update.badge')}
-										</span>
+										<span
+											class={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClass('info')}`}
+											title={t('projects.catalog_update.title', {
+												version: templateUpdates[application.id],
+											})}>{t('projects.catalog_update.badge')}</span>
 									{/if}
 								</div>
-								<p class="truncate text-xs text-muted-foreground" title={application.description || undefined}>
-									{@render resourceType(application)}
-									{#if application.description} · {application.description}{/if}
+								<p class="mt-1 line-clamp-2 min-h-10 text-sm text-muted-foreground">
+									{application.description || t('projects.projects.no_description')}
 								</p>
 							</div>
-							{#if application.server || application.server_group}
-								<div class="hidden min-w-0 w-32 lg:block">
-									{#if application.server}
-										<ServerMark server={application.server} />
-									{:else if application.server_group}
-										<ServerGroupMark group={application.server_group} />
+						</div>
+						{#if sparklines}
+							{@const requests = sparklines.applications[application.id] ?? []}
+							{@const hovered =
+								hoveredRequests?.id === application.id ? hoveredRequests.index : null}
+							<!-- relative: lift above the card's stretched link so the chart gets hover -->
+							<div class="relative flex flex-col gap-1.5 px-4 pb-3">
+								<CellChart
+									values={requests}
+									cols={48}
+									rows={6}
+									tone="muted"
+									onhover={(index) =>
+										(hoveredRequests = index === null ? null : { id: application.id, index })}
+									ariaLabel={t('projects.environment.requests_24h')} />
+								<span class="flex items-center justify-between text-[11px] text-muted-foreground">
+									{#if hovered !== null}
+										<span class="font-mono">{sparklineTime(sparklines, i18n.locale)(hovered)}</span>
+										<b class="font-mono font-medium text-foreground tabular-nums"
+											>{t('analytics.panel.requests_count', { count: requests[hovered] ?? 0 })}</b>
+									{:else}
+										{t('projects.environment.requests_24h')}
+										<span class="tabular-nums"
+											>{compactNumber(
+												requests.reduce((a, b) => a + b, 0),
+												i18n.locale,
+											)}</span>
 									{/if}
-								</div>
+								</span>
+							</div>
+						{/if}
+						<div class="lp-groove-t flex items-center justify-between gap-2 px-4 py-3">
+							<div class="flex min-w-0 items-center gap-2">
+								{#if application.server}
+									<ServerMark server={application.server} />
+								{:else if application.server_group}
+									<ServerGroupMark group={application.server_group} />
+								{/if}
+								{@render resourceStatus(application)}
+							</div>
+							{#if !selectMode}
+								<div class="relative">{@render resourceMenu(application)}</div>
 							{/if}
-							{#if sparklines}
-								<div class="hidden w-28 shrink-0 flex-col gap-1 xl:flex">
-									<CellChart values={requests} cols={48} rows={6} tone="muted"
-										onhover={(idx) => (hoveredRequests = idx === null ? null : { id: application.id, index: idx })}
-										ariaLabel={t('projects.environment.requests_24h')} />
-									<span class="truncate text-right text-xs text-muted-foreground tabular-nums"
-										title={t('projects.environment.requests_24h')}>
-										{#if hovered !== null}
-											{sparklineTime(sparklines, i18n.locale)(hovered)} · {requests[hovered] ?? 0}
-										{:else}
-											{t('analytics.panel.requests_count', { count: compactNumber(requests.reduce((a, b) => a + b, 0), i18n.locale) })}
-										{/if}
-									</span>
-								</div>
-							{/if}
-							<div class="max-w-[30%] sm:w-24">{@render resourceStatus(application)}</div>
-							{#if !selectMode}{@render resourceMenu(application)}{/if}
-						</li>
-					{/each}
-				</ul>
+						</div>
+					</article>
+				{/snippet}
+
+				{#if regularApplications.length > 0}
+					<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+						{#each regularApplications as application, appIndex (application.id)}
+							{@render applicationCard(application, appIndex)}
+						{/each}
+					</div>
+				{/if}
+				{#if databaseApplications.length > 0}
+					<div class="mt-8 flex items-center gap-2">
+						<DatabaseIcon class="size-4" />
+						<h2 class="text-sm font-semibold tracking-tight">
+							{t('projects.environment.databases')}
+						</h2>
+					</div>
+					<div class="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+						{#each databaseApplications as application, appIndex (application.id)}
+							{@render applicationCard(application, regularApplications.length + appIndex)}
+						{/each}
+					</div>
+				{/if}
 			{/if}
 		{/if}
 	{/if}

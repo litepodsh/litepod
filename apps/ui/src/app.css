@@ -227,6 +227,38 @@
 	--radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* The inset rim stays visible while the accent fades under the thumb or mark. */
+@utility lp-choice {
+	@apply relative shrink-0 cursor-pointer outline-none focus-visible:ring-3 focus-visible:ring-ring/40 aria-invalid:ring-3 aria-invalid:ring-destructive/30 disabled:cursor-not-allowed disabled:opacity-50;
+	background: color-mix(in oklch, var(--lp-ink) 12%, var(--lp-deep));
+
+	&::before,
+	&::after {
+		content: '';
+		position: absolute;
+		border-radius: inherit;
+	}
+
+	&::before {
+		inset: 0;
+		background: var(--primary);
+		opacity: 0;
+		transition: opacity 180ms var(--lp-ease);
+	}
+
+	&:is([data-state='checked'], [data-state='indeterminate'])::before {
+		opacity: 1;
+	}
+
+	&::after {
+		inset: 0;
+		box-shadow:
+			inset 0 0 0 1px color-mix(in oklch, var(--lp-ink) 22%, transparent),
+			inset 0 2px 3px rgb(0 0 0 / 0.14),
+			0 1px 0 var(--lp-bevel);
+	}
+}
+
 /* Soft relief, one lamp overhead. Declared with `@utility` rather than as plain
    classes so they land in Tailwind's utilities layer: unlayered CSS outranks
    every layer, which would let these silently clobber `ring-*` and `shadow-*`
@@ -377,7 +409,7 @@
    space before it) avoids false positives from arbitrary selectors such as
    `[&_svg:not([class*='size-'])]:size-4` inside the button variants.
    Switches stay round too: a squircle track turns boxy and no longer matches
-   the round thumb or the soft switch's clip-path fill. */
+   the round thumb. */
 @layer base {
 	@supports (corner-shape: squircle) {
 		*,
@@ -390,22 +422,19 @@
 			[class*='rounded-full'][class^='size-'],
 			[class*='rounded-full'][class*=' size-'],
 			[class*='rounded-[50%]'],
-			[data-slot^='switch'],
-			[data-slot^='soft-switch']
+			[data-slot^='switch']
 		),
 		:is(
 			[class*='rounded-full'][class^='size-'],
 			[class*='rounded-full'][class*=' size-'],
 			[class*='rounded-[50%]'],
-			[data-slot^='switch'],
-			[data-slot^='soft-switch']
+			[data-slot^='switch']
 		)::before,
 		:is(
 			[class*='rounded-full'][class^='size-'],
 			[class*='rounded-full'][class*=' size-'],
 			[class*='rounded-[50%]'],
-			[data-slot^='switch'],
-			[data-slot^='soft-switch']
+			[data-slot^='switch']
 		)::after {
 			corner-shape: round;
 		}
