@@ -50,7 +50,26 @@
     -webkit-mask-image: linear-gradient(#000 var(--play, 62vh), transparent calc(var(--play, 62vh) + 9rem));
     mask-image: linear-gradient(#000 var(--play, 62vh), transparent calc(var(--play, 62vh) + 9rem));
   }
-  .board canvas { position: relative; }
+  .board canvas { position: relative; z-index: 1; }
+  /* A soft halo that breathes behind the play area. The canvas sits above it. */
+  .board::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: calc(var(--play, 60vh) / 2);
+    width: min(100%, 84rem);
+    height: calc(var(--play, 60vh) * 1.3);
+    margin-left: calc(min(100%, 84rem) / -2);
+    transform: translateY(-50%);
+    background: radial-gradient(closest-side, color-mix(in oklab, var(--accent) 9%, transparent), color-mix(in oklab, var(--accent) 4%, transparent) 50%, transparent);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .board::after { animation: breathe 7s ease-in-out infinite alternate; }
+  }
+  @keyframes breathe {
+    from { opacity: .55; transform: translateY(-50%) scale(.95); }
+    to { opacity: 1; transform: translateY(-50%) scale(1.05); }
+  }
   .hud {
     position: fixed;
     inset: 0 0 auto 0;
@@ -234,6 +253,28 @@
       ctx.fillRect(px + GAP - grow, py + GAP - grow, SIZE - GAP + grow * 2, SIZE - GAP + grow * 2);
     }
   }
+  // A soft round halo, stamped from one pre-rendered sprite per color. Takes pixels.
+  const halos = new Map();
+  function glow(px, py, radius, color, alpha) {
+    if (!halos.has(color)) {
+      const sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 128;
+      const g = sprite.getContext('2d');
+      const fade = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      // Many small steps of a smooth curve, so no ring shows where two stops meet.
+      for (let i = 0; i <= 16; i++) fade.addColorStop(i / 16, `rgba(0,0,0,${(1 - i / 16) ** 2.4})`);
+      g.fillStyle = fade;
+      g.fillRect(0, 0, 128, 128);
+      g.globalCompositeOperation = 'source-in';
+      g.fillStyle = color;
+      g.fillRect(0, 0, 128, 128);
+      halos.set(color, sprite);
+    }
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(halos.get(color), px - radius, py - radius, radius * 2, radius * 2);
+  }
+  // The same halo around the middle of a `span` x `span` piece, `radius` in small squares.
+  const glowAt = (x, y, radius, color, alpha, span = 1) => glow((x + span / 2) * U, (y + span / 2) * U, radius * SIZE, color, alpha);
   function dot(x, y, color, alpha, size) {
     ctx.globalAlpha = alpha;
     ctx.fillStyle = color;
@@ -346,6 +387,8 @@
         else body.pop();
       },
       draw(time, hidden) {
+        foods.forEach((f, i) => glowAt(f.x, f.y, 6, colors.accent, 0.32 + 0.14 * Math.sin(time / 220 + i)));
+        if (bonus) glowAt(bonus.x, bonus.y, 9, colors.accent, 0.4, 2);
         foods.forEach((f, i) => cell(f.x, f.y, colors.accent, 0.7 + 0.3 * Math.sin(time / 220 + i)));
         // The bonus blinks in its last three seconds.
         if (bonus && (bonus.until - performance.now() > 3000 || Math.floor(time / 120) % 2)) logo(bonus.x, bonus.y, 1, 2);
@@ -354,6 +397,7 @@
           for (let i = 0; i < s.size; i++) for (let j = 0; j < s.size; j++) cell(s.x + i, s.y + j, colors.accent, s.life * 0.5, (1 - s.life) * 6);
         }
         if (hidden) return;
+        glowAt(body[0][0], body[0][1], 8, colors.accent, playing ? 0.42 : 0.3);
         body.forEach(([x, y], i) => {
           cell(x, y, i === 0 ? colors.accent : colors.ink, (playing ? 1 : 0.55) * (1 - (i / body.length) * 0.6));
         });
@@ -476,6 +520,8 @@
     return {
       name: 'chomp',
       unit: 2,
+      // Rows left free above the maze for the score and the keys.
+      top: 2,
       keys: 'arrows',
       accepts: (a) => a in DIRS,
       interval: () => (playing ? 120 : 150),
@@ -517,6 +563,7 @@
           if (open[key(x, y)]) ctx.fillRect(x * U, y * U, U + GAP, U + GAP);
         }
         for (const k of dots) dot(k % cols, Math.floor(k / cols), colors.ink, 0.3, 4);
+        for (const k of pods) glowAt(k % cols, Math.floor(k / cols), 6, colors.accent, 0.34 + 0.12 * Math.sin(time / 200));
         for (const k of pods) logo(k % cols, Math.floor(k / cols), 0.7 + 0.3 * Math.sin(time / 200));
         // Scared blocks turn blue and flash white when the logo is about to wear off;
         // eaten ones are just a pair of eyes on their way home.
@@ -525,7 +572,10 @@
           if (c.eyes) {
             dot(c.x - 0.2, c.y - 0.1, colors.ink, 0.9, 4);
             dot(c.x + 0.2, c.y - 0.1, colors.ink, 0.9, 4);
-          } else if (c.scared) cell(c.x, c.y, flash ? colors.ink : SCARED, 0.9);
+          } else if (c.scared) {
+            glowAt(c.x, c.y, 6, SCARED, 0.4);
+            cell(c.x, c.y, flash ? colors.ink : SCARED, 0.9);
+          }
           else cell(c.x, c.y, colors.ink, 0.85);
         }
         // The points of an eaten block float up where it was.
@@ -540,6 +590,7 @@
         }
         // Like the arcade, you vanish while the game holds on the points.
         if (hidden || freeze) return;
+        glowAt(me[0], me[1], power ? 11 : 8, colors.accent, power ? 0.55 : 0.4);
         // While a logo is active you are the logo.
         if (power) logo(me[0], me[1], 1);
         else cell(me[0], me[1], colors.accent, 0.75 + 0.25 * Math.sin(time / 120));
@@ -551,7 +602,7 @@
   const runner = (() => {
     const ARC = [1, 2, 3, 4, 4, 4, 4, 3, 2, 1];
     const X = 4;
-    let air, wantJump, blocks, gap, passed;
+    let air, wantJump, blocks, gap, passed, trail;
     const groundRow = () => Math.max(6, Math.floor(rows * 0.8));
     const lift = (a) => (a < 0 ? 0 : ARC[a]);
     const hits = (a, list) => {
@@ -585,6 +636,7 @@
         blocks = [];
         gap = 8;
         passed = 0;
+        trail = [];
       },
       input() { wantJump = true; },
       step() {
@@ -593,6 +645,8 @@
         if (wantJump && air < 0) air = 0;
         else if (air >= 0 && ++air >= ARC.length) air = -1;
         wantJump = false;
+        trail.unshift(lift(air));
+        trail.length = Math.min(trail.length, X);
         blocks.forEach((b) => b.x--);
         blocks = blocks.filter((b) => {
           if (b.x + b.w === X) { passed++; score(); }
@@ -609,11 +663,16 @@
         const g = groundRow();
         for (let x = 0; x < cols; x++) cell(x, g, colors.ink, 0.14);
         for (const b of blocks) {
-          for (let i = 0; i < b.w; i++) for (let j = 0; j < b.h; j++) cell(b.x + i, g - 1 - j, colors.ink, 0.8);
+          for (let i = 0; i < b.w; i++) for (let j = 0; j < b.h; j++) cell(b.x + i, g - 1 - j, colors.ink, 0.5 + (0.4 * (j + 1)) / b.h);
         }
         if (hidden) return;
         const e = lift(air);
-        for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) cell(X + i, g - 1 - e - j, colors.accent, playing ? 1 : 0.7);
+        // Where the pod has just been, fading out behind it.
+        trail.forEach((up, i) => {
+          for (let j = 0; j < 2; j++) cell(X - 1 - i, g - 1 - up - j, colors.accent, 0.34 * (1 - i / X) ** 1.6);
+        });
+        glowAt(X, g - 2 - e, 10, colors.accent, playing ? 0.5 : 0.4, 2);
+        logo(X, g - 2 - e, 1, 2);
       },
     };
   })();
@@ -661,7 +720,7 @@
     board.style.setProperty('--play', `${play}px`);
     // Snake also roams the faded band, down to where the grid turns black (+9rem, as in the CSS mask).
     const fade = game.name === 'snake' ? 9 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0;
-    const next = [Math.floor(width / U), Math.floor((play + fade) / U)];
+    const next = [Math.floor(width / U), Math.floor((play + fade) / U) - (game.top || 0)];
     // A phone's toolbar resizes the page while scrolling; a game in progress survives that.
     if (next[0] !== cols || next[1] !== rows) {
       [cols, rows] = next;
@@ -671,7 +730,10 @@
   }
   function draw(time) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(0, (game.top || 0) * U);
     game.draw(time, dead > 0 && dead % 2 === 0);
+    ctx.restore();
     ctx.globalAlpha = 1;
   }
   function loop(time) {

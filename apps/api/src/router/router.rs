@@ -1735,7 +1735,12 @@ pub(crate) async fn ui_fallback(req: Request<Body>) -> impl IntoResponse {
         if is_static_asset_path(&path) {
             StatusCode::NOT_FOUND.into_response()
         } else {
-            spa_shell_handler().await.into_response()
+            let mut shell = spa_shell_handler().await.into_response();
+            // The panel draws this one as an error page, so the status matches it.
+            if path == "/teapot" && shell.status() == StatusCode::OK {
+                *shell.status_mut() = StatusCode::IM_A_TEAPOT;
+            }
+            shell
         }
     } else {
         let mut res = res.into_response();
@@ -1954,6 +1959,27 @@ mod tests {
                 "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
                 "{uri}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_teapot_page_answers_418() {
+        // `spa_shell_handler` reads the built shell; without one there is nothing to serve.
+        let ui_dir = std::env::var("UI_DIST_PATH").unwrap_or_else(|_| "./ui".to_string());
+        let built = std::path::Path::new(&ui_dir).join("404.html").is_file();
+        for (uri, with_ui) in [
+            ("/teapot", StatusCode::IM_A_TEAPOT),
+            ("/login", StatusCode::OK),
+        ] {
+            let response = ui_fallback(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .into_response();
+            let expected = if built {
+                with_ui
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            assert_eq!(response.status(), expected, "{uri}");
         }
     }
 

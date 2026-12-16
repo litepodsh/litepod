@@ -66,10 +66,13 @@ error = "Something went wrong"
 error_lede = "The panel could not complete the request. Try again in a few seconds; if it keeps happening, check the server logs."
 eyebrow_error = "Panel error"
 eyebrow_not_found = "Not found"
+eyebrow_teapot = "Not a coffee maker"
 go_home = "Go home"
 not_found_lede = "This address does not exist or is no longer available. Check the link or go back home."
 page_not_found = "Page not found"
 retry = "Retry"
+teapot = "I'm a teapot"
+teapot_lede = "You wanted a response, and this is it: this server is a teapot and refuses to brew coffee."
 time = "time"
 
 [register]
