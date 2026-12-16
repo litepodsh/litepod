@@ -71,6 +71,7 @@ fn audit(state: &SharedState, org: &OrgScope, action: &str, target: &str) {
     let user = org.user.clone();
     let action = action.to_string();
     let target = target.to_string();
+    let context = crate::security::middleware::request_context::current();
     tokio::spawn(async move {
         audit_log::record(
             &state,
@@ -81,7 +82,7 @@ fn audit(state: &SharedState, org: &OrgScope, action: &str, target: &str) {
             Some(&target),
             Some(&target),
             None,
-            None,
+            context.as_ref(),
             None,
             None,
         )

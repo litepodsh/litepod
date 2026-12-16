@@ -3,9 +3,14 @@
 	import Bot from '@lucide/svelte/icons/bot';
 	import ClaudeIcon from './claude-icon.svelte';
 	import CodexIcon from './codex-icon.svelte';
+	import CopilotIcon from './copilot-icon.svelte';
+	import CursorIcon from './cursor-icon.svelte';
+	import GeminiCliIcon from './gemini-cli-icon.svelte';
 	import HermesIcon from './hermes-icon.svelte';
 	import OpenaiIcon from './openai-icon.svelte';
 	import OpenclawIcon from './openclaw-icon.svelte';
+	import OpencodeIcon from './opencode-icon.svelte';
+	import WindsurfIcon from './windsurf-icon.svelte';
 
 	let { agent, class: className = 'size-4' }: { agent: string | null; class?: string } = $props();
 
@@ -14,6 +19,11 @@
 		claude: ClaudeIcon,
 		chatgpt: OpenaiIcon,
 		codex: CodexIcon,
+		cursor: CursorIcon,
+		copilot: CopilotIcon,
+		gemini: GeminiCliIcon,
+		opencode: OpencodeIcon,
+		windsurf: WindsurfIcon,
 		hermes: HermesIcon,
 		openclaw: OpenclawIcon,
 	};

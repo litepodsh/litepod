@@ -1,0 +1,238 @@
+[application]
+created = "Creó una aplicación"
+deleted = "Eliminó una aplicación"
+deployed = "Desplegó una aplicación"
+move_failed = "No se pudo mover una aplicación a otro servidor"
+move_started = "Empezó a mover una aplicación a otro servidor"
+moved = "Movió una aplicación a otro servidor"
+previews_updated = "Actualizó los despliegues de vista previa"
+source_download_link_created = "Creó un enlace para descargar el código de una aplicación"
+source_updated = "Actualizó el código de una aplicación"
+updated = "Actualizó una aplicación"
+
+[assignment]
+created = "Asignó un rol"
+deleted = "Quitó un rol asignado"
+
+[assistant]
+action_expired = "Venció un cambio propuesto"
+action_failed = "Falló un cambio propuesto"
+action_proposed = "Propuso un cambio"
+action_rejected = "Rechazó un cambio propuesto"
+
+[assistant_connection]
+created = "Agregó un proveedor del asistente"
+deleted = "Eliminó un proveedor del asistente"
+refreshed = "Volvió a comprobar un proveedor del asistente"
+updated = "Actualizó un proveedor del asistente"
+
+[assistant_web_search]
+created = "Configuró la búsqueda web del asistente"
+deleted = "Eliminó la búsqueda web del asistente"
+disabled = "Desactivó la búsqueda web del asistente"
+enabled = "Activó la búsqueda web del asistente"
+
+[auth]
+login = "Inició sesión"
+logout = "Cerró sesión"
+
+[backup]
+s3_target_created = "Agregó un almacenamiento de copias"
+s3_target_deleted = "Eliminó un almacenamiento de copias"
+s3_target_updated = "Actualizó un almacenamiento de copias"
+
+[caddy]
+orphans_pruned = "Depuró rutas huérfanas"
+route_created = "Agregó una ruta del proxy"
+route_deleted = "Eliminó una ruta del proxy"
+route_updated = "Actualizó una ruta del proxy"
+routes_reconciled = "Reconcilió las rutas del proxy"
+
+[catalog_update]
+applied = "Aplicó una actualización de plantilla"
+
+[clickhouse]
+created = "Creó una base de datos ClickHouse"
+password_rotated = "Cambió la contraseña de ClickHouse"
+
+[compose]
+updated = "Actualizó un archivo compose"
+
+[container]
+file_created = "Creó un archivo en un contenedor"
+file_downloaded = "Descargó un archivo de un contenedor"
+file_updated = "Editó un archivo en un contenedor"
+file_uploaded = "Subió un archivo a un contenedor"
+restarted = "Reinició un contenedor"
+started = "Inició un contenedor"
+stopped = "Detuvo un contenedor"
+
+[deployment]
+canceled = "Canceló un despliegue"
+rolled_back = "Revirtió un despliegue"
+started = "Inició una aplicación"
+stopped = "Detuvo una aplicación"
+triggered = "Desplegó una aplicación"
+
+[domain]
+created = "Agregó un dominio"
+deleted = "Eliminó un dominio"
+updated = "Actualizó un dominio"
+
+[dragonflydb]
+created = "Creó una base de datos DragonflyDB"
+
+[environment]
+created = "Creó un entorno"
+deleted = "Eliminó un entorno"
+updated = "Actualizó un entorno"
+
+[environment_variables]
+updated = "Actualizó las variables de entorno"
+
+[error_page]
+updated = "Actualizó una página de error"
+
+[git_provider]
+created = "Agregó un proveedor Git"
+deleted = "Eliminó un proveedor Git"
+updated = "Actualizó un proveedor Git"
+
+[github_app]
+install_started = "Empezó a instalar la GitHub App"
+manifest_started = "Empezó a configurar la GitHub App"
+
+[group]
+created = "Creó un grupo"
+deleted = "Eliminó un grupo"
+members_changed = "Cambió los miembros de un grupo"
+updated = "Actualizó un grupo"
+
+[infrastructure]
+restarted = "Reinició la infraestructura"
+
+[keydb]
+created = "Creó una base de datos KeyDB"
+
+[maintenance]
+disabled = "Desactivó el modo de mantenimiento"
+enabled = "Activó el modo de mantenimiento"
+page_updated = "Actualizó una página de mantenimiento"
+site_removed = "Eliminó un sitio de mantenimiento"
+site_uploaded = "Subió un sitio de mantenimiento"
+
+[mariadb]
+created = "Creó una base de datos MariaDB"
+
+[mcp]
+connected = "Conectó un cliente MCP"
+
+[member]
+removed = "Eliminó a un miembro"
+role_changed = "Cambió el rol de un miembro"
+
+[mongodb]
+created = "Creó una base de datos MongoDB"
+password_rotated = "Cambió la contraseña root de MongoDB"
+
+[network]
+attached = "Conectó un recurso a una red"
+detached = "Desconectó un recurso de una red"
+
+[notification]
+provider_created = "Creó un proveedor de notificaciones"
+provider_deleted = "Eliminó un proveedor de notificaciones"
+provider_tested = "Probó un proveedor de notificaciones"
+provider_updated = "Actualizó un proveedor de notificaciones"
+
+[organization]
+two_factor_requirement_changed = "Cambió el requisito de doble factor"
+updated = "Actualizó la configuración de la organización"
+
+[podman]
+build_cache_pruned = "Limpió la caché de compilación"
+image_pulled = "Descargó una imagen"
+network_created = "Creó una red de Podman"
+resource_deleted = "Eliminó un recurso de Podman"
+resources_pruned = "Limpió recursos de Podman sin uso"
+volume_created = "Creó un volumen de Podman"
+
+[postgres]
+created = "Creó una base de datos PostgreSQL"
+password_rotated = "Cambió la contraseña de una base de datos"
+
+[preview]
+created = "Creó una vista previa"
+deleted = "Eliminó una vista previa"
+
+[project]
+created = "Creó un proyecto"
+deleted = "Eliminó un proyecto"
+exported = "Exportó un proyecto"
+imported = "Importó un proyecto"
+updated = "Actualizó un proyecto"
+
+[registry_credential]
+deleted = "Eliminó una credencial de registro de imágenes"
+saved = "Guardó una credencial de registro de imágenes"
+
+[role]
+created = "Creó un rol"
+deleted = "Eliminó un rol"
+updated = "Actualizó un rol"
+
+[scheduled_task]
+created = "Creó una tarea programada"
+deleted = "Eliminó una tarea programada"
+tested = "Probó una tarea programada"
+updated = "Actualizó una tarea programada"
+
+[scim]
+group_created = "Creó un grupo por SCIM"
+group_deleted = "Eliminó un grupo por SCIM"
+group_patched = "Actualizó un grupo por SCIM"
+user_deprovisioned = "Dio de baja a un usuario por SCIM"
+user_patched = "Actualizó un usuario por SCIM"
+user_provisioned = "Dio de alta a un usuario por SCIM"
+user_replaced = "Reemplazó los datos de un usuario por SCIM"
+
+[server]
+connection_failed = "No se pudo conectar a un servidor"
+connection_verified = "Verificó la conexión con un servidor"
+created = "Agregó un servidor"
+deleted = "Eliminó un servidor"
+hardened = "Reforzó la seguridad de un servidor"
+host_key_confirmed = "Confirmó la clave de host de un servidor"
+podman_restarted = "Reinició Podman en un servidor"
+renamed = "Cambió el nombre de un servidor"
+repair_started = "Empezó a reparar un servidor"
+restarted = "Reinició un servidor"
+setup_started = "Empezó a configurar un servidor"
+terminal_opened = "Abrió una terminal en un servidor"
+vulnerability_scan_disabled = "Desactivó el análisis de vulnerabilidades de un servidor"
+vulnerability_scan_enabled = "Activó el análisis de vulnerabilidades de un servidor"
+
+[server_group]
+created = "Creó un grupo de servidores"
+deleted = "Eliminó un grupo de servidores"
+
+[sqlserver]
+created = "Creó una base de datos SQL Server"
+
+[sso]
+connection_created = "Agregó una conexión SSO"
+connection_deleted = "Eliminó una conexión SSO"
+connection_updated = "Actualizó una conexión SSO"
+domain_added = "Agregó un dominio de SSO"
+domain_assigned = "Asignó un dominio de SSO"
+domain_removed = "Eliminó un dominio de SSO"
+domain_verified = "Verificó un dominio de SSO"
+enforcement_changed = "Cambió si el SSO es obligatorio"
+group_mappings_changed = "Cambió la asignación de grupos de SSO"
+scim_disabled = "Desactivó SCIM"
+scim_token_rotated = "Cambió el token de SCIM"
+
+[volume]
+created = "Montó un volumen"
+deleted = "Eliminó un volumen"
+file_updated = "Editó un archivo en un volumen"

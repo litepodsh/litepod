@@ -2,9 +2,9 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::dtos::audit_log::{AuditLogDto, AuditLogFilters};
-use crate::mcp::agent::agent_for;
+use crate::mcp::agent::{agent_for, name_words};
 use crate::security::middleware::auth::AuthUser;
-use crate::security::middleware::request_context::RequestContext;
+use crate::security::middleware::request_context::{self, RequestContext};
 use crate::state::state::SharedState;
 
 /// Coarse-grained outcome — `None` means "unknown" and shows up distinctly in
@@ -40,8 +40,10 @@ impl AuditOutcome {
 ///
 /// `RequestContext` carries the IP, user agent and request id captured by
 /// `request_context_middleware` so audit rows can answer "where did this
-/// delete come from". Pass `&RequestContext::synthetic()` from a background
-/// job or CLI seed — recording nothing is better than inventing an IP.
+/// delete come from". `None` reads the current request, which a spawned task
+/// no longer has: capture `request_context::current()` before spawning. Pass
+/// `&RequestContext::synthetic()` when the request is not the actor's own —
+/// recording nothing is better than blaming them for someone else's IP.
 ///
 /// Never fails the caller's real operation: logging errors are the caller's
 /// to swallow (`.await.ok()`) or warn on, not to propagate.
@@ -95,11 +97,14 @@ pub async fn record(
     if enabled.unwrap_or(0) == 0 {
         return Ok(());
     }
-    // `None` for the request context = background work (reconcile, prune,
-    // webhook delivery) where there is no live HTTP request. Synthesize a row
+    // No current request either = background work (reconcile, prune, webhook
+    // delivery) where there is no live HTTP request. Synthesize a row
     // id so the column is non-null and the log entry can still be referenced;
     // leave IP and user-agent `NULL` since we genuinely don't have them.
-    let context = context.cloned().unwrap_or_else(RequestContext::synthetic);
+    let context = context
+        .cloned()
+        .or_else(request_context::current)
+        .unwrap_or_else(RequestContext::synthetic);
     let ip_str = context.source_ip.map(|ip| ip.to_string());
     sqlx::query(
         "INSERT INTO audit_logs (id, organization_id, actor_user_id, action, target_type, target_id, target_name, metadata, actor_token_id, actor_token_name, source_ip, user_agent, request_id, outcome, error_message) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
@@ -125,6 +130,12 @@ pub async fn record(
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+/// `mcp_client` in SQL, for filtering before the page is cut. Keep the two alike.
+const MCP_CLIENT_SQL: &str = "CASE WHEN json_valid(a.metadata) AND json_extract(a.metadata, '$.source') = 'mcp' \
+     THEN COALESCE(json_extract(a.metadata, '$.proposed_via'), \
+                   CASE a.action WHEN 'mcp.connected' THEN a.target_name END, \
+                   a.actor_token_name) END";
 
 /// The MCP client an entry names: the one that proposed the change, else the
 /// token that made it, else the client a person just connected.
@@ -188,10 +199,17 @@ pub async fn list_for_organization(
     before: Option<&str>,
     filters: &AuditLogFilters<'_>,
 ) -> Result<Vec<AuditLogDto>, String> {
+    // An agent nobody knows matches nothing, like any other unknown filter value.
+    let words = match filters.agent.map(name_words) {
+        Some(None) => return Ok(Vec::new()),
+        Some(Some(words)) => Some(words),
+        None => None,
+    };
+    let json = |words: &Vec<&str>| serde_json::to_string(words).expect("strings serialize");
     let conn = crate::git::repositories::db::get_conn(state).await;
     // Build the query with `1=1` predicates plus optional `AND`s so the
     // branch logic lives in SQL bind parameters, not in string concatenation.
-    let rows = sqlx::query(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT a.id, a.action, a.target_type, a.target_id, a.target_name, a.metadata, \
                 a.actor_user_id, u.email, u.name, a.actor_token_id, a.actor_token_name, \
                 a.source_ip, a.user_agent, a.request_id, a.outcome, a.error_message, a.created_at \
@@ -206,9 +224,14 @@ pub async fn list_for_organization(
            AND (?7 IS NULL OR a.outcome = ?7) \
            AND (?8 IS NULL OR a.created_at >= ?8) \
            AND (?9 IS NULL OR a.created_at <= ?9) \
+           AND (?11 IS NULL OR ({MCP_CLIENT_SQL} IS NOT NULL \
+                AND (json_array_length(?11) = 0 OR EXISTS ( \
+                     SELECT 1 FROM json_each(?11) w WHERE instr(lower({MCP_CLIENT_SQL}), w.value))) \
+                AND NOT EXISTS ( \
+                     SELECT 1 FROM json_each(?12) w WHERE instr(lower({MCP_CLIENT_SQL}), w.value)))) \
          ORDER BY a.id DESC \
          LIMIT ?10",
-    )
+    )))
     .bind(organization_id)
     .bind(before)
     .bind(filters.action)
@@ -219,6 +242,8 @@ pub async fn list_for_organization(
     .bind(filters.from)
     .bind(filters.to)
     .bind(limit)
+    .bind(words.as_ref().map(|(has, _)| json(has)))
+    .bind(words.as_ref().map(|(_, lacks)| json(lacks)))
     .fetch_all(&conn)
     .await
     .map_err(|e| e.to_string())?;
@@ -407,6 +432,13 @@ mod tests {
             ),
             (&person, "mcp.connected", r#"{"source":"mcp"}"#),
             (&token, "project.updated", r#"{"source":"assistant"}"#),
+            (
+                &person,
+                "application.created",
+                r#"{"source":"mcp","proposed_via":"laptop"}"#,
+            ),
+            // Metadata is free text in old rows; the filter must not choke on it.
+            (&person, "auth.login", "not json"),
         ];
         for (actor, action, metadata) in rows {
             record(
@@ -446,6 +478,66 @@ mod tests {
             (Some("OpenClaw MCP"), Some("openclaw"))
         );
         assert_eq!(agent("project.updated"), (None, None));
+
+        for (agent, expected) in [
+            ("codex", vec!["deployment.started"]),
+            ("hermes", vec!["domain.created"]),
+            ("openclaw", vec!["mcp.connected"]),
+            ("other", vec!["application.created"]),
+            ("claude", vec![]),
+            ("nobody", vec![]),
+        ] {
+            let filters = AuditLogFilters {
+                agent: Some(agent),
+                ..Default::default()
+            };
+            let found = list_for_organization(&state, "organization-a", 10, None, &filters)
+                .await
+                .unwrap();
+            let actions: Vec<&str> = found.iter().map(|entry| entry.action.as_str()).collect();
+            assert_eq!(actions, expected, "{agent}");
+        }
+        cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn an_entry_carries_the_callers_address_without_being_handed_it() {
+        use axum::{Router, body::Body, extract::ConnectInfo, http::Request, routing::get};
+        use tower::ServiceExt;
+
+        let (state, path) = test_state_for(false).await;
+        enable_audit_logs(&state).await;
+        let inner = state.clone();
+        let app = Router::new()
+            .route(
+                "/",
+                get(move || async move {
+                    audit(&inner, &auth_user("editor"), "project.updated").await;
+                }),
+            )
+            .layer(axum::middleware::from_fn(
+                request_context::request_context_middleware,
+            ));
+        let mut request = Request::get("/")
+            .header("user-agent", "codex/0.177")
+            .body(Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(
+            "203.0.113.7:4000".parse::<std::net::SocketAddr>().unwrap(),
+        ));
+        app.oneshot(request).await.unwrap();
+
+        let entries = list_for_organization(
+            &state,
+            "organization-a",
+            10,
+            None,
+            &AuditLogFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(entries[0].source_ip.as_deref(), Some("203.0.113.7"));
+        assert_eq!(entries[0].user_agent.as_deref(), Some("codex/0.177"));
         cleanup_database(&path);
     }
 }

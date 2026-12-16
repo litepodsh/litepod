@@ -57,6 +57,8 @@ pub struct AuditLogFilters<'a> {
     pub target_id: Option<&'a str>,
     pub actor_user_id: Option<&'a str>,
     pub outcome: Option<&'a str>,
+    /// A known agent's name, or `other` for any other MCP client.
+    pub agent: Option<&'a str>,
     pub from: Option<&'a str>,
     pub to: Option<&'a str>,
 }

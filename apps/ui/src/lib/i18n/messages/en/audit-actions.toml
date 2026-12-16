@@ -1,0 +1,238 @@
+[application]
+created = "Created an application"
+deleted = "Deleted an application"
+deployed = "Deployed an application"
+move_failed = "Could not move an application to another server"
+move_started = "Started moving an application to another server"
+moved = "Moved an application to another server"
+previews_updated = "Updated preview deployments"
+source_download_link_created = "Created a download link for an application source"
+source_updated = "Updated an application's source"
+updated = "Updated an application"
+
+[assignment]
+created = "Assigned a role"
+deleted = "Removed a role assignment"
+
+[assistant]
+action_expired = "A proposed change expired"
+action_failed = "A proposed change failed"
+action_proposed = "Proposed a change"
+action_rejected = "Rejected a proposed change"
+
+[assistant_connection]
+created = "Added an assistant provider"
+deleted = "Removed an assistant provider"
+refreshed = "Refreshed an assistant provider"
+updated = "Updated an assistant provider"
+
+[assistant_web_search]
+created = "Set up the assistant's web search"
+deleted = "Removed the assistant's web search"
+disabled = "Turned off the assistant's web search"
+enabled = "Turned on the assistant's web search"
+
+[auth]
+login = "Signed in"
+logout = "Signed out"
+
+[backup]
+s3_target_created = "Added a backup storage"
+s3_target_deleted = "Removed a backup storage"
+s3_target_updated = "Updated a backup storage"
+
+[caddy]
+orphans_pruned = "Pruned orphaned routes"
+route_created = "Added a proxy route"
+route_deleted = "Deleted a proxy route"
+route_updated = "Updated a proxy route"
+routes_reconciled = "Reconciled proxy routes"
+
+[catalog_update]
+applied = "Applied a template update"
+
+[clickhouse]
+created = "Created a ClickHouse database"
+password_rotated = "Rotated a ClickHouse password"
+
+[compose]
+updated = "Updated a compose file"
+
+[container]
+file_created = "Created a file in a container"
+file_downloaded = "Downloaded a file from a container"
+file_updated = "Edited a file in a container"
+file_uploaded = "Uploaded a file to a container"
+restarted = "Restarted a container"
+started = "Started a container"
+stopped = "Stopped a container"
+
+[deployment]
+canceled = "Canceled a deployment"
+rolled_back = "Rolled back a deployment"
+started = "Started an application"
+stopped = "Stopped an application"
+triggered = "Deployed an application"
+
+[domain]
+created = "Added a domain"
+deleted = "Removed a domain"
+updated = "Updated a domain"
+
+[dragonflydb]
+created = "Created a DragonflyDB database"
+
+[environment]
+created = "Created an environment"
+deleted = "Deleted an environment"
+updated = "Updated an environment"
+
+[environment_variables]
+updated = "Updated environment variables"
+
+[error_page]
+updated = "Updated an error page"
+
+[git_provider]
+created = "Added a git provider"
+deleted = "Removed a git provider"
+updated = "Updated a git provider"
+
+[github_app]
+install_started = "Started GitHub App installation"
+manifest_started = "Started GitHub App setup"
+
+[group]
+created = "Created a group"
+deleted = "Deleted a group"
+members_changed = "Changed a group's members"
+updated = "Updated a group"
+
+[infrastructure]
+restarted = "Restarted the infrastructure"
+
+[keydb]
+created = "Created a KeyDB database"
+
+[maintenance]
+disabled = "Turned off maintenance mode"
+enabled = "Turned on maintenance mode"
+page_updated = "Updated a maintenance page"
+site_removed = "Removed a maintenance site"
+site_uploaded = "Uploaded a maintenance site"
+
+[mariadb]
+created = "Created a MariaDB database"
+
+[mcp]
+connected = "Connected an MCP client"
+
+[member]
+removed = "Removed a member"
+role_changed = "Changed a member's role"
+
+[mongodb]
+created = "Created a MongoDB database"
+password_rotated = "Rotated a MongoDB root password"
+
+[network]
+attached = "Attached a resource to a network"
+detached = "Detached a resource from a network"
+
+[notification]
+provider_created = "Created a notification provider"
+provider_deleted = "Deleted a notification provider"
+provider_tested = "Tested a notification provider"
+provider_updated = "Updated a notification provider"
+
+[organization]
+two_factor_requirement_changed = "Changed the two-factor requirement"
+updated = "Updated organization settings"
+
+[podman]
+build_cache_pruned = "Pruned the build cache"
+image_pulled = "Pulled an image"
+network_created = "Created a Podman network"
+resource_deleted = "Deleted a Podman resource"
+resources_pruned = "Pruned unused Podman resources"
+volume_created = "Created a Podman volume"
+
+[postgres]
+created = "Created a PostgreSQL database"
+password_rotated = "Rotated a database password"
+
+[preview]
+created = "Created a preview"
+deleted = "Deleted a preview"
+
+[project]
+created = "Created a project"
+deleted = "Deleted a project"
+exported = "Exported a project"
+imported = "Imported a project"
+updated = "Updated a project"
+
+[registry_credential]
+deleted = "Deleted a registry credential"
+saved = "Saved a registry credential"
+
+[role]
+created = "Created a role"
+deleted = "Deleted a role"
+updated = "Updated a role"
+
+[scheduled_task]
+created = "Created a scheduled task"
+deleted = "Deleted a scheduled task"
+tested = "Tested a scheduled task"
+updated = "Updated a scheduled task"
+
+[scim]
+group_created = "Created a group through SCIM"
+group_deleted = "Deleted a group through SCIM"
+group_patched = "Updated a group through SCIM"
+user_deprovisioned = "Deprovisioned a user through SCIM"
+user_patched = "Updated a user through SCIM"
+user_provisioned = "Provisioned a user through SCIM"
+user_replaced = "Replaced a user's details through SCIM"
+
+[server]
+connection_failed = "Could not connect to a server"
+connection_verified = "Verified the connection to a server"
+created = "Added a server"
+deleted = "Removed a server"
+hardened = "Hardened a server"
+host_key_confirmed = "Confirmed a server's host key"
+podman_restarted = "Restarted Podman on a server"
+renamed = "Renamed a server"
+repair_started = "Started repairing a server"
+restarted = "Restarted a server"
+setup_started = "Started setting up a server"
+terminal_opened = "Opened a terminal on a server"
+vulnerability_scan_disabled = "Turned off vulnerability scanning on a server"
+vulnerability_scan_enabled = "Turned on vulnerability scanning on a server"
+
+[server_group]
+created = "Created a server group"
+deleted = "Deleted a server group"
+
+[sqlserver]
+created = "Created a SQL Server database"
+
+[sso]
+connection_created = "Added an SSO connection"
+connection_deleted = "Deleted an SSO connection"
+connection_updated = "Updated an SSO connection"
+domain_added = "Added an SSO domain"
+domain_assigned = "Assigned an SSO domain"
+domain_removed = "Removed an SSO domain"
+domain_verified = "Verified an SSO domain"
+enforcement_changed = "Changed whether SSO is required"
+group_mappings_changed = "Changed the SSO group mappings"
+scim_disabled = "Turned off SCIM"
+scim_token_rotated = "Rotated the SCIM token"
+
+[volume]
+created = "Mounted a volume"
+deleted = "Removed a volume"
+file_updated = "Edited a file in a volume"

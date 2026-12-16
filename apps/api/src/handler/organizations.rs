@@ -320,6 +320,7 @@ pub struct ListAuditLogsQuery {
     pub target_id: Option<String>,
     pub actor_user_id: Option<String>,
     pub outcome: Option<String>,
+    pub agent: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
 }
@@ -341,6 +342,7 @@ pub async fn list_audit_logs_handler(
         target_id: q.target_id.as_deref(),
         actor_user_id: q.actor_user_id.as_deref(),
         outcome: q.outcome.as_deref(),
+        agent: q.agent.as_deref(),
         from: q.from.as_deref(),
         to: q.to.as_deref(),
     };
@@ -365,7 +367,14 @@ pub struct ExportAuditLogsQuery {
     pub to: Option<String>,
 }
 
+/// Quotes a field, and keeps a spreadsheet from running it as a formula: an MCP
+/// client names itself and a user agent is whatever the caller sends.
 fn csv_field(value: &str) -> String {
+    let value = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        &format!("'{value}")
+    } else {
+        value
+    };
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
@@ -392,11 +401,11 @@ pub async fn export_audit_logs_handler(
     .await
     .map_err(AppError::DatabaseError)?;
     let mut csv = String::from(
-        "created_at,actor_email,actor_name,action,target_type,target_id,metadata,id\n",
+        "created_at,actor_email,actor_name,action,target_type,target_id,metadata,id,mcp_client,source_ip,user_agent\n",
     );
     for entry in &logs {
         csv.push_str(&format!(
-            "{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{}\n",
             csv_field(&entry.created_at),
             csv_field(entry.actor_email.as_deref().unwrap_or("")),
             csv_field(entry.actor_name.as_deref().unwrap_or("")),
@@ -405,6 +414,9 @@ pub async fn export_audit_logs_handler(
             csv_field(entry.target_id.as_deref().unwrap_or("")),
             csv_field(entry.metadata.as_deref().unwrap_or("")),
             csv_field(&entry.id),
+            csv_field(entry.mcp_client.as_deref().unwrap_or("")),
+            csv_field(entry.source_ip.as_deref().unwrap_or("")),
+            csv_field(entry.user_agent.as_deref().unwrap_or("")),
         ));
     }
     Ok((
@@ -514,4 +526,16 @@ pub async fn serve_icon_handler(
         );
     }
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::csv_field;
+
+    #[test]
+    fn a_csv_field_is_quoted_and_never_a_formula() {
+        assert_eq!(csv_field("Claude Code"), "Claude Code");
+        assert_eq!(csv_field("a,\"b\""), "\"a,\"\"b\"\"\"");
+        assert_eq!(csv_field("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
+    }
 }

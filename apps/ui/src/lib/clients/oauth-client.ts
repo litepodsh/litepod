@@ -2,7 +2,7 @@ import { api } from './base-client';
 
 export type ConsentInfo = {
 	client_name: string;
-	/** Detected agent: claude | chatgpt | codex | hermes | openclaw | other. */
+	/** Detected agent, e.g. `claude` or `codex`; `other` when unknown. See `agent-icon.svelte`. */
 	agent: string;
 	organization: { id: string; name: string };
 	redirect_host: string;
