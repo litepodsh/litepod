@@ -168,6 +168,13 @@ same installation user to repair them.
 
 ## Preparing a remote application server
 
+For Direct SSH and Reverse SSH, the **SSH management key type** defaults to
+Ed25519. You can also choose ECDSA P-256, ML-DSA-44 + Ed25519, or ML-DSA-87 +
+P-384 when the OpenSSH client running inside Litepod supports them. The remote
+account must accept the selected type. Litepod tests a new login before setup
+and stops if authentication fails. This choice leaves existing keys, the host
+fingerprint and the separate reverse tunnel key unchanged.
+
 For **Direct SSH**, remote servers must be directly reachable by SSH from the litepod host, running
 Debian, Ubuntu, Fedora, or Arch Linux. Use a dedicated unprivileged deployment user for rootless
 Podman. Add the key litepod generates in **Servers** to that user's
@@ -200,9 +207,14 @@ the server is healthy but a relay cannot be recreated.
 ### Reverse SSH for self-hosted Litepod
 
 After updating Litepod, a sysadmin can open **System → Instance → General →
-Reverse SSH**, enter the DNS name or IPv4 address of the Litepod host and
+Reverse SSH**, check the DNS name or IPv4 address of the Litepod host (it is
+filled in with the address you opened the panel at) and the receiver port, then
 enable the receiver. Use a direct DNS record without an HTTP-only proxy.
-Allow inbound TCP 2222 at the Litepod host and provider firewall. On Podman,
+The port is 7022 by default; receivers saved before it was configurable keep
+2222. Pick another one if something on the host already publishes it, such as
+Forgejo or Gitea SSH. The host and port can only change while no reverse SSH
+server is registered, because their tunnels dial that address.
+Allow inbound TCP on that port at the Litepod host and provider firewall. On Podman,
 Litepod starts a private, unprivileged gateway container to publish that port
 independently of API updates. Native installations listen directly.
 
@@ -215,7 +227,7 @@ precedence and persists across updates on both channels.
    Relay** for public apps or **Private Only** for internal workloads.
 2. On the remote Linux server, use the selected SSH account with passwordless
    sudo. It needs Bash, systemd, OpenSSH listening on 127.0.0.1:22 and outbound
-   TCP 2222. Run the copied script within ten minutes. Keep it private. If it
+   TCP to the receiver port. Run the copied script within ten minutes. Keep it private. If it
    expires before pairing, generate a new one in the wizard.
 3. Test the connection, compare the fingerprint with the one printed on the
    remote server, confirm it and continue setup. No inbound firewall rule is
@@ -234,7 +246,7 @@ unit with `sudo systemctl disable --now litepod-tunnel-<server-id>.service`,
 remove its file from `/etc/systemd/system/`, run `sudo systemctl daemon-reload`,
 and remove the corresponding `~/.ssh/litepod-<server-id>` directory and **only**
 the matching management key from `authorized_keys`. After removing all reverse SSH servers,
-disable the receiver in **System → Instance → General** and close TCP 2222.
+disable the receiver in **System → Instance → General** and close the receiver port.
 
 ## Lost your sysadmin password?
 

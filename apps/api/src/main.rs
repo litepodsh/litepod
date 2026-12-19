@@ -57,8 +57,14 @@ fn main() {
     // any reconciler when the only thing the operator needs is a single
     // SQL update against the database. See `cli::run`.
     let argv: Vec<String> = std::env::args().collect();
-    if let [_, command, api] = argv.as_slice() && command == "ssh-gateway" {
-        return crate::servers::ssh_gateway::run(api.clone()).expect("Reverse SSH gateway failed");
+    if let [_, command, api, rest @ ..] = argv.as_slice()
+        && command == "ssh-gateway"
+        && rest.len() <= 1
+    {
+        // Gateways created before the port was configurable pass no port.
+        let port = rest.first().map_or(Ok(2222), |p| p.parse()).expect("Invalid gateway port");
+        return crate::servers::ssh_gateway::run(api.clone(), port)
+            .expect("Reverse SSH gateway failed");
     }
     if argv.len() > 1 {
         std::process::exit(cli::run(argv));

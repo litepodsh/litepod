@@ -596,6 +596,7 @@
 	{organizationId}
 	cloudMode={isCloud}
 	reverseAvailable={runtime?.reverse_ssh ?? false}
+	reversePort={runtime?.reverse_ssh_port ?? null}
 	{isSysadmin}
 	resume={wizardResume}
 	resumeStep={wizardStep}

@@ -5,7 +5,6 @@
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import { useSidebar } from '#lib/components/ui/sidebar/index.js';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import BadgeCheckIcon from '@lucide/svelte/icons/badge-check';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -40,9 +39,10 @@
 </script>
 
 {#snippet avatar(size: string)}
-	<Avatar.Root class="{size} rounded-full">
+	<!-- Squircle by mask so Safari and Firefox get it too; the circular hairline would show through. -->
+	<Avatar.Root class="{size} lp-squircle after:hidden">
 		<Avatar.Image src={avatarUrl(user.name)} alt={`${user.name}'s avatar`} />
-		<Avatar.Fallback class="rounded-full text-[11px]">{initials(user.name)}</Avatar.Fallback>
+		<Avatar.Fallback class="rounded-none text-[11px]">{initials(user.name)}</Avatar.Fallback>
 	</Avatar.Root>
 {/snippet}
 
@@ -87,29 +87,34 @@
 				align="end"
 				sideOffset={8}>
 				<DropdownMenu.Label class="p-0 font-normal">
-					<div class="flex items-center gap-2 px-1 py-1.5 text-start text-sm">
-						{@render avatar('size-8')}
-						<div class="grid flex-1 leading-tight">
-							<span class="flex items-center gap-1.5">
-								<span class="truncate font-medium">{user.name}</span>
-								<Badge
-									variant={user.is_sysadmin ? 'default' : 'secondary'}
-									class="h-2.5 shrink-0 px-1 py-0 text-[8px] leading-none">
-									{user.is_sysadmin ? 'Sysadmin' : 'Member'}
-								</Badge>
-							</span>
+					<div class="flex items-center gap-2.5 px-1.5 pt-1.5 pb-2 text-start">
+						{@render avatar('size-10')}
+						<div class="grid min-w-0 flex-1 gap-0.5 leading-tight">
+							<span class="truncate text-sm font-medium">{user.name}</span>
 							<span class="truncate text-xs text-muted-foreground">{user.email}</span>
-							{#if systemVersion}
-								<span
-									class="flex items-center gap-1 truncate font-mono text-[10px] text-muted-foreground"
-									title={cloudVersionLabel(systemVersion.version, systemVersion.is_cloud)}>
-									{systemVersion.version}
-									{#if systemVersion.is_cloud}<CloudIcon
-											class="size-3"
-											aria-label="Cloud edition" />{/if}
-								</span>
-							{/if}
 						</div>
+					</div>
+					<div class="flex items-center gap-2 px-1.5 pb-1.5">
+						<span
+							class={cn(
+								'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium',
+								user.is_sysadmin
+									? 'border-foreground/15 bg-foreground/5 text-foreground'
+									: 'border-border text-muted-foreground',
+							)}>
+							{#if user.is_sysadmin}<ShieldIcon class="size-3" aria-hidden="true" />{/if}
+							{user.is_sysadmin ? t('menu.user_menu.role_sysadmin') : t('menu.user_menu.role_member')}
+						</span>
+						{#if systemVersion}
+							<span
+								class="ms-auto flex min-w-0 items-center gap-1 truncate font-mono text-[10px] text-muted-foreground"
+								title={cloudVersionLabel(systemVersion.version, systemVersion.is_cloud)}>
+								{systemVersion.version}
+								{#if systemVersion.is_cloud}<CloudIcon
+										class="size-3 shrink-0"
+										aria-label="Cloud edition" />{/if}
+							</span>
+						{/if}
 					</div>
 				</DropdownMenu.Label>
 				<DropdownMenu.Separator />

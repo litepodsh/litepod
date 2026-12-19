@@ -305,6 +305,8 @@ pub async fn restart_infrastructure_handler(
 #[derive(Deserialize)]
 pub struct ReverseSshRequest {
     host: String,
+    /// Keeps the saved port when omitted.
+    port: Option<u16>,
 }
 
 pub async fn get_reverse_ssh_handler(
@@ -314,8 +316,10 @@ pub async fn get_reverse_ssh_handler(
     if !user.is_sysadmin || state.is_cloud {
         return Err(AppError::InsufficientPermissions);
     }
+    let (host, port) = crate::servers::reverse_ssh::settings(&state).await?;
     Ok(ok(json!({
-        "host": crate::servers::reverse_ssh::settings(&state).await?,
+        "host": host,
+        "port": port,
         "enabled": crate::servers::reverse_ssh::enabled(),
     })))
 }
@@ -329,13 +333,21 @@ pub async fn update_reverse_ssh_handler(
         return Err(AppError::InsufficientPermissions);
     }
     let host = request.host.trim();
-    crate::servers::reverse_ssh::configure(&state, host, true).await?;
+    let port = match request.port {
+        Some(port) => port,
+        None => crate::servers::reverse_ssh::settings(&state).await?.1,
+    };
+    crate::servers::reverse_ssh::configure(&state, host, port, true).await?;
     let _ = crate::security::security_events::record(
         &state,
         None,
         &user,
         "settings.reverse_ssh_updated",
-        Some(host),
+        Some(&if host.is_empty() {
+            String::new()
+        } else {
+            format!("{host}:{port}")
+        }),
     )
     .await;
     get_reverse_ssh_handler(State(state), Extension(user)).await

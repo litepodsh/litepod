@@ -73,6 +73,7 @@ pub fn runtime_response(
 ) -> RuntimeResponse {
     RuntimeResponse {
         reverse_ssh: crate::servers::reverse_ssh::enabled(),
+        reverse_ssh_port: crate::servers::reverse_ssh::port(),
         server_time: now.to_rfc3339(),
         started_at: started_at.to_rfc3339(),
         utc_offset_seconds: now.offset().local_minus_utc(),

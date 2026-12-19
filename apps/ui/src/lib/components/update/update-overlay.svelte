@@ -2,6 +2,7 @@
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { updateState } from '#lib/state/update.svelte.js';
 	import { createArt, UPDATE_VARIANTS, type UpdateVariant } from './update-art';
+	import { LITEPOD_PILL, LITEPOD_TILE } from '../custom/litepod-shape';
 
 	// Reduced motion freezes each animation on a frame where it reads well.
 	const STILL: Record<UpdateVariant, number> = {
@@ -123,15 +124,8 @@
 		{#if versions}<p>litepod · v{versions.from}</p>{/if}
 		<span class="brand">
 			<svg viewBox="0 0 120 120" aria-hidden="true">
-				<rect x="10" y="10" width="100" height="100" rx="26" fill="var(--lp-accent)" />
-				<rect
-					x="34"
-					y="42"
-					width="52"
-					height="36"
-					rx="18"
-					fill="#fff"
-					transform="rotate(-24 60 60)" />
+				<path d={LITEPOD_TILE} fill="var(--lp-accent)" />
+				<path d={LITEPOD_PILL} fill="#fff" transform="rotate(-24 60 60)" />
 			</svg>
 			Litepod
 		</span>
@@ -219,8 +213,21 @@
 		background-color: var(--lp-cell);
 		background-image:
 			linear-gradient(to right, var(--lp-ground) 1px, transparent 1px),
-			linear-gradient(to bottom, var(--lp-ground) 1px, transparent 1px);
-		background-size: 10px 10px;
+			linear-gradient(to bottom, var(--lp-ground) 1px, transparent 1px),
+			radial-gradient(ellipse 32% 38%, color-mix(in oklab, var(--lp-accent) 18%, transparent), transparent),
+			radial-gradient(ellipse 28% 32%, rgb(250 175 35 / 12%), transparent);
+		background-size: 10px 10px, 10px 10px, 180% 140%, 180% 140%;
+		background-position: 0 0, 0 0, 15% 85%, 85% 45%;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.grid::before {
+			animation: drift 22s ease-in-out infinite alternate;
+		}
+	}
+	@keyframes drift {
+		to {
+			background-position: 0 0, 0 0, 90% 55%, 10% 100%;
+		}
 	}
 	.board {
 		position: fixed;

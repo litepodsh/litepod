@@ -7,12 +7,14 @@
 		value = $bindable(''),
 		inputRef = $bindable(null),
 		recovery = false,
+		emailCode = false,
 		...props
 	}: Pick<
 		ComponentProps<typeof InputOTP.Root>,
 		'inputRef' | 'inputId' | 'value' | 'disabled' | 'aria-describedby'
-	> & { recovery?: boolean } = $props();
+	> & { recovery?: boolean; emailCode?: boolean } = $props();
 
+	const alphanumeric = $derived(recovery || emailCode);
 	const groupSize = $derived(recovery ? 4 : 3);
 </script>
 
@@ -20,16 +22,22 @@
 	{...props}
 	bind:value
 	bind:inputRef
-	name={recovery ? 'recovery-code' : 'totp'}
+	name={recovery ? 'recovery-code' : emailCode ? 'email-code' : 'totp'}
 	autocomplete={recovery ? 'off' : 'one-time-code'}
-	autocapitalize={recovery ? 'characters' : 'off'}
-	inputmode={recovery ? 'text' : 'numeric'}
+	autocapitalize={alphanumeric ? 'characters' : 'off'}
+	inputmode={alphanumeric ? 'text' : 'numeric'}
 	maxlength={groupSize * 2}
-	pattern={recovery ? REGEXP_ONLY_DIGITS_AND_CHARS : REGEXP_ONLY_DIGITS}
-	pasteTransformer={(text) => text.replace(/[\s-]/g, '')}
+	pattern={alphanumeric ? REGEXP_ONLY_DIGITS_AND_CHARS : REGEXP_ONLY_DIGITS}
+	pasteTransformer={(text) =>
+		emailCode
+			? text
+					.toUpperCase()
+					.replace(/[^A-Z0-9]/g, '')
+					.slice(0, 6)
+			: text.replace(/[\s-]/g, '')}
 	class={recovery
 		? 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.25rem,7vw,2.5rem)] uppercase'
-		: 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.5rem,9vw,3rem)]'}>
+		: 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.5rem,9vw,3rem)] uppercase'}>
 	{#snippet children({ cells })}
 		<InputOTP.Group class="min-w-0 gap-1" aria-hidden="true">
 			{#each cells.slice(0, groupSize) as cell}

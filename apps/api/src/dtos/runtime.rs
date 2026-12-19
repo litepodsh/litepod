@@ -4,6 +4,8 @@ use utoipa::ToSchema;
 #[derive(Serialize, ToSchema)]
 pub struct RuntimeResponse {
     pub reverse_ssh: bool,
+    /// Host port of the reverse SSH receiver while it is enabled.
+    pub reverse_ssh_port: Option<u16>,
     /// RFC 3339 timestamp using the API server's local UTC offset.
     pub server_time: String,
     /// RFC 3339 timestamp for the current API process startup time.

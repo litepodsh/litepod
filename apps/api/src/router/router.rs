@@ -412,6 +412,7 @@ pub fn create_router(state: SharedState) -> Router {
         .route("/api/v1/organizations/{organization_id}/registry-credentials", get(servers::list_registry_credentials_handler).post(servers::save_registry_credential_handler))
         .route("/api/v1/organizations/{organization_id}/registry-credentials/{credential_id}", axum::routing::delete(servers::delete_registry_credential_handler))
         .route("/api/v1/organizations/{organization_id}/servers/remote-capacity", get(servers::remote_capacity_handler))
+        .route("/api/v1/organizations/{organization_id}/servers/ssh-key-types", get(servers::ssh_key_types_handler))
         .route("/api/v1/organizations/{organization_id}/servers/available", get(servers::available_handler))
         .route("/api/v1/organizations/{organization_id}/servers/geo", get(servers::geo_handler))
         .route("/api/v1/organizations/{organization_id}/servers/{server_id}", get(servers::get_handler).patch(servers::rename_handler).delete(servers::delete_handler))
@@ -1708,6 +1709,19 @@ fn is_static_asset_path(path: &str) -> bool {
         .is_some_and(|last_segment| last_segment.contains('.'))
 }
 
+const TEAPOT: &str = r#"418 I'm a teapot
+
+           (  )
+            )(
+           __o__
+          /_____\
+  __    .'       '.--.
+  \ \__/           \  )
+   \___             |/
+       \           /
+        '---------'
+"#;
+
 pub(crate) async fn ui_fallback(req: Request<Body>) -> impl IntoResponse {
     let path = req.uri().path().to_string();
     // Caddy terminates TLS and forwards the original scheme. HSTS is only sent
@@ -1726,6 +1740,21 @@ pub(crate) async fn ui_fallback(req: Request<Body>) -> impl IntoResponse {
     }
 
     let ui_dir = std::env::var("UI_DIST_PATH").unwrap_or_else(|_| "./ui".to_string());
+    // Browsers explicitly request HTML. curl and Postman normally send */*.
+    let text_teapot = path == "/teapot"
+        && !req
+            .headers()
+            .get_all(header::ACCEPT)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|item| {
+                item.split(';')
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .eq_ignore_ascii_case("text/html")
+            });
     let res = ServeDir::new(&ui_dir)
         .precompressed_br()
         .precompressed_gzip()
@@ -1735,6 +1764,8 @@ pub(crate) async fn ui_fallback(req: Request<Body>) -> impl IntoResponse {
     let mut res = if res.status() == StatusCode::NOT_FOUND {
         if is_static_asset_path(&path) {
             StatusCode::NOT_FOUND.into_response()
+        } else if text_teapot {
+            (StatusCode::IM_A_TEAPOT, TEAPOT).into_response()
         } else {
             let mut shell = spa_shell_handler().await.into_response();
             // The panel draws this one as an error page, so the status matches it.
@@ -1757,6 +1788,9 @@ pub(crate) async fn ui_fallback(req: Request<Body>) -> impl IntoResponse {
     // No page is ever framed: a hidden iframe over /oauth/consent would turn
     // a click on someone else's site into an approval.
     let headers = res.headers_mut();
+    if path == "/teapot" {
+        headers.append(header::VARY, header::HeaderValue::from_static("Accept"));
+    }
     headers.insert(
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("DENY"),
@@ -1852,7 +1886,7 @@ async fn health_check(State(state): State<SharedState>) -> impl IntoResponse {
 mod tests {
     use axum::{
         body::Body,
-        http::{Request, StatusCode},
+        http::{Request, StatusCode, header},
         response::IntoResponse,
     };
 
@@ -1964,6 +1998,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn teapot_returns_ascii_by_default() {
+        for accept in [None, Some("*/*"), Some("text/plain")] {
+            let mut request = Request::builder().uri("/teapot");
+            if let Some(value) = accept {
+                request = request.header(header::ACCEPT, value);
+            }
+            let response = ui_fallback(request.body(Body::empty()).unwrap())
+                .await
+                .into_response();
+            assert_eq!(response.status(), StatusCode::IM_A_TEAPOT);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/plain; charset=utf-8"
+            );
+            assert_eq!(response.headers()[header::VARY], "Accept");
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(body, super::TEAPOT);
+        }
+    }
+
+    #[tokio::test]
     async fn the_teapot_page_answers_418() {
         // `spa_shell_handler` reads the built shell; without one there is nothing to serve.
         let ui_dir = std::env::var("UI_DIST_PATH").unwrap_or_else(|_| "./ui".to_string());
@@ -1972,9 +2029,21 @@ mod tests {
             ("/teapot", StatusCode::IM_A_TEAPOT),
             ("/login", StatusCode::OK),
         ] {
-            let response = ui_fallback(Request::builder().uri(uri).body(Body::empty()).unwrap())
-                .await
-                .into_response();
+            let response = ui_fallback(
+                Request::builder()
+                    .uri(uri)
+                    .header(header::ACCEPT, "text/html,application/xhtml+xml,*/*;q=0.8")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .into_response();
+            if built {
+                assert_eq!(
+                    response.headers()[header::CONTENT_TYPE],
+                    "text/html; charset=utf-8"
+                );
+            }
             let expected = if built {
                 with_ui
             } else {

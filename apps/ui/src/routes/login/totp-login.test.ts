@@ -29,7 +29,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-async function enterChallenge() {
+async function fillCredentials() {
 	vi.mocked(login).mockResolvedValue({
 		totp_required: true,
 		challenge_token: 'test-challenge',
@@ -39,9 +39,23 @@ async function enterChallenge() {
 	render(LoginPage);
 	await fireEvent.input(screen.getByLabelText('Email'), { target: { value: 'pat@example.com' } });
 	await fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'test-password' } });
+}
+
+async function enterChallenge() {
+	await fillCredentials();
 	await fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
 	return (await screen.findByRole('textbox', { name: 'Authenticator code' })) as HTMLInputElement;
 }
+
+it('keeps the email and masks the password again when returning from verification', async () => {
+	await fillCredentials();
+	await fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+	expect(screen.getByLabelText('Password').getAttribute('type')).toBe('text');
+	await fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Back to sign in' }));
+	expect(screen.getByLabelText('Password').getAttribute('type')).toBe('password');
+	expect(screen.getByDisplayValue('pat@example.com')).toBe(screen.getByLabelText('Email'));
+});
 
 it('offers native autofill and submits a complete code once, with a manual retry', async () => {
 	const input = await enterChallenge();

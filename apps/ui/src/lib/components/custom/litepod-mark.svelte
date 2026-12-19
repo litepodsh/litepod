@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { cn } from '#lib/utils.js';
+	import { LITEPOD_PILL, LITEPOD_TILE } from './litepod-shape';
 
-	// The favicon's geometry (rounded square, pill at -24deg) in currentColor,
+	// The favicon's geometry (squircle tile, pill at -24deg) in currentColor,
 	// with the pill cut out and filled by a halftone that fades to the corner.
 	let { class: className }: { class?: string } = $props();
 	const uid = $props.id();
-	const pill = { x: 34, y: 42, width: 52, height: 36, rx: 18, transform: 'rotate(-24 60 60)' };
+	const pill = { d: LITEPOD_PILL, transform: 'rotate(-24 60 60)' };
 </script>
 
 <svg
@@ -30,12 +31,12 @@
 			<rect width="120" height="120" fill="url(#{uid}-fade)" />
 		</mask>
 		<mask id="{uid}-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
-			<rect x="10" y="10" width="100" height="100" rx="26" fill="#fff" />
-			<rect {...pill} fill="#000" />
+			<path d={LITEPOD_TILE} fill="#fff" />
+			<path {...pill} fill="#000" />
 		</mask>
-		<clipPath id="{uid}-pill"><rect {...pill} /></clipPath>
+		<clipPath id="{uid}-pill"><path {...pill} /></clipPath>
 	</defs>
-	<rect x="10" y="10" width="100" height="100" rx="26" fill="currentColor" mask="url(#{uid}-cut)" />
+	<path d={LITEPOD_TILE} fill="currentColor" mask="url(#{uid}-cut)" />
 	<g class="halftone" clip-path="url(#{uid}-pill)" opacity=".75">
 		<g mask="url(#{uid}-fade-mask)"><rect width="120" height="120" fill="url(#{uid}-ht)" /></g>
 	</g>

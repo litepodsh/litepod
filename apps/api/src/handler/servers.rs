@@ -722,6 +722,12 @@ fn validate_registration_ingress(
     Ok(())
 }
 
+pub async fn ssh_key_types_handler(
+    RequireOrg(_, _): RequireOrg<perm::ServerManage>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(SshExecutor::key_types().await?))
+}
+
 pub async fn create_handler(
     State(state): State<SharedState>,
     Extension(_user): Extension<AuthUser>,
@@ -779,8 +785,8 @@ pub async fn create_handler(
         return Err(AppError::ValidationError("Rootless Podman needs a non-root SSH user. Use an unprivileged user, or choose rootful.".into()));
     }
     let (private_key_encrypted, generated_public_key) = match request.credential {
-        crate::dtos::server::ServerCredentialInput::Generate => {
-            let key = SshExecutor::generate_key().await?;
+        crate::dtos::server::ServerCredentialInput::Generate { key_type } => {
+            let key = SshExecutor::generate_key(&target, key_type).await?;
             (key.private_key_encrypted, Some(key.public_key))
         }
         crate::dtos::server::ServerCredentialInput::Import { private_key } => {

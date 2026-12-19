@@ -409,6 +409,29 @@
 		}
 	}
 
+	// Picking Static only shows the upload; the source switches once there is something to
+	// serve (an upload or a deploy), so a misclick never drops the repository settings.
+	let staticPending = $derived(deployType === 'static' && source.deploy_type !== 'static');
+
+	async function commitStatic() {
+		if (staticPending) await save();
+	}
+
+	async function uploadArtifact(file: File) {
+		const before = deployment.artifact;
+		await onUpload(file);
+		if (deployment.artifact && deployment.artifact !== before) await commitStatic();
+	}
+
+	async function deployNow() {
+		try {
+			await commitStatic();
+		} catch {
+			return;
+		}
+		await onDeploy(cleanBuild);
+	}
+
 	// A project ZIP rarely ships a Dockerfile, so a fresh ZIP source starts on Railpack.
 	function chooseZipSource() {
 		if (!source.source_upload) buildMethod = 'railpack';
@@ -604,7 +627,7 @@
 								: t('projects.application_general.deploy_tip'),
 							icon: RocketIcon,
 							label: deployLabel(containerIsRunning),
-							onclick: () => onDeploy(cleanBuild),
+							onclick: deployNow,
 							disabled: busy || !canDeploy,
 						})}
 						{#if containerStatus?.label === 'Running'}
@@ -881,11 +904,12 @@
 				><ContainerIcon class="size-4" />
 				{t('projects.application_general.registry_image')}</Button>
 		</div>
-		{#if deployType === 'static' && source.deploy_type === 'git'}
-			<div class="mt-4">
-				<Button variant="outline" disabled={busy} onclick={save}
-					>{t('projects.application_general.save_as_static')}</Button>
-			</div>
+		{#if staticPending}
+			<p class="mt-3 text-xs text-muted-foreground">
+				{deployment.artifact
+					? t('projects.application_general.static_pending_with_files')
+					: t('projects.application_general.static_pending')}
+			</p>
 		{/if}
 		{#if deployType === 'static'}
 			<div class="mt-5">
@@ -895,7 +919,7 @@
 					description={t('projects.application_general.artifact_description')}
 					validate={validateArtifactFile}
 					onMultipleFiles={() => toast.error(t('projects.application_general.one_file_at_a_time'))}
-					{onUpload}
+					onUpload={uploadArtifact}
 					onDelete={onRemoveArtifact}
 					downloadUrl={artifactDownloadUrl}
 					currentFile={deployment.artifact
