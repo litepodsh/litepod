@@ -42,6 +42,7 @@
 
 	let { isCloud }: { isCloud: boolean } = $props();
 	let reverseHost = $state('');
+	let reversePort = $state(7022);
 	let reverseEnabled = $state(false);
 	let reverseReady = $state(false);
 	let savingReverse = $state(false);
@@ -50,7 +51,9 @@
 		if (isCloud) return;
 		try {
 			const saved = await getReverseSshSettings();
-			reverseHost = saved.host;
+			// Servers usually reach Litepod at the same address the browser does.
+			reverseHost = saved.host || suggestedReverseHost();
+			reversePort = saved.port;
 			reverseEnabled = saved.enabled;
 			reverseReady = true;
 		} catch (err) {
@@ -58,11 +61,17 @@
 		}
 	});
 
+	function suggestedReverseHost() {
+		const host = window.location.hostname;
+		return host === 'localhost' || host.endsWith('.localhost') || host.includes(':') ? '' : host;
+	}
+
 	async function saveReverse(host: string) {
 		savingReverse = true;
 		try {
-			const saved = await updateReverseSshSettings(host);
-			reverseHost = saved.host;
+			const saved = await updateReverseSshSettings(host, reversePort);
+			reverseHost = saved.host || suggestedReverseHost();
+			reversePort = saved.port;
 			reverseEnabled = saved.enabled;
 			toast.success(t('servers.connect.reverse_saved'));
 		} catch (err) {
@@ -250,22 +259,39 @@
 		<div id="reverse-ssh">
 			<SettingsSection
 				title={t('servers.connect.reverse_ssh')}
-				description={t('servers.connect.reverse_description')}>
+				description={t('servers.connect.reverse_description', { port: reversePort })}>
 				<form
 					class="grid gap-3"
 					onsubmit={(event) => {
 						event.preventDefault();
 						void saveReverse(reverseHost.trim());
 					}}>
-					<Label for="reverse-host">{t('servers.connect.reverse_host')}</Label>
-					<Input
-						id="reverse-host"
-						bind:value={reverseHost}
-						placeholder="panel.example.com"
-						disabled={!reverseReady || savingReverse}
-						required
-						maxlength={253} />
-					<p class="text-xs text-muted-foreground">{t('servers.connect.reverse_firewall')}</p>
+					<div class="grid gap-3 sm:grid-cols-[1fr_8rem]">
+						<div class="grid gap-2">
+							<Label for="reverse-host">{t('servers.connect.reverse_host')}</Label>
+							<Input
+								id="reverse-host"
+								bind:value={reverseHost}
+								placeholder="panel.example.com"
+								disabled={!reverseReady || savingReverse}
+								required
+								maxlength={253} />
+						</div>
+						<div class="grid gap-2">
+							<Label for="reverse-port">{t('servers.connect.reverse_port')}</Label>
+							<Input
+								id="reverse-port"
+								type="number"
+								bind:value={reversePort}
+								min={1024}
+								max={65535}
+								disabled={!reverseReady || savingReverse}
+								required />
+						</div>
+					</div>
+					<p class="text-xs text-muted-foreground">
+						{t('servers.connect.reverse_firewall', { port: reversePort })}
+					</p>
 					<div class="flex justify-end gap-2">
 						{#if reverseEnabled}
 							<Button

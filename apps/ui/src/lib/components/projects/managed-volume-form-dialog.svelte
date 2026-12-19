@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import * as Select from '#lib/components/ui/select/index.js';
+	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -99,10 +99,6 @@
 		if (!name.trim()) name = `${base}-restore`.slice(0, 100);
 	}
 
-	function fileLabel(object: S3TarDto) {
-		return `${object.key} · ${new Date(object.last_modified).toLocaleString()}`;
-	}
-
 	async function submit() {
 		const trimmedName = name.trim();
 		const trimmedPath = mountPath.trim();
@@ -171,16 +167,21 @@
 			{#if source === 's3'}
 				<div class="grid gap-2">
 					<Label for="volume-restore-target">{t('projects.db_backup.destination')}</Label>
-					<select
+					<SearchableDropdown
 						id="volume-restore-target"
-						class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
-						bind:value={targetId}
-						onchange={() => void load(loadS3Files)}>
-						<option value="">{t('projects.db_backup.destination_default')}</option>
-						{#each targets as target (target.id)}
-							<option value={target.id}>{target.name}</option>
-						{/each}
-					</select>
+						label={t('projects.db_backup.destination')}
+						items={[
+							{ value: '', label: t('projects.db_backup.destination_default') },
+							...targets.map((target) => ({ value: target.id, label: target.name })),
+						]}
+						selectedValue={targetId}
+						disabled={loading}
+						onSelect={(next) => {
+							if (next === targetId) return;
+							targetId = next;
+							void load(loadS3Files);
+						}}
+						triggerClass="w-full min-w-0" />
 					<Label>{t('projects.volume.s3_file')}</Label>
 					{#if loading}
 						<p class="text-sm text-muted-foreground">{t('projects.db_backup.loading')}</p>
@@ -189,24 +190,22 @@
 							{t('projects.volume.no_s3_files')}
 						</p>
 					{:else}
-						<Select.Root
-							type="single"
-							value={s3Key}
-							onValueChange={(value) => {
-								s3Key = String(value ?? '');
-								const base = s3Key
+						<SearchableDropdown
+							label={t('projects.volume.choose_s3_file')}
+							items={s3Files.map((file) => ({
+								value: file.key,
+								label: file.key,
+								description: new Date(file.last_modified).toLocaleString(),
+							}))}
+							bind:selectedValue={s3Key}
+							triggerClass="w-full min-w-0"
+							onSelect={(key) => {
+								const base = key
 									.split('/')
 									.pop()
 									?.replace(/\.tar$/, '');
 								if (base) suggestName(base);
-							}}>
-							<Select.Trigger class="w-full truncate" aria-label={t('projects.volume.s3_file')}
-								>{s3Key || t('projects.volume.choose_s3_file')}</Select.Trigger>
-							<Select.Content
-								>{#each s3Files as object (object.key)}<Select.Item
-										value={object.key}
-										label={fileLabel(object)} />{/each}</Select.Content>
-						</Select.Root>
+							}} />
 					{/if}
 				</div>
 			{:else if source === 'upload'}
@@ -240,17 +239,11 @@
 			{#if isCompose}
 				<div class="grid gap-2">
 					<Label>{t('projects.volume.compose_service')}</Label>
-					<Select.Root
-						type="single"
-						value={composeService}
-						onValueChange={(value) => (composeService = String(value ?? ''))}>
-						<Select.Trigger class="w-full" aria-label={t('projects.volume.compose_service')}
-							>{composeService || t('projects.volume.choose_service')}</Select.Trigger>
-						<Select.Content
-							>{#each services as service (service)}<Select.Item
-									value={service}
-									label={service} />{/each}</Select.Content>
-					</Select.Root>
+					<SearchableDropdown
+						label={t('projects.volume.choose_service')}
+						items={services.map((service) => ({ value: service, label: service }))}
+						bind:selectedValue={composeService}
+						triggerClass="w-full min-w-0" />
 				</div>
 			{/if}
 			<Dialog.Footer>

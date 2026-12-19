@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <meta name="litepod-error" content="502">
 <title>App not responding</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect x='10' y='10' width='100' height='100' rx='26' fill='%23B91C1C'/%3E%3Crect x='34' y='42' width='52' height='36' rx='18' fill='%23FFFFFF' transform='rotate(-24 60 60)'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cpath d='M110 66C110 72.03 110.11 78.08 109.68 84.09C109.21 90.76 107.73 98.27 103 103C98.27 107.73 90.76 109.21 84.09 109.68C78.08 110.11 72.03 110 66 110L54 110C47.97 110 41.92 110.11 35.91 109.68C29.24 109.21 21.73 107.73 17 103C12.27 98.27 10.79 90.76 10.32 84.09C9.89 78.08 10 72.03 10 66L10 54C10 47.97 9.89 41.92 10.32 35.91C10.79 29.24 12.27 21.73 17 17C21.73 12.27 29.24 10.79 35.91 10.32C41.92 9.89 47.97 10 54 10L66 10C72.03 10 78.08 9.89 84.09 10.32C90.76 10.79 98.27 12.27 103 17C107.73 21.73 109.21 29.24 109.68 35.91C110.11 41.92 110 47.97 110 54Z' fill='%23B91C1C'/%3E%3Cpath d='M86 60C86 62.39 85.86 64.83 85.23 67.14C84.57 69.52 83.33 71.84 81.58 73.58C79.84 75.33 77.52 76.57 75.14 77.23C72.83 77.86 70.39 78 68 78L52 78C49.61 78 47.17 77.86 44.86 77.23C42.48 76.57 40.16 75.33 38.42 73.58C36.67 71.84 35.43 69.52 34.77 67.14C34.14 64.83 34 62.39 34 60C34 57.61 34.14 55.17 34.77 52.86C35.43 50.48 36.67 48.16 38.42 46.42C40.16 44.67 42.48 43.43 44.86 42.77C47.17 42.14 49.61 42 52 42L68 42C70.39 42 72.83 42.14 75.14 42.77C77.52 43.43 79.84 44.67 81.58 46.42C83.33 48.16 84.57 50.48 85.23 52.86C85.86 55.17 86 57.61 86 60Z' fill='%23FFFFFF' transform='rotate(-24 60 60)'/%3E%3C/svg%3E">
 <style>
   /* Dark unless the system asks for light. */
   :root {
@@ -41,12 +41,22 @@
     background-color: var(--cell);
     background-image:
       linear-gradient(to right, var(--ground) var(--gap), transparent var(--gap)),
-      linear-gradient(to bottom, var(--ground) var(--gap), transparent var(--gap));
-    background-size: var(--cell-size) var(--cell-size);
+      linear-gradient(to bottom, var(--ground) var(--gap), transparent var(--gap)),
+      radial-gradient(ellipse 32% 38%, color-mix(in oklab, var(--accent) 18%, transparent), transparent),
+      radial-gradient(ellipse 28% 32%, rgb(250 175 35 / 12%), transparent);
+    background-size: var(--cell-size) var(--cell-size), var(--cell-size) var(--cell-size), 180% 140%, 180% 140%;
+    background-position: 0 0, 0 0, 15% 85%, 85% 45%;
     -webkit-mask-image: linear-gradient(#000 var(--play, 58vh), transparent calc(var(--play, 58vh) + 8rem));
     mask-image: linear-gradient(#000 var(--play, 58vh), transparent calc(var(--play, 58vh) + 8rem));
   }
-  .board canvas { position: relative; display: block; width: 100%; height: 100%; }
+  .board canvas { position: relative; z-index: 1; display: block; width: 100%; height: 100%; }
+  /* Only the two color layers drift beneath the fixed grid. */
+  @media (prefers-reduced-motion: no-preference) {
+    .board::before { animation: drift 22s ease-in-out infinite alternate; }
+  }
+  @keyframes drift {
+    to { background-position: 0 0, 0 0, 90% 55%, 10% 100%; }
+  }
   .mono { font: 500 .75rem/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
   .score { position: fixed; top: 1.1rem; left: clamp(1rem, 3vw, 1.5rem); margin: 0; color: var(--muted); }
   .score b { color: var(--ink); }
@@ -113,7 +123,7 @@
     <p id="details"></p>
     <p id="owner"></p>
     <a class="brand" href="https://litepod.sh" target="_blank" rel="noopener">
-      <svg viewBox="0 0 120 120" aria-hidden="true"><rect x="10" y="10" width="100" height="100" rx="26" fill="var(--accent)"/><rect x="34" y="42" width="52" height="36" rx="18" fill="#fff" transform="rotate(-24 60 60)"/></svg>
+      <svg viewBox="0 0 120 120" aria-hidden="true"><path d="M110 66C110 72.03 110.11 78.08 109.68 84.09C109.21 90.76 107.73 98.27 103 103C98.27 107.73 90.76 109.21 84.09 109.68C78.08 110.11 72.03 110 66 110L54 110C47.97 110 41.92 110.11 35.91 109.68C29.24 109.21 21.73 107.73 17 103C12.27 98.27 10.79 90.76 10.32 84.09C9.89 78.08 10 72.03 10 66L10 54C10 47.97 9.89 41.92 10.32 35.91C10.79 29.24 12.27 21.73 17 17C21.73 12.27 29.24 10.79 35.91 10.32C41.92 9.89 47.97 10 54 10L66 10C72.03 10 78.08 9.89 84.09 10.32C90.76 10.79 98.27 12.27 103 17C107.73 21.73 109.21 29.24 109.68 35.91C110.11 41.92 110 47.97 110 54Z" fill="var(--accent)"/><path d="M86 60C86 62.39 85.86 64.83 85.23 67.14C84.57 69.52 83.33 71.84 81.58 73.58C79.84 75.33 77.52 76.57 75.14 77.23C72.83 77.86 70.39 78 68 78L52 78C49.61 78 47.17 77.86 44.86 77.23C42.48 76.57 40.16 75.33 38.42 73.58C36.67 71.84 35.43 69.52 34.77 67.14C34.14 64.83 34 62.39 34 60C34 57.61 34.14 55.17 34.77 52.86C35.43 50.48 36.67 48.16 38.42 46.42C40.16 44.67 42.48 43.43 44.86 42.77C47.17 42.14 49.61 42 52 42L68 42C70.39 42 72.83 42.14 75.14 42.77C77.52 43.43 79.84 44.67 81.58 46.42C83.33 48.16 84.57 50.48 85.23 52.86C85.86 55.17 86 57.61 86 60Z" fill="#fff" transform="rotate(-24 60 60)"/></svg>
       <span id="brand"></span>
     </a>
   </footer>
@@ -129,22 +139,22 @@
   const requestId = '__LITEPOD_REQUEST_ID__';
   const T = es ? {
     trace: [`${code} · La app no responde`, 'Litepod está bien. La app no contesta.', `Tu conexión y Litepod funcionan, pero la aplicación detrás de ${siteHost} no respondió. Suele arreglarse solo en unos segundos.`],
-    pulse: [`${code} · Sin señal`, 'Sin señal de la app.', `${siteHost} dejó de responder. Seguimos escuchando y te llevamos en cuanto vuelva; mientras, ayúdale a recuperar el pulso.`],
+    signal: [`${code} · Sin señal`, 'Sin señal de la app.', `${siteHost} dejó de responder. Seguimos llamando y te llevamos en cuanto conteste.`],
     pod: [`${code} · Reiniciando`, 'La app se está levantando.', `${siteHost} todavía no responde. Suele pasar durante un deploy o un reinicio; volvemos a intentar solos.`],
     pipes: [`${code} · La app no responde`, 'Conecta mientras esperamos.', `${siteHost} no responde. Gira las piezas para unir Litepod con la app; nosotros seguimos intentando.`],
-    you: 'Tú', app: 'App', ok: 'OK', down: 'Sin respuesta', flat: 'sin pulso',
+    you: 'Tú', app: 'App', ok: 'OK', down: 'Sin respuesta',
     retryIn: (s) => `Reintentando en ${s} s`, checking: 'Comprobando…', back: 'Volvió. Llevándote…', now: 'Reintentar ahora',
     owner: '¿Es tu sitio? Revisa en Litepod el estado y los logs de la aplicación.', time: 'hora', tap: 'clic para girar', connected: 'Conectados',
-    beats: 'Latidos', inARow: 'seguidos', best: 'récord', pulseHint: touch ? 'Toca cuando el pulso llegue a la app' : 'Espacio o clic cuando el pulso llegue a la app',
+    signalHint: touch ? 'Toca la cuadrícula para enviar una señal' : 'Haz clic en la cuadrícula para enviar una señal',
   } : {
     trace: [`${code} · App not responding`, 'Litepod is fine. The app is not answering.', `Your connection and Litepod work, but the application behind ${siteHost} did not respond. It usually sorts itself out in a few seconds.`],
-    pulse: [`${code} · No signal`, 'No signal from the app.', `${siteHost} stopped responding. We keep listening and will take you there as soon as it is back; meanwhile, help it find its pulse.`],
+    signal: [`${code} · No signal`, 'No signal from the app.', `${siteHost} stopped responding. We keep calling and will take you there as soon as it answers.`],
     pod: [`${code} · Restarting`, 'The app is getting back up.', `${siteHost} is not responding yet. This usually happens during a deploy or a restart; we keep retrying on our own.`],
     pipes: [`${code} · App not responding`, 'Connect while we wait.', `${siteHost} is not responding. Turn the pieces to link Litepod to the app; we keep retrying.`],
-    you: 'You', app: 'App', ok: 'OK', down: 'No response', flat: 'flatline',
+    you: 'You', app: 'App', ok: 'OK', down: 'No response',
     retryIn: (s) => `Retrying in ${s}s`, checking: 'Checking…', back: 'Back. Taking you there…', now: 'Retry now',
     owner: 'Is this your site? Check the application status and logs in Litepod.', time: 'time', tap: 'click to turn', connected: 'Connected',
-    beats: 'Beats', inARow: 'in a row', best: 'best', pulseHint: touch ? 'Tap when the pulse reaches the app' : 'Space or click when the pulse reaches the app',
+    signalHint: touch ? 'Tap the grid to send a signal' : 'Click the grid to send a signal',
   };
   if (es) document.documentElement.lang = 'es';
 
@@ -160,6 +170,31 @@
     ctx.fillStyle = color;
     ctx.fillRect(x * SIZE + GAP, y * SIZE + GAP, SIZE - GAP, SIZE - GAP);
   }
+  // A soft round halo, stamped from one pre-rendered sprite per color. Takes pixels.
+  const halos = new Map();
+  function glow(px, py, radius, color, alpha) {
+    if (!halos.has(color)) {
+      const sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 128;
+      const g = sprite.getContext('2d');
+      const fade = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      // Many small steps of a smooth curve, so no ring shows where two stops meet.
+      for (let i = 0; i <= 16; i++) fade.addColorStop(i / 16, `rgba(0,0,0,${(1 - i / 16) ** 2.4})`);
+      g.fillStyle = fade;
+      g.fillRect(0, 0, 128, 128);
+      g.globalCompositeOperation = 'source-in';
+      g.fillStyle = color;
+      g.fillRect(0, 0, 128, 128);
+      halos.set(color, sprite);
+    }
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(halos.get(color), px - radius, py - radius, radius * 2, radius * 2);
+  }
+  // Wipes a square of cells back to the empty grid, so rings pass behind what sits on it.
+  const clear = (x, y, n) => {
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) cell(x + i, y + j, colors.ground, 0.8);
+  };
+  const glowAt = (x, y, radius, color, alpha) => glow(x * SIZE, y * SIZE, radius * SIZE, color, alpha);
   function label(text, x, y, color, alpha = 1, align = 'center') {
     ctx.globalAlpha = alpha;
     ctx.fillStyle = color;
@@ -192,6 +227,9 @@
         const cy = Math.floor(rows / 2) - 1;
         const xs = [0.18, 0.5, 0.82].map((f) => Math.floor(cols * f) - 3);
         const a = xs[0] + W, b = xs[2] - 1;
+        const breath = 0.5 + 0.5 * Math.sin(t / 700);
+        glowAt(xs[1] + W / 2, cy + 0.5, 11, colors.accent, 0.26);
+        glowAt(xs[2] + W / 2, cy + 0.5, 13, colors.accent, 0.28 + 0.16 * breath);
         for (let x = a; x <= b; x += 2) if (x < xs[1] || x >= xs[1] + W) cell(x, cy, colors.ink, 0.15);
         // Packets leave every 450 ms, hop through Litepod and bounce back from the app.
         const speed = 22;
@@ -206,8 +244,13 @@
             color = colors.accent;
             alpha = 1 - back / 7;
           }
-          if (x >= xs[1] && x < xs[1] + W) continue;
-          cell(x, cy, color, alpha);
+          // Each packet drags a short fading tail behind it.
+          const step = dist < forward ? -1 : 1;
+          for (let k = 0; k < 4; k++) {
+            const tx = x + step * k;
+            if (tx < a || tx > b || (tx >= xs[1] && tx < xs[1] + W)) continue;
+            cell(tx, cy, color, alpha * (1 - k / 4) ** 1.5);
+          }
         }
         const blink = Math.floor(t / 500) % 2;
         xs.forEach((x0, n) => {
@@ -226,104 +269,75 @@
     };
   })();
 
-  // ---- 2. Pulse: heartbeats leave Litepod and travel to the app, where they die.
-  // Press when a beat's peak crosses the app's zone and it gets through.
-  const pulse = (() => {
-    const BEAT = [0, 0, 0, 0, -1, -2, -1, 0, 0, 1, -4, -9, -4, 2, 1, 0, 0, 0, -1, -2, -2, -1, 0, 0];
-    const PEAK = 11, SPEED = 24, ZONE = 2.5;
-    let beats, last, streak, best, points, flash, miss, nextAt, playing;
-    const geometry = () => {
-      const left = 3, right = cols - 4;
-      return { left, right, cut: Math.floor(left + (right - left) * 0.68), base: Math.floor(rows * 0.56) };
-    };
-    function hit(beat, t) {
-      beat.judged = beat.hit = true;
-      flash = t;
-      streak++;
-      if (playing) {
-        best = Math.max(best, streak);
-        setScore(++points);
-      }
-    }
+  // ---- 2. Signal: Litepod keeps calling. Rings of cells cross the board and wash
+  // over the app, which flickers but never answers. A click sends a ring of your own.
+  const signal = (() => {
+    const EVERY = 2600, SPEED = 17, BAND = 9, APP = 7;
+    let waves, next, reach, me, app, size;
+    const front = (wave, t) => ((t - wave.born) / 1000) * SPEED;
     return {
-      label: () => T.beats,
-      points: () => points,
       reset() {
-        beats = [];
-        last = null;
-        streak = 0;
-        best = best || 0;
-        points = points || 0;
-        flash = miss = -1e9;
-        nextAt = 0;
+        waves = [];
+        next = 0;
+        reach = Math.hypot(cols, rows) * 0.8;
+        size = rows >= 26 ? 15 : 11;
+        const y = Math.floor(rows / 2) - 1;
+        me = { x: Math.floor(cols * 0.27), y };
+        app = { x: Math.floor(cols * 0.73), y };
       },
-      press(t) {
-        playing = true;
-        const { cut } = geometry();
-        const beat = beats.find((b) => !b.judged && Math.abs(b.x + PEAK - cut) <= ZONE);
-        if (beat) return hit(beat, t);
-        streak = 0;
-        miss = t;
+      send(px, py) {
+        if (waves.filter((w) => w.yours).length < 4) waves.push({ x: px / SIZE, y: py / SIZE, born: performance.now(), yours: true });
       },
       draw(t) {
-        const dt = last === null ? 0 : Math.min(0.05, (t - last) / 1000);
-        last = t;
-        const { left, right, cut, base } = geometry();
-        // Litepod beats at a steady but uneven rhythm, around 70 per minute.
-        if (t >= nextAt) {
-          beats.push({ x: left - PEAK, judged: false, hit: false });
-          nextAt = t + 650 + Math.random() * 550;
+        if (t >= next) {
+          waves.push({ x: me.x + 0.5, y: me.y + 0.5, born: t });
+          next = t + EVERY;
         }
-        for (const b of beats) {
-          b.x += SPEED * dt;
-          const p = b.x + PEAK;
-          // Nobody playing: it plays itself and lets some beats die, to show the idea.
-          if (!playing && !b.judged && !b.auto && p >= cut) {
-            b.auto = true;
-            if (Math.random() < 0.6) hit(b, t);
-          }
-          if (!b.judged && p > cut + ZONE) {
-            b.judged = true;
-            miss = t;
-            streak = 0;
-          }
-        }
-        beats = beats.filter((b) => b.x < right + 2);
+        waves = waves.filter((w) => front(w, t) < reach + BAND);
 
-        // Monitor frame, baseline and the app's zone.
-        for (let x = left; x <= right; x += 2) {
-          cell(x, base - 13, colors.ink, 0.12);
-          cell(x, base + 6, colors.ink, 0.12);
-        }
-        const glow = Math.max(0, 1 - (t - flash) / 400), sad = Math.max(0, 1 - (t - miss) / 400);
-        for (let x = Math.ceil(cut - ZONE); x <= Math.floor(cut + ZONE); x++) {
-          for (let y = base - 11; y <= base + 4; y++) cell(x, y, sad > glow ? colors.ink : colors.accent, 0.07 + glow * 0.35 + sad * 0.12);
+        // Every cell takes the strongest ring passing over it: a bright edge, then a tail.
+        const bottom = rows + 6;
+        for (let y = 0; y < bottom; y++) for (let x = 0; x < cols; x++) {
+          let alpha = 0, yours = false;
+          for (const w of waves) {
+            const d = Math.hypot(x + 0.5 - w.x, y + 0.5 - w.y), behind = front(w, t) - d;
+            if (behind < -1 || behind > BAND) continue;
+            const edge = behind < 0 ? 1 + behind : (1 - behind / BAND) ** 2;
+            const a = edge * 0.62 * Math.max(0, 1 - d / reach) ** 1.3;
+            if (a > alpha) { alpha = a; yours = !!w.yours; }
+          }
+          // The rings sink into the dark below the board, like the grid does.
+          alpha *= Math.min(1, (bottom - y) / 10);
+          if (alpha > 0.015) cell(x, y, yours ? colors.ink : colors.accent, alpha);
         }
 
-        // The trace: past the app only the beats that made it through.
-        const value = new Array(cols).fill(0), alive = new Array(cols).fill(false);
-        for (const b of beats) {
-          for (let i = 0; i < BEAT.length; i++) {
-            const c = Math.floor(b.x) + i;
-            if (c < left || c > right || (c > cut && !b.hit) || !BEAT[i]) continue;
-            value[c] = BEAT[i];
-            alive[c] = c > cut;
-          }
-        }
-        for (let x = left; x <= right; x++) {
-          const v = value[x], p = x > left ? value[x - 1] : v;
-          const past = x > cut;
-          const color = past && (alive[x] || alive[x - 1]) ? colors.accent : colors.ink;
-          const alpha = past ? (alive[x] || alive[x - 1] ? 1 : 0.25) : 0.85;
-          for (let y = Math.min(v, p); y <= Math.max(v, p); y++) cell(x, base + y, color, alpha);
-        }
+        // Litepod swells a little each time it calls.
+        const sent = Math.max(0, 1 - (t - (next - EVERY)) / 900);
+        const beat = Math.sin(sent * Math.PI) * 0.16;
+        const o = -Math.floor(size / 2);
+        glowAt(me.x + 0.5, me.y + 0.5, size * 1.6, colors.accent, 0.34 + beat);
+        logoCells(size).forEach((c) => cell(me.x + o + c.i, me.y + o + c.j, c.capsule ? '#fff' : colors.accent, 0.96));
 
-        // Readouts, like a bedside monitor.
-        label(`LITEPOD  ♥ ${Math.round(60000 / 900)} bpm  ✓`, left, base - 16, colors.ink, 0.85, 'left');
-        const appText = streak ? `${T.app.toUpperCase()}  ♥ ${streak} ${T.inARow}` : `${T.app.toUpperCase()}  — bpm  ${T.flat}`;
-        label(appText, cut - ZONE, base - 16, streak ? colors.accent : colors.muted, 0.95, 'left');
-        if (best) label(`${T.best} ${best}`, right, base - 16, colors.muted, 0.7, 'right');
-        label(T.pulseHint, (left + right) / 2, base + 8, colors.muted, playing ? 0.45 : 0.85);
+        // The app lights up as a ring goes by, then goes dark again.
+        let hit = 0;
+        for (const w of waves) {
+          const past = front(w, t) - Math.hypot(app.x + 0.5 - w.x, app.y + 0.5 - w.y);
+          if (past > 0) hit = Math.max(hit, 1 - past / 16);
+        }
+        const q = -Math.floor(APP / 2);
+        glowAt(app.x + 0.5, app.y + 0.5, 13, colors.accent, 0.08 + 0.3 * hit);
+        clear(app.x + q, app.y + q, APP);
+        for (let i = 0; i < APP; i++) for (let j = 0; j < APP; j++) {
+          const rim = i === 0 || j === 0 || i === APP - 1 || j === APP - 1;
+          const cross = i > 1 && j > 1 && i < APP - 2 && j < APP - 2 && (i === j || i + j === APP - 1);
+          if (!rim && !cross) continue;
+          cell(app.x + q + i, app.y + q + j, colors.ink, rim ? 0.3 : 0.22);
+          cell(app.x + q + i, app.y + q + j, colors.accent, hit * (rim ? 0.9 : 1));
+        }
+        label('Litepod', me.x + 0.5, me.y - o + 1.5, colors.ink, 0.9);
+        label(T.app, app.x + 0.5, app.y + 5, colors.ink, 0.9);
+        label(`✕ ${T.down}`, app.x + 0.5, app.y + 7, colors.accent, 0.9);
+        label(T.signalHint, cols / 2, rows - 1, colors.muted, 0.7);
       },
     };
   })();
@@ -342,6 +356,9 @@
       draw(t) {
         const ox = Math.floor((cols - n) / 2), oy = Math.floor((rows - n) / 2);
         const tau = t % CYCLE;
+        // The halo grows with the logo and leaves with it.
+        const built = ease(Math.min(1, tau / 2600)) * Math.min(1, Math.max(0, (6300 - tau) / 1100));
+        glowAt(cols / 2, oy + n / 2, n * 1.15, colors.accent, built * (0.36 + 0.06 * Math.sin(t / 600)));
         for (const c of cells) {
           let y = c.j, alpha = 1;
           if (tau < c.d) continue;
@@ -351,7 +368,9 @@
             y = c.j + Math.round((fall / 1000) ** 2 * 40);
             alpha = Math.max(0, 1 - fall / 900);
           }
-          cell(ox + c.i, oy + y, c.capsule ? colors.ink : colors.accent, alpha * 0.95);
+          // A slow sheen crosses the tile.
+          const sheen = 0.86 + 0.14 * Math.sin((c.i + c.j) * 0.24 - t / 520);
+          cell(ox + c.i, oy + y, c.capsule ? '#fff' : colors.accent, alpha * (c.capsule ? 0.96 : sheen));
         }
       },
     };
@@ -436,6 +455,11 @@
       draw(t) {
         if (solved && t - solved > 1400) build();
         const flash = solved && Math.floor((t - solved) / 150) % 2;
+        // Connected pieces glow; all of them at once when the link is made.
+        for (const k of lit) {
+          const [x, y] = k.split(',').map(Number);
+          glowAt(ox + x * TILE + MID + 0.5, oy + y * TILE + MID + 0.5, 7, colors.accent, solved ? 0.34 : 0.2);
+        }
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
           const m = grid[y][x], on = lit.has(`${x},${y}`);
           const color = on ? colors.accent : colors.ink, alpha = on ? (flash ? 0.5 : 1) : 0.45;
@@ -445,6 +469,7 @@
         }
         // Litepod feeds the left edge; the app waits on the right.
         const lx = ox - 4, ly = oy + sy * TILE + MID - 1;
+        glowAt(lx + 1.5, ly + 1.5, 8, colors.accent, 0.3 + 0.1 * Math.sin(t / 700));
         logoCells(3).forEach((c) => cell(lx + c.i, ly + c.j, c.capsule ? colors.ink : colors.accent, 1));
         cell(ox - 1, ly + 1, colors.accent, 1);
         label('Litepod', lx + 1.5, ly - 2, colors.muted, 0.9);
@@ -458,7 +483,7 @@
     };
   })();
 
-  const variants = { trace, pulse, pod, pipes };
+  const variants = { trace, signal, pod, pipes };
   function setScore(n) { document.getElementById('points').textContent = n; }
 
   function readColors() {
@@ -541,18 +566,13 @@
 
   board.addEventListener('pointerup', (e) => {
     if (variant === 'pipes') pipes.click(e.clientX, e.clientY);
-    if (variant === 'pulse') pulse.press(performance.now());
-  });
-  addEventListener('keydown', (e) => {
-    if (variant !== 'pulse' || e.repeat || (e.key !== ' ' && e.key !== 'ArrowUp')) return;
-    e.preventDefault();
-    pulse.press(performance.now());
+    if (variant === 'signal') signal.send(e.clientX, e.clientY);
   });
   board.style.cursor = 'default';
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readColors);
   addEventListener('resize', resize);
   readColors();
-  // `#trace`, `#pulse`, `#pod` or `#pipes` forces one; otherwise it is a surprise.
+  // `#trace`, `#signal`, `#pod` or `#pipes` forces one; otherwise it is a surprise.
   pick(location.hash.slice(1) in variants ? location.hash.slice(1) : Object.keys(variants)[rand(4)]);
   requestAnimationFrame(loop);
 })();

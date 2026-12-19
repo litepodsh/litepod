@@ -266,8 +266,16 @@ async fn audit_backchannel(state: &SharedState, connection_id: &str, subject: &s
         token_name: None,
     };
     let metadata = json!({ "method": "sso_backchannel" }).to_string();
-    crate::handler::auth::audit_auth_event(state, &actor, "auth.logout", Some(&metadata), None)
-        .await;
+    // The identity provider made this request, so its address is not the user's.
+    let context = RequestContext::synthetic();
+    crate::handler::auth::audit_auth_event(
+        state,
+        &actor,
+        "auth.logout",
+        Some(&metadata),
+        Some(&context),
+    )
+    .await;
     let _ = crate::security::security_events::record(
         state,
         Some(&actor.user_id),

@@ -21,7 +21,6 @@ export type UpdateS3ConfigInput = {
 	schedule_enabled: boolean;
 	schedule_interval: 'daily' | 'weekly' | null;
 	schedule_time: string | null;
-	backup_before_update?: boolean;
 };
 
 export type BackupStatus = 'running' | 'success' | 'failed';
@@ -50,6 +49,13 @@ export type RestoreRecordDto = {
 
 export async function getS3Config(): Promise<S3ConfigDto | null> {
 	return (await api<S3ConfigDto | null>('/api/v1/settings/backup/s3-config')).data;
+}
+
+export async function setBackupBeforeUpdate(enabled: boolean): Promise<void> {
+	await api('/api/v1/settings/backup/before-update', {
+		method: 'PUT',
+		body: JSON.stringify({ enabled }),
+	});
 }
 
 export type S3TargetDto = {

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::servers::model::{IngressMode, PodmanMode, ServerState};
+use crate::servers::model::{IngressMode, PodmanMode, ServerState, SshKeyType};
 use crate::servers::repository::ServerRecord;
 use crate::servers::setup::ServerFacts;
 
@@ -262,8 +262,13 @@ pub struct RenameServerRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ServerCredentialInput {
-    Generate,
-    Import { private_key: String },
+    Generate {
+        #[serde(default)]
+        key_type: SshKeyType,
+    },
+    Import {
+        private_key: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

@@ -21,6 +21,7 @@ use url::Url;
 use crate::dtos::response::{AppError, ok};
 use crate::git::repositories::oauth as repo;
 use crate::handler::common::require_session_auth;
+use crate::mcp::agent::agent_for;
 use crate::security::authz::extract::{RequireOrg, perm};
 use crate::security::middleware::auth::AuthUser;
 use crate::security::middleware::csrf::mcp_path_organization;
@@ -38,7 +39,7 @@ fn timestamp(at: chrono::DateTime<Utc>) -> String {
 
 /// Where the consent page lives. The UI and the API share an origin in
 /// production; in dev the UI is its own server, named by `LITEPOD_UI_URL`.
-async fn ui_url(state: &SharedState) -> String {
+pub(crate) async fn ui_url(state: &SharedState) -> String {
     match std::env::var("LITEPOD_UI_URL") {
         Ok(url) if !url.trim().is_empty() => url.trim().trim_end_matches('/').to_string(),
         _ => base_url(state).await,
@@ -350,6 +351,8 @@ async fn read_consent_handler(
     )
     .await
     .ok_or(AppError::OrganizationNotFound)?;
+    // Only the callback this code goes to: the client may have registered others.
+    let agent = agent_for(&client.name, query.redirect_uri.as_slice());
     let redirect_url = query
         .redirect_uri
         .as_deref()
@@ -367,6 +370,7 @@ async fn read_consent_handler(
         .unwrap_or_default();
     Ok(ok(json!({
         "client_name": client.name,
+        "agent": agent,
         "organization": { "id": organization.id, "name": organization.name },
         "redirect_host": redirect_host,
         "remote": remote,
@@ -664,23 +668,6 @@ fn server_error(error: &str) -> Response {
         "server_error",
         "Could not issue a token",
     )
-}
-
-/// Which agent a client is, for the session record's icon. The client name is
-/// self-declared at registration; the redirect hosts are not, so both count.
-pub fn agent_for(client_name: &str, redirect_uris: &[String]) -> &'static str {
-    let name = client_name.to_lowercase();
-    let hosts = redirect_uris.join(" ").to_lowercase();
-    let blob = format!("{name} {hosts}");
-    if blob.contains("claude") || blob.contains("anthropic") {
-        "claude"
-    } else if blob.contains("chatgpt") || blob.contains("openai") {
-        "chatgpt"
-    } else if blob.contains("hermes") {
-        "hermes"
-    } else {
-        "other"
-    }
 }
 
 /// A personal access token pinned to the organization's MCP route, plus the
@@ -1076,6 +1063,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{shown}");
         assert_eq!(shown["data"]["client_name"], "Claude Code");
+        assert_eq!(shown["data"]["agent"], "claude");
         assert_eq!(shown["data"]["organization"]["id"], "organization-a");
         assert_eq!(shown["data"]["redirect_host"], "127.0.0.1");
         assert_eq!(shown["data"]["remote"], false);
@@ -1372,31 +1360,6 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert!(sessions[0].closed_at.is_some());
         cleanup_database(&path);
-    }
-
-    #[test]
-    fn agent_detection_covers_the_known_hosts() {
-        assert_eq!(agent_for("Claude Code", &[]), "claude");
-        assert_eq!(
-            agent_for(
-                "whatever",
-                &["https://claude.ai/api/mcp/auth_callback".into()]
-            ),
-            "claude"
-        );
-        assert_eq!(agent_for("ChatGPT", &[]), "chatgpt");
-        assert_eq!(
-            agent_for(
-                "whatever",
-                &["https://chatgpt.com/connector/oauth/a".into()]
-            ),
-            "chatgpt"
-        );
-        assert_eq!(agent_for("Hermes", &[]), "hermes");
-        assert_eq!(
-            agent_for("Some Tool", &["http://127.0.0.1:1234/cb".into()]),
-            "other"
-        );
     }
 
     fn urlencoding(value: &str) -> String {

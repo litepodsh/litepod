@@ -2,6 +2,8 @@ import { api } from './base-client';
 
 export type ConsentInfo = {
 	client_name: string;
+	/** Detected agent, e.g. `claude` or `codex`; `other` when unknown. See `agent-icon.svelte`. */
+	agent: string;
 	organization: { id: string; name: string };
 	redirect_host: string;
 	/** The code leaves the user's device for a hosted client. */

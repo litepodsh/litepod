@@ -164,6 +164,8 @@ export type ServerMaintenanceResult = {
 	duration_ms: number;
 };
 
+export type SshKeyType = 'ed25519' | 'ecdsa' | 'mldsa44-ed25519' | 'mldsa87-p384';
+
 export type CreateServerInput = {
 	reverse_ssh?: boolean;
 	name: string;
@@ -173,7 +175,7 @@ export type CreateServerInput = {
 	ingress_mode: Exclude<IngressMode, 'central'>;
 	podman_mode: PodmanMode;
 	public_address?: string;
-	credential: { kind: 'generate' } | { kind: 'import'; private_key: string };
+	credential: { kind: 'generate'; key_type?: SshKeyType } | { kind: 'import'; private_key: string };
 	role: ServerRole;
 };
 
@@ -197,6 +199,9 @@ const path = (organizationId: string, id: string, suffix = '') =>
 
 export async function listServers(organizationId: string): Promise<Server[]> {
 	return (await api<Server[]>(base(organizationId))).data ?? [];
+}
+export async function getSshKeyTypes(organizationId: string): Promise<SshKeyType[]> {
+	return (await api<SshKeyType[]>(`${base(organizationId)}/ssh-key-types`)).data ?? [];
 }
 /** Every server this organization can see, geolocated from its public address. */
 export async function listServerGeo(organizationId: string): Promise<ServerGeo[]> {

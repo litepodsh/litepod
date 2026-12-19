@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     dtos::response::AppError,
-    servers::model::SshTarget,
+    servers::model::{SshKeyType, SshTarget},
     utils::security::{decrypt_data, encrypt_data, get_encryption_key},
 };
 
@@ -196,6 +196,20 @@ impl Drop for SecretFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+fn allows_key(config: &str, algorithm: &str) -> bool {
+    let mut accepted = false;
+    for line in config.lines() {
+        match line.split_once(' ') {
+            Some(("pubkeyauthentication", "no" | "false")) => return false,
+            Some(("pubkeyacceptedalgorithms" | "pubkeyacceptedkeytypes", keys)) => {
+                accepted = keys.split(',').any(|key| key == algorithm);
+            }
+            _ => {}
+        }
+    }
+    accepted
 }
 
 pub fn validate_imported_private_key(value: &str) -> Result<(), AppError> {
@@ -501,30 +515,75 @@ impl SshExecutor {
         argv.insert(destination, "-tt".into());
         Ok((argv, identity, known_hosts))
     }
-    pub async fn generate_key() -> Result<GeneratedKey, AppError> {
-        let private = std::env::temp_dir().join(format!("litepod-generated-{}", Uuid::now_v7()));
+    pub async fn key_types() -> Result<Vec<SshKeyType>, AppError> {
+        let output = Command::new("ssh")
+            .args(["-Q", "key"])
+            .output()
+            .await
+            .map_err(|error| AppError::InternalError(format!("Could not start SSH: {error}")))?;
+        if !output.status.success() {
+            return Err(AppError::InternalError(
+                "Could not list OpenSSH key types".into(),
+            ));
+        }
+        let keys = String::from_utf8_lossy(&output.stdout);
+        use SshKeyType::*;
+        Ok([Ed25519, Ecdsa, Mldsa44Ed25519, Mldsa87P384]
+            .into_iter()
+            .filter(|kind| keys.lines().any(|key| key == kind.algorithm()))
+            .collect())
+    }
+
+    pub async fn generate_key(
+        target: &SshTarget,
+        kind: SshKeyType,
+    ) -> Result<GeneratedKey, AppError> {
+        let algorithm = kind.algorithm();
+        // -G evaluates the destination's client policy without opening a connection.
+        let config = Command::new("ssh")
+            .args(["-G", "-p", &target.port.to_string(), "--"])
+            .arg(format!("{}@{}", target.user, target.host))
+            .output()
+            .await
+            .map_err(|error| AppError::InternalError(format!("Could not start SSH: {error}")))?;
+        if !config.status.success() {
+            return Err(AppError::ValidationError(
+                "Could not read the OpenSSH client configuration".into(),
+            ));
+        }
+        if !allows_key(&String::from_utf8_lossy(&config.stdout), algorithm) {
+            return Err(AppError::ValidationError(format!(
+                "Litepod's OpenSSH client does not allow {algorithm} for this server. Choose another key type or check PubkeyAcceptedAlgorithms."
+            )));
+        }
+        let private =
+            SecretFile(std::env::temp_dir().join(format!("litepod-generated-{}", Uuid::now_v7())));
+        let public = SecretFile(private.path().with_extension("pub"));
         let output = Command::new("ssh-keygen")
-            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-            .arg(&private)
+            .args(["-q", "-t", algorithm, "-N", "", "-f"])
+            .arg(private.path())
+            .kill_on_drop(true)
             .output()
             .await
             .map_err(|error| {
                 AppError::InternalError(format!("Could not start ssh-keygen: {error}"))
             })?;
         if !output.status.success() {
-            return Err(AppError::InternalError(
-                "ssh-keygen could not generate a server key".into(),
-            ));
+            return Err(AppError::ValidationError(format!(
+                "Litepod's ssh-keygen could not generate {algorithm}. Check your OpenSSH installation or choose another key type."
+            )));
         }
-        let private_key = std::fs::read_to_string(&private).map_err(|error| {
+        let private_key = std::fs::read_to_string(private.path()).map_err(|error| {
             AppError::InternalError(format!("Could not read generated SSH key: {error}"))
         })?;
-        let public_key =
-            std::fs::read_to_string(private.with_extension("pub")).map_err(|error| {
-                AppError::InternalError(format!("Could not read generated SSH public key: {error}"))
-            })?;
-        let _ = std::fs::remove_file(&private);
-        let _ = std::fs::remove_file(private.with_extension("pub"));
+        let public_key = std::fs::read_to_string(public.path()).map_err(|error| {
+            AppError::InternalError(format!("Could not read generated SSH public key: {error}"))
+        })?;
+        if public_key.split_whitespace().next() != Some(algorithm) {
+            return Err(AppError::ValidationError(format!(
+                "ssh-keygen did not produce a {algorithm} key"
+            )));
+        }
         Ok(GeneratedKey {
             private_key_encrypted: encrypt_data(&private_key, &get_encryption_key())
                 .map_err(AppError::InternalError)?,
@@ -738,7 +797,13 @@ impl SshExecutor {
             // refuses logins. ControlPath=none must precede build_ssh_argv's own (first wins).
             argv.splice(
                 1..1,
-                [OsString::from("-o"), OsString::from("ControlPath=none")],
+                [
+                    "-o",
+                    "ControlPath=none",
+                    "-o",
+                    "PreferredAuthentications=publickey",
+                ]
+                .map(OsString::from),
             );
         }
         // Without kill_on_drop, a timeout here abandons the future but leaves the local
@@ -1170,30 +1235,73 @@ mod tests {
         SshExecutor, build_scp_argv, build_ssh_argv, clamp_tail, redact, shell_quote,
         ssh_control_path, validate_imported_private_key, validate_remote_argv,
     };
-    use crate::servers::model::SshTarget;
+    use crate::{
+        dtos::server::ServerCredentialInput,
+        servers::model::{SshKeyType, SshTarget},
+    };
     use std::{
         ffi::{OsStr, OsString},
         path::Path,
     };
 
+    #[test]
+    fn key_selection_defaults_to_ed25519_and_rejects_unknown_types() {
+        let parse = serde_json::from_str::<ServerCredentialInput>;
+        assert!(matches!(
+            parse(r#"{"kind":"generate"}"#),
+            Ok(ServerCredentialInput::Generate {
+                key_type: SshKeyType::Ed25519
+            })
+        ));
+        assert!(parse(r#"{"kind":"generate","key_type":"dsa"}"#).is_err());
+        for (name, kind) in [
+            ("mldsa44-ed25519", SshKeyType::Mldsa44Ed25519),
+            ("mldsa87-p384", SshKeyType::Mldsa87P384),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<SshKeyType>(name.into()).unwrap(),
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn key_policy_requires_an_exact_enabled_algorithm() {
+        let policy = "pubkeyacceptedalgorithms ssh-ed25519,ssh-mldsa44-ed25519@openssh.com,ssh-mldsa87-p384-cert";
+        assert!(super::allows_key(policy, "ssh-ed25519"));
+        assert!(!super::allows_key(policy, "ssh-mldsa44-ed25519"));
+        assert!(!super::allows_key(policy, "ssh-mldsa87-p384"));
+        assert!(!super::allows_key(
+            &format!("{policy}\npubkeyauthentication false"),
+            "ssh-ed25519"
+        ));
+    }
+
     #[tokio::test]
     async fn generated_public_key_can_be_derived_again() {
-        let generated = SshExecutor::generate_key()
-            .await
-            .expect("ssh-keygen must be installed");
-        let derived = SshExecutor::public_key_from_encrypted(&generated.private_key_encrypted)
-            .await
-            .unwrap();
-        assert!(derived.starts_with("ssh-ed25519 "));
-        // `ssh-keygen -y` omits the comment that `-f key.pub` keeps, so compare the key material.
-        let material = |value: &str| {
-            value
-                .split_whitespace()
-                .take(2)
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        assert_eq!(material(&derived), material(&generated.public_key));
+        let target = SshTarget::parse("127.0.0.1", 22, "litepod").unwrap();
+        let types = SshExecutor::key_types().await.unwrap();
+        assert!(types.contains(&SshKeyType::Ed25519));
+        assert!(types.contains(&SshKeyType::Ecdsa));
+        for kind in types {
+            let generated = SshExecutor::generate_key(&target, kind)
+                .await
+                .expect("ssh-keygen must be installed");
+            let derived = SshExecutor::public_key_from_encrypted(&generated.private_key_encrypted)
+                .await
+                .unwrap();
+            assert_eq!(derived.split_whitespace().next(), Some(kind.algorithm()));
+            // `ssh-keygen -y` omits the comment that `-f key.pub` keeps, so compare the key material.
+            let material = |value: &str| {
+                value
+                    .split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            assert_eq!(material(&derived), material(&generated.public_key));
+        }
     }
 
     #[test]

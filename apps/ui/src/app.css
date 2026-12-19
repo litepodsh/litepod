@@ -227,6 +227,38 @@
 	--radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* The inset rim stays visible while the accent fades under the thumb or mark. */
+@utility lp-choice {
+	@apply relative shrink-0 cursor-pointer outline-none focus-visible:ring-3 focus-visible:ring-ring/40 aria-invalid:ring-3 aria-invalid:ring-destructive/30 disabled:cursor-not-allowed disabled:opacity-50;
+	background: color-mix(in oklch, var(--lp-ink) 12%, var(--lp-deep));
+
+	&::before,
+	&::after {
+		content: '';
+		position: absolute;
+		border-radius: inherit;
+	}
+
+	&::before {
+		inset: 0;
+		background: var(--primary);
+		opacity: 0;
+		transition: opacity 180ms var(--lp-ease);
+	}
+
+	&:is([data-state='checked'], [data-state='indeterminate'])::before {
+		opacity: 1;
+	}
+
+	&::after {
+		inset: 0;
+		box-shadow:
+			inset 0 0 0 1px color-mix(in oklch, var(--lp-ink) 22%, transparent),
+			inset 0 2px 3px rgb(0 0 0 / 0.14),
+			0 1px 0 var(--lp-bevel);
+	}
+}
+
 /* Soft relief, one lamp overhead. Declared with `@utility` rather than as plain
    classes so they land in Tailwind's utilities layer: unlayered CSS outranks
    every layer, which would let these silently clobber `ring-*` and `shadow-*`
@@ -377,7 +409,7 @@
    space before it) avoids false positives from arbitrary selectors such as
    `[&_svg:not([class*='size-'])]:size-4` inside the button variants.
    Switches stay round too: a squircle track turns boxy and no longer matches
-   the round thumb or the soft switch's clip-path fill. */
+   the round thumb. */
 @layer base {
 	@supports (corner-shape: squircle) {
 		*,
@@ -390,22 +422,19 @@
 			[class*='rounded-full'][class^='size-'],
 			[class*='rounded-full'][class*=' size-'],
 			[class*='rounded-[50%]'],
-			[data-slot^='switch'],
-			[data-slot^='soft-switch']
+			[data-slot^='switch']
 		),
 		:is(
 			[class*='rounded-full'][class^='size-'],
 			[class*='rounded-full'][class*=' size-'],
 			[class*='rounded-[50%]'],
-			[data-slot^='switch'],
-			[data-slot^='soft-switch']
+			[data-slot^='switch']
 		)::before,
 		:is(
 			[class*='rounded-full'][class^='size-'],
 			[class*='rounded-full'][class*=' size-'],
 			[class*='rounded-[50%]'],
-			[data-slot^='switch'],
-			[data-slot^='soft-switch']
+			[data-slot^='switch']
 		)::after {
 			corner-shape: round;
 		}
@@ -417,6 +446,13 @@
    sits closer to round (superellipse(1)). Unsupported browsers ignore it. */
 @utility corner-soft {
 	corner-shape: superellipse(1.3);
+}
+
+/* The icon squircle as a mask, so it holds in every browser and not only where
+   `corner-shape` is supported. Same curve as LITEPOD_TILE (superellipse 4). Use
+   it on square things such as avatars; it clips borders and shadows with it. */
+@utility lp-squircle {
+	mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%2210 10 100 100%22%3E%3Cpath d=%22M110 66C110 72.03 110.11 78.08 109.68 84.09C109.21 90.76 107.73 98.27 103 103C98.27 107.73 90.76 109.21 84.09 109.68C78.08 110.11 72.03 110 66 110L54 110C47.97 110 41.92 110.11 35.91 109.68C29.24 109.21 21.73 107.73 17 103C12.27 98.27 10.79 90.76 10.32 84.09C9.89 78.08 10 72.03 10 66L10 54C10 47.97 9.89 41.92 10.32 35.91C10.79 29.24 12.27 21.73 17 17C21.73 12.27 29.24 10.79 35.91 10.32C41.92 9.89 47.97 10 54 10L66 10C72.03 10 78.08 9.89 84.09 10.32C90.76 10.79 98.27 12.27 103 17C107.73 21.73 109.21 29.24 109.68 35.91C110.11 41.92 110 47.97 110 54Z%22/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 }
 
 /* The console column: header, hero, tabs and page share it, so their edges line up. */
@@ -480,4 +516,18 @@
 	.lp-collapsible {
 		animation: none !important;
 	}
+}
+
+.public-grid::before {
+	position: absolute;
+	inset: 0 0 auto;
+	height: min(60%, 34rem);
+	pointer-events: none;
+	content: '';
+	background-color: color-mix(in oklab, var(--foreground) 6%, var(--background));
+	background-image:
+		linear-gradient(to right, var(--background) 1px, transparent 1px),
+		linear-gradient(to bottom, var(--background) 1px, transparent 1px);
+	background-size: 10px 10px;
+	mask-image: linear-gradient(#000, transparent);
 }

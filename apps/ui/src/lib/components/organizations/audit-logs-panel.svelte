@@ -18,10 +18,12 @@
 		listAuditLogs,
 		exportAuditLogsUrl,
 		formatAuditAction,
-		AUDIT_ACTION_LABELS,
+		AUDIT_ACTIONS,
 		type AuditLogDto,
 		type AuditLogFilters,
 	} from '#lib/clients/audit-log-client.js';
+	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
+	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
 	import AuditLogDetail from './audit-log-detail.svelte';
 	import { updateOrganization, type OrganizationDto } from '#lib/clients/organization-client.js';
 	import { toast } from '#lib/utils/toast.js';
@@ -36,10 +38,27 @@
 	} = $props();
 
 	const PAGE_SIZE = 50;
-	const ACTION_OPTIONS = Object.entries(AUDIT_ACTION_LABELS).map(([value, label]) => ({
-		value,
-		label,
-	}));
+	const actionOptions = $derived([
+		{ value: '', label: t('organizations.audit_logs.any_action') },
+		...AUDIT_ACTIONS.map((value) => ({
+			value,
+			label: formatAuditAction(value),
+			description: value,
+		})).sort((a, b) => a.label.localeCompare(b.label)),
+	]);
+	// The agents `mcp/agent.rs` knows in the API.
+	const AGENT_NAMES: Record<string, string> = {
+		chatgpt: 'ChatGPT',
+		claude: 'Claude',
+		codex: 'Codex',
+		cursor: 'Cursor',
+		gemini: 'Gemini CLI',
+		copilot: 'GitHub Copilot',
+		hermes: 'Hermes Agent',
+		openclaw: 'OpenClaw',
+		opencode: 'OpenCode',
+		windsurf: 'Windsurf',
+	};
 
 	let logs = $state<AuditLogDto[]>([]);
 	let loading = $state(true);
@@ -60,6 +79,7 @@
 	let filterAction = $state<string>('');
 	let filterTargetType = $state<string>('');
 	let filterOutcome = $state<string>('');
+	let filterAgent = $state<string>('');
 	let filterFromDate = $state<string>('');
 	let filterToDate = $state<string>('');
 	let filterTargetId = $state<string>('');
@@ -83,6 +103,7 @@
 		if (filterAction) filters.action = filterAction;
 		if (filterTargetType) filters.target_type = filterTargetType;
 		if (filterOutcome) filters.outcome = filterOutcome as 'success' | 'failure';
+		if (filterAgent) filters.agent = filterAgent;
 		if (filterTargetId.trim()) filters.target_id = filterTargetId.trim();
 		if (filterActor.trim()) filters.actor_user_id = filterActor.trim();
 		if (filterFromDate) filters.from = `${filterFromDate} 00:00:00`;
@@ -94,6 +115,7 @@
 		filterAction = '';
 		filterTargetType = '';
 		filterOutcome = '';
+		filterAgent = '';
 		filterFromDate = '';
 		filterToDate = '';
 		filterTargetId = '';
@@ -105,6 +127,7 @@
 			filterAction ||
 			filterTargetType ||
 			filterOutcome ||
+			filterAgent ||
 			filterFromDate ||
 			filterToDate ||
 			filterTargetId.trim() ||
@@ -134,6 +157,7 @@
 		void filterAction;
 		void filterTargetType;
 		void filterOutcome;
+		void filterAgent;
 		void filterFromDate;
 		void filterToDate;
 		void filterTargetId;
@@ -293,21 +317,12 @@
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
 			<div class="grid gap-1.5">
 				<Label for="audit-logs-filter-action">{t('organizations.audit_logs.action')}</Label>
-				<Select.Root
-					type="single"
-					value={filterAction || undefined}
-					onValueChange={(v) => (filterAction = v ?? '')}>
-					<Select.Trigger id="audit-logs-filter-action" class="w-full">
-						{ACTION_OPTIONS.find((o) => o.value === filterAction)?.label ??
-							t('organizations.audit_logs.any_action')}
-					</Select.Trigger>
-					<Select.Content>
-						<Select.Item value="">{t('organizations.audit_logs.any_action')}</Select.Item>
-						{#each ACTION_OPTIONS as opt (opt.value)}
-							<Select.Item value={opt.value}>{opt.label}</Select.Item>
-						{/each}
-					</Select.Content>
-				</Select.Root>
+				<SearchableDropdown
+					id="audit-logs-filter-action"
+					items={actionOptions}
+					label={t('organizations.audit_logs.any_action')}
+					triggerClass="w-full"
+					bind:selectedValue={filterAction} />
 			</div>
 			<div class="grid gap-1.5">
 				<Label for="audit-logs-filter-target-type"
@@ -334,6 +349,37 @@
 						<Select.Item value="">{t('organizations.audit_logs.any_outcome')}</Select.Item>
 						<Select.Item value="success">{t('organizations.audit_logs.success')}</Select.Item>
 						<Select.Item value="failure">{t('organizations.audit_logs.failure')}</Select.Item>
+					</Select.Content>
+				</Select.Root>
+			</div>
+			<div class="grid gap-1.5">
+				<Label for="audit-logs-filter-agent">{t('organizations.audit_logs.mcp_agent')}</Label>
+				<Select.Root
+					type="single"
+					value={filterAgent || undefined}
+					onValueChange={(v) => (filterAgent = v ?? '')}>
+					<Select.Trigger id="audit-logs-filter-agent" class="w-full">
+						{#if filterAgent}
+							<span class="flex min-w-0 items-center gap-2">
+								<AgentIcon agent={filterAgent} class="size-4 shrink-0" />
+								{AGENT_NAMES[filterAgent] ?? t('organizations.audit_logs.other_agent')}
+							</span>
+						{:else}
+							{t('organizations.audit_logs.any_agent')}
+						{/if}
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Item value="">{t('organizations.audit_logs.any_agent')}</Select.Item>
+						{#each Object.entries(AGENT_NAMES) as [value, name] (value)}
+							<Select.Item {value}>
+								<AgentIcon agent={value} class="size-4 shrink-0" />
+								{name}
+							</Select.Item>
+						{/each}
+						<Select.Item value="other">
+							<AgentIcon agent="other" class="size-4 shrink-0" />
+							{t('organizations.audit_logs.other_agent')}
+						</Select.Item>
 					</Select.Content>
 				</Select.Root>
 			</div>
@@ -407,9 +453,17 @@
 				{entry.actor_email ? initials(entry.actor_name || entry.actor_email) : '?'}
 			</Avatar.Fallback>
 		</Avatar.Root>
-		<span class="min-w-0 truncate text-sm">
-			{entry.actor_email ?? t('organizations.audit_logs.deleted_user')}
-		</span>
+		<div class="min-w-0">
+			<p class="truncate text-sm">
+				{entry.actor_email ?? t('organizations.audit_logs.deleted_user')}
+			</p>
+			{#if entry.mcp_client}
+				<p class="text-muted-foreground flex items-center gap-1 text-xs">
+					<AgentIcon agent={entry.mcp_agent} class="size-3.5 shrink-0" />
+					<span class="truncate">{entry.mcp_client}</span>
+				</p>
+			{/if}
+		</div>
 	{/snippet}
 
 	{#snippet outcomeBadge(entry: AuditLogDto)}
@@ -475,7 +529,10 @@
 					{#if entry.target_name || entry.target_type}
 						<p class="text-muted-foreground text-sm">{@render target(entry)}</p>
 					{/if}
-					<p class="text-muted-foreground text-xs">{formatDate(entry.created_at)}</p>
+					<p class="text-muted-foreground text-xs">
+						{formatDate(entry.created_at)}
+						{#if entry.source_ip}· <span class="font-mono">{entry.source_ip}</span>{/if}
+					</p>
 				</div>
 			{/each}
 		</div>
@@ -496,6 +553,9 @@
 						<Table.Row class="hover:bg-muted/40 cursor-pointer" onclick={() => selectEntry(entry)}>
 							<Table.Cell class="whitespace-nowrap text-sm">
 								{formatDate(entry.created_at)}
+								{#if entry.source_ip}
+									<p class="text-muted-foreground font-mono text-xs">{entry.source_ip}</p>
+								{/if}
 							</Table.Cell>
 							<Table.Cell>
 								<div class="flex items-center gap-2">

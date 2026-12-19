@@ -1,20 +1,12 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import {
-		FieldGroup,
-		Field,
-		FieldLabel,
-		FieldDescription,
-	} from '#lib/components/ui/field/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
+	import { FieldGroup } from '#lib/components/ui/field/index.js';
+	import NewPasswordFields from '#lib/components/auth/new-password-fields.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { confirmPasswordReset } from '#lib/clients/auth-client.js';
 	import { ApiError } from '#lib/clients/base-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-
-	const id = $props.id();
 
 	const token = $derived(page.url.searchParams.get('token') ?? '');
 
@@ -54,78 +46,40 @@
 	}
 </script>
 
-<div class="bg-muted flex min-h-svh flex-col items-center justify-center p-6 md:p-10">
-	<div class="flex w-full max-w-sm flex-col gap-6">
-		<Card.Root class="p-0">
-			<Card.Content class="p-6 md:p-8">
-				{#if !token}
-					<FieldGroup>
-						<div class="flex flex-col items-center gap-2 text-center">
-							<h1 class="text-2xl font-bold">{t('auth.reset_password.link_incomplete')}</h1>
-							<p class="text-muted-foreground text-balance">
-								{t('auth.reset_password.link_needed')}
-							</p>
-						</div>
-						<FieldDescription class="text-center">
-							<a href="/forgot-password">{t('auth.reset_password.request_new_link')}</a>
-						</FieldDescription>
-					</FieldGroup>
-				{:else if done}
-					<FieldGroup>
-						<div class="flex flex-col items-center gap-2 text-center">
-							<h1 class="text-2xl font-bold">{t('auth.reset_password.password_updated')}</h1>
-							<p class="text-muted-foreground text-balance">
-								{t('auth.reset_password.sessions_signed_out')}
-							</p>
-						</div>
-						<Field>
-							<Button class="w-full" onclick={() => goto('/login')}
-								>{t('auth.reset_password.go_to_sign_in')}</Button>
-						</Field>
-					</FieldGroup>
-				{:else}
-					<form onsubmit={handleSubmit}>
-						<FieldGroup>
-							<div class="flex flex-col items-center gap-2 text-center">
-								<h1 class="text-2xl font-bold">{t('auth.reset_password.set_new_password')}</h1>
-							</div>
-
-							{#if error}
-								<p class="text-destructive text-center text-sm font-medium">{error}</p>
-							{/if}
-
-							<Field>
-								<FieldLabel for="password-{id}">{t('auth.reset_password.new_password')}</FieldLabel>
-								<Input
-									id="password-{id}"
-									type="password"
-									autocomplete="new-password"
-									disabled={loading}
-									bind:value={password} />
-							</Field>
-
-							<Field>
-								<FieldLabel for="confirm-{id}"
-									>{t('auth.reset_password.confirm_password')}</FieldLabel>
-								<Input
-									id="confirm-{id}"
-									type="password"
-									autocomplete="new-password"
-									disabled={loading}
-									bind:value={confirmPassword} />
-							</Field>
-
-							<Field>
-								<Button type="submit" class="w-full" disabled={loading}>
-									{loading
-										? t('auth.reset_password.save')
-										: t('auth.reset_password.set_new_password')}
-								</Button>
-							</Field>
-						</FieldGroup>
-					</form>
-				{/if}
-			</Card.Content>
-		</Card.Root>
-	</div>
-</div>
+<AuthPanel
+	heading={!token
+		? t('auth.reset_password.link_incomplete')
+		: done
+			? t('auth.reset_password.password_updated')
+			: t('auth.reset_password.set_new_password')}>
+	{#if !token || done}
+		<p class="mt-3 max-w-sm text-balance text-muted-foreground" role="status">
+			{done ? t('auth.reset_password.sessions_signed_out') : t('auth.reset_password.link_needed')}
+		</p>
+		<Button
+			class="mt-6 h-auto min-h-12 w-full max-w-sm py-2 text-base whitespace-normal"
+			href={done ? '/login' : '/forgot-password'}>
+			{done ? t('auth.reset_password.go_to_sign_in') : t('auth.reset_password.request_new_link')}
+		</Button>
+	{:else}
+		<form onsubmit={handleSubmit} class="mt-6 w-full max-w-sm text-left">
+			<FieldGroup class="gap-4">
+				<NewPasswordFields
+					label={t('auth.reset_password.new_password')}
+					confirmLabel={t('auth.reset_password.confirm_password')}
+					disabled={loading}
+					bind:password
+					bind:confirmPassword />
+				{#if error}<p class="text-sm font-medium text-destructive" role="alert">{error}</p>{/if}
+				<Button
+					type="submit"
+					class="h-auto min-h-12 w-full py-2 text-base whitespace-normal"
+					disabled={loading}>
+					{loading ? t('auth.reset_password.save') : t('auth.reset_password.set_new_password')}
+				</Button>
+			</FieldGroup>
+		</form>
+		<Button variant="link" class="mt-3 min-h-11 text-foreground underline" href="/forgot-password"
+			>{t('auth.reset_password.request_new_link')}</Button>
+	{/if}
+</AuthPanel>

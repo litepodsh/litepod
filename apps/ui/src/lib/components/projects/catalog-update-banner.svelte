@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -151,7 +152,7 @@
 				{#if update.env.added.length > 0}
 					<div class="rounded-lg border p-3">
 						<Label class="flex items-start gap-2">
-							<input type="checkbox" class="mt-1" bind:checked={addEnv} disabled={!canUpdate} />
+							<Checkbox class="mt-1" bind:checked={addEnv} disabled={!canUpdate} />
 							<span>
 								{t('projects.catalog_update.env_added')}
 								<span class="text-muted-foreground block text-xs font-normal">
@@ -231,14 +232,13 @@
 									changed && replaceCompose && !applied && 'line-through opacity-50',
 								]}>
 								{#if changed && replaceCompose && canUpdate}
-									<input
-										type="checkbox"
-										class="mt-0.5"
+									<Checkbox
+										class="mt-0.5 [--hit-y:0px]"
 										checked={applied}
 										aria-label={t('projects.catalog_update.apply_line')}
-										onchange={(event) => toggleLine(index, event.currentTarget.checked)} />
+										onCheckedChange={(checked) => toggleLine(index, checked)} />
 								{:else if replaceCompose && canUpdate}
-									<span class="w-3.25 shrink-0"></span>
+									<span class="w-4 shrink-0"></span>
 								{/if}
 								<span class="whitespace-pre"
 									>{line.tag === 'insert'
@@ -250,7 +250,7 @@
 						{/each}
 					</div>
 					<Label class="flex items-center gap-2">
-						<input type="checkbox" bind:checked={replaceCompose} disabled={!canUpdate} />
+						<Checkbox bind:checked={replaceCompose} disabled={!canUpdate} />
 						{customized
 							? t('projects.catalog_update.replace_customized')
 							: t('projects.catalog_update.replace')}

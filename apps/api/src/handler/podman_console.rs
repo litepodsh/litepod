@@ -148,6 +148,7 @@ fn audit(
     let action = action.to_string();
     let target_type = target_type.to_string();
     let target = target.to_string();
+    let context = crate::security::middleware::request_context::current();
     tokio::spawn(async move {
         audit_log::record(
             &state,
@@ -158,7 +159,7 @@ fn audit(
             Some(&target),
             Some(&target),
             None,
-            None,
+            context.as_ref(),
             None,
             None,
         )

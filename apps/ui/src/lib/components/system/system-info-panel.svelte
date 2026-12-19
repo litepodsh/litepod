@@ -8,6 +8,8 @@
 	import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
 	import ClockIcon from '@lucide/svelte/icons/clock';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import SoftSwitch from '#lib/components/custom/soft-switch.svelte';
+	import { Label } from '#lib/components/ui/label/index.js';
 	import CopyButton from '#lib/components/custom/copy-button.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { toast } from '#lib/utils/toast.js';
@@ -21,6 +23,7 @@
 		triggerUpdateCheck,
 		type SystemVersion,
 	} from '#lib/clients/system-client.js';
+	import { getS3Config, setBackupBeforeUpdate } from '#lib/clients/backup-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { pollWhileVisible } from '#lib/utils/poll.js';
 
@@ -29,6 +32,9 @@
 	let loadError = $state<string | null>(null);
 	let checking = $state(false);
 	let stopPoll: (() => void) | null = null;
+	let backupStorage = $state<'loading' | 'missing' | 'ready'>('loading');
+	let backupBeforeUpdate = $state(false);
+	let savingBackup = $state(false);
 	const channelLabel = $derived(info?.state.channel === 'next' ? 'Next' : 'Stable');
 	const runningVersion = $derived(info?.version ?? '');
 	const updateReady = $derived(isInstallableUpdate(info));
@@ -84,6 +90,32 @@
 		}
 	}
 
+	async function loadBackupSetting() {
+		try {
+			const config = await getS3Config();
+			backupBeforeUpdate = config?.backup_before_update ?? false;
+			backupStorage = config ? 'ready' : 'missing';
+		} catch (error) {
+			toast.error(
+				error instanceof Error ? error.message : t('operations.system.backup_before_update_failed'),
+			);
+		}
+	}
+
+	async function toggleBackup(enabled: boolean) {
+		savingBackup = true;
+		try {
+			await setBackupBeforeUpdate(enabled);
+		} catch (error) {
+			backupBeforeUpdate = !enabled;
+			toast.error(
+				error instanceof Error ? error.message : t('operations.system.backup_before_update_failed'),
+			);
+		} finally {
+			savingBackup = false;
+		}
+	}
+
 	async function check() {
 		if (checking) return;
 		checking = true;
@@ -114,6 +146,7 @@
 
 	// The System page checks sysadmin access before mounting this panel.
 	onMount(async () => {
+		void loadBackupSetting();
 		await load();
 		startPolling();
 	});
@@ -238,6 +271,26 @@
 						</p>
 						{@render commandBox(switchCommand)}
 					</details>
+				{/if}
+				{#if !info.panel_only}
+					<div class="flex items-center justify-between gap-4">
+						<div class="min-w-0">
+							<Label for="backup-before-update"
+								>{t('operations.system.backup_before_update')}</Label>
+							<p class="mt-1 text-xs text-muted-foreground">
+								{#if backupStorage === 'missing'}
+									{t('operations.system.backup_before_update_no_storage')}
+								{:else}
+									{t('operations.system.backup_before_update_hint')}
+								{/if}
+							</p>
+						</div>
+						<SoftSwitch
+							id="backup-before-update"
+							bind:checked={backupBeforeUpdate}
+							onCheckedChange={(enabled) => void toggleBackup(enabled)}
+							disabled={backupStorage !== 'ready' || savingBackup || updateState.applying} />
+					</div>
 				{/if}
 				<dl class="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
 					{@render fact(t('operations.system.check_interval'), checkIntervalLabel)}

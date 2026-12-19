@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SearchableMenu from '#lib/components/custom/searchable-menu.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
@@ -76,30 +77,31 @@
 			<Button
 				{...props}
 				variant="outline"
-				class={cn('h-9 w-full justify-between px-3 font-normal', triggerClass)}
+				class={cn('h-9 w-full justify-between rounded-[12px] px-3 font-normal', triggerClass)}
 				role="combobox"
 				aria-expanded={open}
 				aria-label={placeholder}
 				{disabled}>
 				<ServerOption server={selected} detail={selected?.detail} {placeholder} class="flex-1" />
-				<ChevronDownIcon class="size-4 shrink-0 opacity-60" />
+				<ChevronDownIcon
+					class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-(--lp-ease) {open
+						? 'rotate-180'
+						: ''}" />
 			</Button>
 		{/snippet}
 	</Popover.Trigger>
-	<Popover.Content class="w-72 p-0" align="start">
-		<Command.Root>
-			<Command.Input placeholder={searchPlaceholder} />
-			<Command.List>
-				<Command.Empty>{emptyText}</Command.Empty>
-				{#each items as item (item.value)}
-					<Command.Item
-						value={[item.name, item.detail, item.distribution, item.os].filter(Boolean).join(' ')}
-						data-checked={item.value === value}
-						onSelect={() => choose(item)}>
-						<ServerOption server={item} detail={item.detail} class="flex-1" />
-					</Command.Item>
-				{/each}
-			</Command.List>
-		</Command.Root>
-	</Popover.Content>
+	<SearchableMenu placeholder={searchPlaceholder}>
+		<Command.Empty>{emptyText}</Command.Empty>
+		<Command.Group>
+			{#each items as item (item.value)}
+				<Command.Item
+					value={[item.name, item.detail, item.distribution, item.os].filter(Boolean).join(' ')}
+					data-checked={item.value === value}
+					aria-current={item.value === value}
+					onSelect={() => choose(item)}>
+					<ServerOption server={item} detail={item.detail} class="flex-1" />
+				</Command.Item>
+			{/each}
+		</Command.Group>
+	</SearchableMenu>
 </Popover.Root>

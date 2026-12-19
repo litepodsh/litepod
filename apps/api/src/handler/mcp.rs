@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     assistant::{actions, capabilities, tools},
     dtos::response::AppError,
+    handler::oauth::ui_url,
     mcp::{self as server, catalog_check, direct, protocol, session},
     security::{
         authz::extract::{RequireOrg, perm},
@@ -83,7 +84,10 @@ pub async fn mcp_handler(
     }
 
     let reply = match request.method.as_str() {
-        "server/discover" => protocol::success(&id, protocol::discover(&state.version)),
+        "server/discover" => protocol::success(
+            &id,
+            protocol::discover(&state.version, &ui_url(&state).await),
+        ),
         "initialize" => protocol::success(
             &id,
             protocol::initialize(
@@ -92,6 +96,7 @@ pub async fn mcp_handler(
                     .get("protocolVersion")
                     .and_then(Value::as_str),
                 &state.version,
+                &ui_url(&state).await,
             ),
         ),
         "ping" => protocol::success(&id, json!({})),

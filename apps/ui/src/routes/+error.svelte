@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { t } from '#lib/i18n/index.svelte.js';
+	import { teapot, TEAPOT_ROWS, type Paint } from '#lib/utils/teapot.js';
 
 	// 3x5 pixel digits, drawn on the same cell board as the app error page Caddy serves.
 	const GLYPHS: Record<string, string[]> = {
@@ -23,10 +24,11 @@
 	const SIZE = 10;
 	const VARIANTS = ['digits', 'scan', 'wander', 'assemble'] as const;
 	type Variant = (typeof VARIANTS)[number];
-	type Paint = (x: number, y: number, color: 'ink' | 'accent', alpha: number) => void;
 	type Draw = (t: number, paint: Paint) => void;
 
 	const notFound = $derived(page.status === 404);
+	const isTeapot = $derived(page.status === 418);
+	const boardRows = $derived(isTeapot ? TEAPOT_ROWS : ROWS);
 	const code = $derived(String(page.status).padStart(3, '0').slice(-3));
 	const lit = $derived.by(() => {
 		const width = code.length * 3 * PX + (code.length - 1) * PX;
@@ -45,6 +47,25 @@
 		});
 		return cells;
 	});
+	const copy = $derived(
+		isTeapot
+			? {
+					eyebrow: t('auth.not_found.eyebrow_teapot'),
+					title: t('auth.not_found.teapot'),
+					lede: t('auth.not_found.teapot_lede'),
+				}
+			: notFound
+				? {
+						eyebrow: t('auth.not_found.eyebrow_not_found'),
+						title: t('auth.not_found.page_not_found'),
+						lede: t('auth.not_found.not_found_lede'),
+					}
+				: {
+						eyebrow: t('auth.not_found.eyebrow_error'),
+						title: t('auth.not_found.error'),
+						lede: t('auth.not_found.error_lede'),
+					},
+	);
 	// SvelteKit's stand-in for unexpected errors says nothing useful; keep it out of the footer.
 	const message = $derived(
 		page.error?.message && page.error.message !== 'Internal Error' ? page.error.message : null,
@@ -53,10 +74,12 @@
 	const rand = (n: number) => Math.floor(Math.random() * n);
 	const easeOut = (p: number) => 1 - (1 - Math.min(1, Math.max(0, p))) ** 3;
 
-	// 1. The code lights up left to right, then holds.
+	// Keep the code legible as the highlight passes over it.
 	function digits(cells: [number, number][]): Draw {
 		return (t, paint) => {
-			for (const [x, y] of cells) paint(x, y, 'accent', easeOut((t - x * 18 - y * 6) / 420));
+			for (const [x, y] of cells) {
+				paint(x, y, 'accent', 0.88 + 0.12 * Math.sin(x * 0.26 + y * 0.14 - t / 2600));
+			}
 		};
 	}
 
@@ -157,23 +180,20 @@
 
 	$effect(() => {
 		const cells = lit;
+		const rows = boardRows;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
 		const dpr = window.devicePixelRatio || 1;
 		canvas.width = COLS * SIZE * dpr;
-		canvas.height = ROWS * SIZE * dpr;
+		canvas.height = rows * SIZE * dpr;
 		ctx.scale(dpr, dpr);
 		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-		// `#digits`, `#scan`, `#wander` or `#assemble` forces one; otherwise it is a surprise.
+		// Keep the alternate animations available by URL fragment.
 		const hash = location.hash.slice(1) as Variant;
-		const variant: Variant = still
-			? 'digits'
-			: VARIANTS.includes(hash)
-				? hash
-				: VARIANTS[rand(VARIANTS.length)];
-		const draw = { digits, scan, wander, assemble }[variant](cells);
+		const variant = !still && VARIANTS.includes(hash) ? hash : 'digits';
+		const draw = isTeapot ? teapot(COLS) : { digits, scan, wander, assemble }[variant](cells);
 		const css = getComputedStyle(canvas);
-		let colors = { ink: '', accent: '' };
+		let colors = { ink: '', accent: '', shine: '#fff' };
 		const paint: Paint = (x, y, color, alpha) => {
 			if (alpha <= 0) return;
 			ctx.globalAlpha = Math.min(1, alpha);
@@ -186,10 +206,18 @@
 			colors = {
 				ink: css.getPropertyValue('--foreground').trim(),
 				accent: css.getPropertyValue('--primary').trim(),
+				shine: '#fff',
 			};
-			ctx.clearRect(0, 0, COLS * SIZE, ROWS * SIZE);
-			for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) paint(x, y, 'ink', 0.06);
-			draw(still ? 1e9 : now - start, paint);
+			ctx.clearRect(0, 0, COLS * SIZE, rows * SIZE);
+			const elapsed = still ? 0 : now - start;
+			for (let y = 0; y < rows; y++) {
+				for (let x = 0; x < COLS; x++) {
+					paint(x, y, 'ink', 0.06);
+					const wave = Math.sin(x * 0.16 + y * 0.12 - elapsed / 4200);
+					paint(x, y, 'accent', 0.08 * (1 + wave));
+				}
+			}
+			draw(still && isTeapot ? 1e9 : elapsed, paint);
 			frame = requestAnimationFrame(loop);
 		});
 		return () => cancelAnimationFrame(frame);
@@ -197,32 +225,31 @@
 </script>
 
 <main
-	class="relative mx-auto flex min-h-screen max-w-2xl flex-col items-center justify-center bg-background px-6 py-10 text-center">
-	<canvas
-		bind:this={canvas}
-		width={COLS * SIZE}
-		height={ROWS * SIZE}
-		class="board w-full max-w-xl"
-		aria-hidden="true"></canvas>
+	class="relative mx-auto flex min-h-svh max-w-2xl flex-col items-center justify-center bg-background px-6 py-10 text-center">
+	<div class="relative w-full max-w-xl" aria-hidden="true">
+		<canvas
+			bind:this={canvas}
+			width={COLS * SIZE}
+			height={boardRows * SIZE}
+			class={['board relative w-full', isTeapot && 'board-teapot']}></canvas>
+	</div>
 
 	<p
 		class="mt-8 inline-flex items-center gap-2.5 font-mono text-xs tracking-[0.08em] text-muted-foreground uppercase">
 		<i class="size-2 bg-primary"></i>
-		{page.status} · {notFound
-			? t('auth.not_found.eyebrow_not_found')
-			: t('auth.not_found.eyebrow_error')}
+		{page.status} · {copy.eyebrow}
 	</p>
 	<h1 class="mt-4 text-[clamp(1.9rem,4.6vw,3.25rem)] leading-none font-semibold tracking-[-0.04em]">
-		{notFound ? t('auth.not_found.page_not_found') : t('auth.not_found.error')}
+		{copy.title}
 	</h1>
 	<p class="mx-auto mt-4 max-w-md text-base leading-relaxed text-muted-foreground">
-		{notFound ? t('auth.not_found.not_found_lede') : t('auth.not_found.error_lede')}
+		{copy.lede}
 	</p>
 
-	<div class="mt-6 flex items-center gap-3">
-		<Button href="/">{t('auth.not_found.go_home')}</Button>
-		{#if !notFound}
-			<Button variant="outline" onclick={() => location.reload()}>
+	<div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+		<Button class="min-h-11 px-5" href="/">{t('auth.not_found.go_home')}</Button>
+		{#if !notFound && !isTeapot}
+			<Button variant="outline" class="min-h-11 px-5" onclick={() => location.reload()}>
 				{t('auth.not_found.retry')}
 			</Button>
 		{/if}
@@ -239,5 +266,9 @@
 	/* Fade the board out at the edges, like the cell field on the app error page. */
 	.board {
 		mask-image: radial-gradient(closest-side, #000 55%, transparent);
+	}
+	/* The pot reaches further down than the digits; keep its base solid. */
+	.board-teapot {
+		mask-image: radial-gradient(closest-side, #000 78%, transparent);
 	}
 </style>

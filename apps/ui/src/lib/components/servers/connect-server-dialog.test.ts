@@ -6,7 +6,28 @@ import { createServer } from '#lib/clients/server-client.js';
 vi.mock('#lib/utils/tab-shortcut.js', () => ({ tabShortcutDigit: () => undefined }));
 vi.mock('#lib/clients/server-client.js', () => ({
 	createServer: vi.fn(async () => ({ server: { id: 'remote' } })),
+	getSshKeyTypes: async () => ['ed25519', 'ecdsa', 'mldsa44-ed25519'],
+	getServerPublicKey: async () => ({
+		public_key: 'test key',
+		authorized_keys_command: 'test command',
+	}),
 	getTunnelCommand: async () => 'test setup script',
+	confirmHostKey: async () => ({ host_key_fingerprint: 'SHA256:test', state: 'needs_setup' }),
+	preflightServer: vi
+		.fn()
+		.mockResolvedValueOnce({
+			server: { id: 'remote' },
+			observed_host_key_fingerprint: 'SHA256:test',
+		})
+		.mockRejectedValueOnce(new Error('Permission denied (publickey).'))
+		.mockResolvedValueOnce({
+			server: {
+				state: 'needs_setup',
+				host_key_fingerprint: 'SHA256:test',
+				facts: { capacity: {} },
+			},
+			observed_host_key_fingerprint: null,
+		}),
 }));
 Element.prototype.scrollIntoView ??= () => {};
 vi.hoisted(() =>
@@ -47,7 +68,44 @@ it('registers a reverse server without an address or an inbound SSH rule', async
 		expect.objectContaining({
 			reverse_ssh: true,
 			ingress_mode: 'private_relay',
-			credential: { kind: 'generate' },
+			credential: { kind: 'generate', key_type: 'ed25519' },
 		}),
 	);
+});
+
+it('offers only supported management keys for direct SSH and submits the selection', async () => {
+	render(ConnectServerDialog, {
+		open: true,
+		organizationId: 'org',
+		isSysadmin: true,
+		cloudMode: false,
+		onDone: vi.fn(),
+	});
+	await fireEvent.input(await screen.findByPlaceholderText('web-01'), {
+		target: { value: 'edge' },
+	});
+	await fireEvent.input(screen.getByPlaceholderText('203.0.113.10'), {
+		target: { value: 'example.org' },
+	});
+	await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+	const trigger = screen.getByLabelText('SSH management key type');
+	expect(trigger.textContent).toContain('Ed25519');
+	await fireEvent.keyDown(trigger, { key: 'Enter' });
+	const unsupported = await screen.findByRole('option', { name: /ML-DSA-87/ });
+	expect(unsupported.hasAttribute('data-disabled')).toBe(true);
+	await fireEvent.pointerUp(screen.getByRole('option', { name: /ML-DSA-44/ }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Register and continue' }));
+	expect(createServer).toHaveBeenCalledWith(
+		'org',
+		expect.objectContaining({
+			reverse_ssh: false,
+			credential: { kind: 'generate', key_type: 'mldsa44-ed25519' },
+		}),
+	);
+	await fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Trust this fingerprint' }));
+	expect(await screen.findByText('Permission denied (publickey).')).toBeTruthy();
+	expect(screen.queryByRole('button', { name: 'Install and configure' })).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }));
+	expect(await screen.findByRole('button', { name: 'Install and configure' })).toBeTruthy();
 });

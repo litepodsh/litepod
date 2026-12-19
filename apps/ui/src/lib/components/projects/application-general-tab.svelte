@@ -2,6 +2,7 @@
 	import { allowedHere } from '#lib/state/permissions.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
 	import GitProviderIcon from '#lib/components/custom/git-provider-icon.svelte';
@@ -408,6 +409,29 @@
 		}
 	}
 
+	// Picking Static only shows the upload; the source switches once there is something to
+	// serve (an upload or a deploy), so a misclick never drops the repository settings.
+	let staticPending = $derived(deployType === 'static' && source.deploy_type !== 'static');
+
+	async function commitStatic() {
+		if (staticPending) await save();
+	}
+
+	async function uploadArtifact(file: File) {
+		const before = deployment.artifact;
+		await onUpload(file);
+		if (deployment.artifact && deployment.artifact !== before) await commitStatic();
+	}
+
+	async function deployNow() {
+		try {
+			await commitStatic();
+		} catch {
+			return;
+		}
+		await onDeploy(cleanBuild);
+	}
+
 	// A project ZIP rarely ships a Dockerfile, so a fresh ZIP source starts on Railpack.
 	function chooseZipSource() {
 		if (!source.source_upload) buildMethod = 'railpack';
@@ -603,7 +627,7 @@
 								: t('projects.application_general.deploy_tip'),
 							icon: RocketIcon,
 							label: deployLabel(containerIsRunning),
-							onclick: () => onDeploy(cleanBuild),
+							onclick: deployNow,
 							disabled: busy || !canDeploy,
 						})}
 						{#if containerStatus?.label === 'Running'}
@@ -880,11 +904,12 @@
 				><ContainerIcon class="size-4" />
 				{t('projects.application_general.registry_image')}</Button>
 		</div>
-		{#if deployType === 'static' && source.deploy_type === 'git'}
-			<div class="mt-4">
-				<Button variant="outline" disabled={busy} onclick={save}
-					>{t('projects.application_general.save_as_static')}</Button>
-			</div>
+		{#if staticPending}
+			<p class="mt-3 text-xs text-muted-foreground">
+				{deployment.artifact
+					? t('projects.application_general.static_pending_with_files')
+					: t('projects.application_general.static_pending')}
+			</p>
 		{/if}
 		{#if deployType === 'static'}
 			<div class="mt-5">
@@ -894,7 +919,7 @@
 					description={t('projects.application_general.artifact_description')}
 					validate={validateArtifactFile}
 					onMultipleFiles={() => toast.error(t('projects.application_general.one_file_at_a_time'))}
-					{onUpload}
+					onUpload={uploadArtifact}
 					onDelete={onRemoveArtifact}
 					downloadUrl={artifactDownloadUrl}
 					currentFile={deployment.artifact
@@ -1070,11 +1095,11 @@
 				</div>
 				<div class="grid gap-2">
 					<Label for="restart-policy">{t('projects.application_general.restart_policy')}</Label>
-					<select
+					<NativeSelect.Root
 						id="restart-policy"
 						bind:value={restartPolicy}
 						disabled={busy}
-						class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50">
+						class="w-full">
 						<option value="unless-stopped"
 							>{t('projects.application_general.restart_policy_unless_stopped')}</option>
 						<option value="always"
@@ -1082,7 +1107,7 @@
 						<option value="on-failure"
 							>{t('projects.application_general.restart_policy_on_failure')}</option>
 						<option value="no">{t('projects.application_general.restart_policy_no')}</option>
-					</select>
+					</NativeSelect.Root>
 					<p class="text-xs text-muted-foreground">
 						{t('projects.application_general.restart_policy_hint')}
 					</p>

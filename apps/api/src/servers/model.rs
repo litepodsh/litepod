@@ -5,6 +5,27 @@ use utoipa::ToSchema;
 
 use crate::dtos::response::AppError;
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SshKeyType {
+    #[default]
+    Ed25519,
+    Ecdsa,
+    Mldsa44Ed25519,
+    Mldsa87P384,
+}
+
+impl SshKeyType {
+    pub fn algorithm(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "ssh-ed25519",
+            Self::Ecdsa => "ecdsa-sha2-nistp256",
+            Self::Mldsa44Ed25519 => "ssh-mldsa44-ed25519",
+            Self::Mldsa87P384 => "ssh-mldsa87-p384",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IngressMode {

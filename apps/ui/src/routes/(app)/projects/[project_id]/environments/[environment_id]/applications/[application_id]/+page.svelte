@@ -2585,38 +2585,8 @@
 						onComposeContentChange={(content) => (composeContent = content)}
 						onCreateRuntimeVariables={handleCreateRuntimeVariables}
 						{templateDocsUrl} />
-					<!-- Next to the source and build method: where it builds is part of how. -->
 					{#if environment && organizationId}
-						<div class="mt-6">
-							<ApplicationBuildServerCard
-								{organizationId}
-								{projectId}
-								environmentId={environment.id}
-								{applicationId}
-								deployType={source.deploy_type}
-								buildMethod={source.build_method}
-								runsOn={application.server?.name ?? application.server_group?.name ?? null}
-								canWrite={allowed('app.update', {
-									projectId,
-									environmentId: environment.id,
-								})} />
-						</div>
-						{#if application.server}
-							<div class="mt-6">
-								<ApplicationMoveCard
-									{organizationId}
-									{projectId}
-									environmentId={environment.id}
-									{applicationId}
-									serverId={application.server.id}
-									canWrite={allowed('app.update', {
-										projectId,
-										environmentId: environment.id,
-									})}
-									onMoved={() => void refreshGeneral()} />
-							</div>
-						{/if}
-						{#if !application.preview_of}
+						{#if !application.preview_of && source.deploy_type === 'git'}
 							<div class="mt-6">
 								<ApplicationPreviewsCard
 									{organizationId}
@@ -2795,6 +2765,33 @@
 							onSaveHealthCheck={saveHealthCheck}
 							onSaveRuntimeLimits={saveRuntimeLimits} />
 						{#if environment && organizationId}
+							{#if source.deploy_type === 'git'}
+								<ApplicationBuildServerCard
+									{organizationId}
+									{projectId}
+									environmentId={environment.id}
+									{applicationId}
+									deployType={source.deploy_type}
+									buildMethod={source.build_method}
+									runsOn={application.server?.name ?? application.server_group?.name ?? null}
+									canWrite={allowed('app.update', {
+										projectId,
+										environmentId: environment.id,
+									})} />
+							{/if}
+							{#if application.server}
+								<ApplicationMoveCard
+									{organizationId}
+									{projectId}
+									environmentId={environment.id}
+									{applicationId}
+									serverId={application.server.id}
+									canWrite={allowed('app.update', {
+										projectId,
+										environmentId: environment.id,
+									})}
+									onMoved={() => void refreshGeneral()} />
+							{/if}
 							<ApplicationBootPolicyCard
 								{organizationId}
 								{projectId}
@@ -3001,6 +2998,22 @@
 								'runtime',
 								text,
 							)} />
+				{/if}
+				<!-- Database templates render their own Advanced view above; moving still applies. -->
+				{#if activeTab === 'advanced' && isInfrastructureTemplate && application.server && environment && organizationId}
+					<div class="mt-6">
+						<ApplicationMoveCard
+							{organizationId}
+							{projectId}
+							environmentId={environment.id}
+							{applicationId}
+							serverId={application.server.id}
+							canWrite={allowed('app.update', {
+								projectId,
+								environmentId: environment.id,
+							})}
+							onMoved={() => void refreshGeneral()} />
+					</div>
 				{/if}
 			</div>
 		{/if}

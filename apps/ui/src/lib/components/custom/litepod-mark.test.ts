@@ -5,7 +5,7 @@ import LitepodMark from './litepod-mark.svelte';
 it('is an accessible monochrome mark', () => {
 	const { getByRole, container } = render(LitepodMark);
 	expect(getByRole('img').getAttribute('aria-label')).toBe('Litepod');
-	expect(container.querySelector('rect[fill="currentColor"]')).toBeTruthy();
+	expect(container.querySelector('path[fill="currentColor"]')).toBeTruthy();
 });
 
 it('keeps ids unique across instances', () => {

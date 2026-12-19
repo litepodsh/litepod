@@ -1,10 +1,11 @@
 <script lang="ts">
+	import SearchableMenu from '#lib/components/custom/searchable-menu.svelte';
 	import type { Snippet } from 'svelte';
 	import { Button, type ButtonSize, type ButtonVariant } from '#lib/components/ui/button/index.js';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { cn } from '#lib/utils.js';
-	import CheckIcon from '@lucide/svelte/icons/check';
+	import { t } from '#lib/i18n/index.svelte.js';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 
 	export type SearchableDropdownItem = {
@@ -25,10 +26,11 @@
 
 	let {
 		items,
+		id,
 		selectedValue = $bindable<string | null>(null),
 		label = 'Select an option',
-		searchPlaceholder = 'Search…',
-		emptyText = 'No options found.',
+		searchPlaceholder = t('common.common.search'),
+		emptyText = t('common.common.no_results'),
 		disabled = false,
 		onSelect,
 		icon,
@@ -38,6 +40,7 @@
 		triggerClass = '',
 	}: {
 		items: SearchableDropdownItem[];
+		id?: string;
 		selectedValue?: string | null;
 		label?: string;
 		searchPlaceholder?: string;
@@ -76,13 +79,17 @@
 </script>
 
 <Popover.Root bind:open>
-	<Popover.Trigger>
+	<Popover.Trigger {id}>
 		{#snippet child({ props })}
 			<Button
 				{...props}
 				{variant}
 				{size}
-				class={cn('min-w-52 justify-between', triggerClass)}
+				class={cn(
+					'min-w-52 justify-between',
+					variant === 'outline' && 'rounded-[12px] px-3 font-normal',
+					triggerClass,
+				)}
 				role="combobox"
 				aria-expanded={open}
 				aria-label={label}
@@ -90,40 +97,39 @@
 				{@render leading?.()}
 				{#if icon && selectedItem?.icon}{@render icon(selectedItem.icon)}{/if}
 				<span class="truncate">{selectedItem?.label ?? label}</span>
-				<ChevronDownIcon class="size-4 shrink-0 opacity-60" />
+				<ChevronDownIcon
+					class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-(--lp-ease) {open
+						? 'rotate-180'
+						: ''}" />
 			</Button>
 		{/snippet}
 	</Popover.Trigger>
-	<Popover.Content class="w-72 p-0" align="start">
-		<Command.Root>
-			<Command.Input placeholder={searchPlaceholder} />
-			<Command.List>
-				<Command.Empty>{emptyText}</Command.Empty>
-				{#each groups as [heading, groupItems] (heading)}
-					<Command.Group heading={heading || undefined}>
-						{#each groupItems as item (item.value)}
-							<Command.Item
-								value={`${heading} ${item.label} ${item.description ?? ''}`}
-								disabled={item.disabled}
-								onSelect={() => select(item)}>
-								{#if icon && item.icon}{@render icon(item.icon)}{/if}
-								<div class="min-w-0 flex-1">
-									<p class="truncate">{item.label}</p>
-									{#if item.description}<p class="truncate text-xs text-muted-foreground">
-											{item.description}
-										</p>{/if}
-								</div>
-								{#if item.badge}
-									<span
-										class="text-muted-foreground shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase"
-										>{item.badge}</span>
-								{/if}
-								{#if item.value === selectedValue}<CheckIcon class="size-4" />{/if}
-							</Command.Item>
-						{/each}
-					</Command.Group>
+	<SearchableMenu placeholder={searchPlaceholder}>
+		<Command.Empty>{emptyText}</Command.Empty>
+		{#each groups as [heading, groupItems] (heading)}
+			<Command.Group heading={heading || undefined}>
+				{#each groupItems as item (item.value)}
+					<Command.Item
+						value={`${heading} ${item.label} ${item.description ?? ''}`}
+						data-checked={item.value === selectedValue}
+						aria-current={item.value === selectedValue}
+						disabled={item.disabled}
+						onSelect={() => select(item)}>
+						{#if icon && item.icon}{@render icon(item.icon)}{/if}
+						<div class="min-w-0 flex-1">
+							<p class="truncate" title={item.label}>{item.label}</p>
+							{#if item.description}<p class="truncate text-xs text-muted-foreground">
+									{item.description}
+								</p>{/if}
+						</div>
+						{#if item.badge}
+							<span
+								class="text-muted-foreground shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase"
+								>{item.badge}</span>
+						{/if}
+					</Command.Item>
 				{/each}
-			</Command.List>
-		</Command.Root>
-	</Popover.Content>
+			</Command.Group>
+		{/each}
+	</SearchableMenu>
 </Popover.Root>

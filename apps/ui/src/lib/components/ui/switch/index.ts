@@ -1,4 +1,4 @@
-import Root from './switch.svelte';
+import Root from '../../custom/soft-switch.svelte';
 
 export {
 	Root,

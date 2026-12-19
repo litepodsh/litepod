@@ -5,7 +5,7 @@ use crate::{
 };
 use podman_api::{
     models,
-    opts::{ContainerCreateOpts, ContainerDeleteOpts, ContainerRestartPolicy},
+    opts::{ContainerCreateOpts, ContainerDeleteOpts, ContainerListOpts, ContainerRestartPolicy},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -14,10 +14,12 @@ use tokio::{
 };
 
 const LABEL: &str = "sh.litepod.ssh-gateway";
+// Gateways created before the port was configurable have no label and publish 2222.
+const PORT_LABEL: &str = "sh.litepod.ssh-gateway.port";
 
 #[tokio::main(flavor = "current_thread")]
-pub async fn run(api: String) -> std::io::Result<()> {
-    let listener = TcpListener::bind(("0.0.0.0", 2222)).await?;
+pub async fn run(api: String, port: u16) -> std::io::Result<()> {
+    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let slots = Arc::new(Semaphore::new(512));
     loop {
         let (mut client, _) = listener.accept().await?;
@@ -29,7 +31,7 @@ pub async fn run(api: String) -> std::io::Result<()> {
             let _slot = slot;
             if let Ok(Ok(mut upstream)) = tokio::time::timeout(
                 Duration::from_secs(10),
-                TcpStream::connect((api.as_str(), 2222)),
+                TcpStream::connect((api.as_str(), port)),
             )
             .await
             {
@@ -39,13 +41,13 @@ pub async fn run(api: String) -> std::io::Result<()> {
     }
 }
 
-fn options(name: &str, image: &str, api: &str, network: &str) -> ContainerCreateOpts {
+fn options(name: &str, image: &str, api: &str, network: &str, port: u16) -> ContainerCreateOpts {
     ContainerCreateOpts::builder()
         .name(name)
         .image(image)
         .entrypoint(["/app/api"])
-        .command(["ssh-gateway", api])
-        .labels([(LABEL, api)])
+        .command(["ssh-gateway", api, &port.to_string()])
+        .labels([(LABEL, api.to_owned()), (PORT_LABEL, port.to_string())])
         .user("65534:65534")
         .read_only_fs(true)
         .drop_capabilities(["ALL"])
@@ -64,8 +66,8 @@ fn options(name: &str, image: &str, api: &str, network: &str) -> ContainerCreate
             },
         )])
         .portmappings([models::PortMapping {
-            container_port: Some(2222),
-            host_port: Some(2222),
+            container_port: Some(port),
+            host_port: Some(port),
             host_ip: None,
             protocol: Some("tcp".into()),
             range: None,
@@ -73,7 +75,27 @@ fn options(name: &str, image: &str, api: &str, network: &str) -> ContainerCreate
         .build()
 }
 
-pub async fn configure(state: &SharedState, enable: bool) -> Result<(), AppError> {
+/// Names the container already publishing `port`, so the error says what to move.
+async fn holder(podman: &podman_api::Podman, port: u16) -> Option<String> {
+    podman
+        .containers()
+        .list(&ContainerListOpts::builder().build())
+        .await
+        .ok()?
+        .into_iter()
+        .find(|c| {
+            c.ports.iter().flatten().any(|p| {
+                p.host_port.is_some_and(|start| {
+                    (start..=start.saturating_add(p.range.unwrap_or(1).saturating_sub(1)))
+                        .contains(&port)
+                })
+            })
+        })
+        .and_then(|c| c.names?.into_iter().next())
+}
+
+/// `Some(port)` publishes the receiver on that host port; `None` removes the gateway.
+pub async fn configure(state: &SharedState, port: Option<u16>) -> Result<(), AppError> {
     // Native installations already listen in the host network namespace.
     if state.stack_env_file.is_none()
         && (state.dev_mode || !std::path::Path::new("/run/.containerenv").exists())
@@ -87,27 +109,38 @@ pub async fn configure(state: &SharedState, enable: bool) -> Result<(), AppError
     let gateway = containers.get(&name);
     let error = |e: podman_api::Error| AppError::InternalError(format!("Reverse SSH gateway: {e}"));
     let mut created = false;
-    let id = if gateway.exists().await.map_err(error)? {
+    let mut existing = None;
+    if gateway.exists().await.map_err(error)? {
         let info = gateway.inspect().await.map_err(error)?;
-        if info
-            .config
-            .and_then(|c| c.labels)
-            .and_then(|labels| labels.get(LABEL).cloned())
-            .as_ref()
-            != Some(api)
-        {
+        let labels = info.config.and_then(|c| c.labels).unwrap_or_default();
+        if labels.get(LABEL) != Some(api) {
             return Err(AppError::ResourceInUse(format!(
                 "Container {name} already exists"
             )));
         }
-        if enable && info.state.is_some_and(|s| s.running == Some(true)) {
-            return Ok(());
+        let published = labels
+            .get(PORT_LABEL)
+            .map_or(Some(2222), |p| p.parse::<u16>().ok());
+        let id = info.id.ok_or(AppError::ResourceNotFound)?;
+        if port.is_some() && published == port {
+            if info.state.is_some_and(|s| s.running == Some(true)) {
+                return Ok(());
+            }
+            existing = Some(id);
+        } else {
+            containers
+                .get(&id)
+                .delete(&ContainerDeleteOpts::builder().force(true).build())
+                .await
+                .map_err(error)?;
         }
-        info.id.ok_or(AppError::ResourceNotFound)?
+    }
+    let Some(port) = port else {
+        return Ok(());
+    };
+    let id = if let Some(id) = existing {
+        id
     } else {
-        if !enable {
-            return Ok(());
-        }
         let image = containers
             .get(api)
             .inspect()
@@ -117,25 +150,23 @@ pub async fn configure(state: &SharedState, enable: bool) -> Result<(), AppError
             .ok_or(AppError::ResourceNotFound)?;
         created = true;
         containers
-            .create(&options(&name, &image, api, &state.podman_network))
+            .create(&options(&name, &image, api, &state.podman_network, port))
             .await
             .map_err(error)?
             .id
     };
     let owned = containers.get(&id);
-    if !enable {
-        return owned
-            .delete(&ContainerDeleteOpts::builder().force(true).build())
-            .await
-            .map_err(error);
-    }
     if let Err(e) = owned.start(None).await {
         if created {
             let _ = owned.remove().await;
         }
-        return Err(AppError::ResourceInUse(format!(
-            "Could not publish TCP 2222: {e}"
-        )));
+        return Err(AppError::ResourceInUse(match holder(&podman, port).await {
+            Some(other) => format!(
+                "TCP {port} is already published by container {}. Choose another reverse SSH port or move that container",
+                other.trim_start_matches('/')
+            ),
+            None => format!("Could not publish TCP {port}: {e}"),
+        }));
     }
     Ok(())
 }
@@ -144,13 +175,15 @@ pub async fn configure(state: &SharedState, enable: bool) -> Result<(), AppError
 mod tests {
     #[test]
     fn gateway_only_forwards_the_receiver_port_without_api_secrets() {
-        let opts = super::options("gateway", "image", "litepod-api", "litepod-network");
+        let opts = super::options("gateway", "image", "litepod-api", "litepod-network", 7022);
         let opts: serde_json::Value = serde_json::from_str(&opts.serialize().unwrap()).unwrap();
-        assert_eq!(opts["portmappings"][0]["host_port"], 2222);
+        assert_eq!(opts["portmappings"][0]["host_port"], 7022);
+        assert_eq!(opts["portmappings"][0]["container_port"], 7022);
         assert_eq!(
             opts["command"],
-            serde_json::json!(["ssh-gateway", "litepod-api"])
+            serde_json::json!(["ssh-gateway", "litepod-api", "7022"])
         );
+        assert_eq!(opts["labels"][super::PORT_LABEL], "7022");
         assert!(opts.get("mounts").is_none() && opts.get("env").is_none());
     }
 }

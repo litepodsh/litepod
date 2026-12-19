@@ -28,7 +28,7 @@ export type SessionDto = {
 	/** "device" for a signed-in browser, "mcp" for an agent grant. */
 	kind: 'device' | 'mcp';
 	client_name: string | null;
-	/** Detected agent: claude | chatgpt | hermes | other. */
+	/** Detected agent, e.g. `claude` or `codex`; `other` when unknown. See `agent-icon.svelte`. */
 	agent: string | null;
 	/** Set when an MCP grant died; null while it is open. */
 	closed_at: string | null;

@@ -12,11 +12,11 @@ touch "$HOME/.ssh/authorized_keys"
 chmod 600 "$HOME/.ssh/authorized_keys"
 grep -qxF '{key}' "$HOME/.ssh/authorized_keys" || printf '\n%s\n' '{key}' >> "$HOME/.ssh/authorized_keys"
 [[ -f "$dir/key" ]] || ssh-keygen -q -t ed25519 -N '' -f "$dir/key"
-printf '%s\n' '[{host}]:2222 {receiver}' > "$dir/known_hosts"
+printf '%s\n' '[{host}]:{receiver_port} {receiver}' > "$dir/known_hosts"
 cat > "$dir/config" <<'CONFIG'
 Host litepod
     HostName {host}
-    Port 2222
+    Port {receiver_port}
     User {token}
     IdentityFile ~/.ssh/litepod-{id}/key
     IdentitiesOnly yes

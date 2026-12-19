@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import {
 		getConsent,
@@ -16,6 +17,7 @@
 	const organizationId = organizationFromResource(params.get('resource') ?? '') ?? '';
 
 	let clientName = $state('');
+	let agent = $state<string | null>(null);
 	let organizationName = $state('');
 	let redirectHost = $state('');
 	let remote = $state(false);
@@ -34,6 +36,7 @@
 		try {
 			const info = await getConsent(organizationId, clientId, redirectUri);
 			clientName = info.client_name;
+			agent = info.agent;
 			organizationName = info.organization.name;
 			redirectHost = info.redirect_host;
 			remote = info.remote;
@@ -74,50 +77,53 @@
 	<title>{t('organizations.oauth.title')} - litepod</title>
 </svelte:head>
 
-<div class="bg-muted flex min-h-svh flex-col items-center justify-center p-6 md:p-10">
-	<Card.Root class="w-full max-w-md">
-		<Card.Header class="text-center">
-			<Card.Title>{t('organizations.oauth.title')}</Card.Title>
-		</Card.Header>
-		<Card.Content class="flex flex-col gap-4">
-			{#if loading}
-				<p class="text-muted-foreground text-center text-sm">{t('common.common.loading')}</p>
-			{:else if error}
-				<p class="text-destructive text-center text-sm font-medium">{error}</p>
-			{:else}
-				<p class="text-balance text-center text-sm font-medium">
-					{t('organizations.oauth.wants_access', {
-						client: clientName,
-						organization: organizationName,
-					})}
-				</p>
-				<p
-					class="text-muted-foreground border-border text-balance rounded-md border border-dashed px-3 py-2 text-center text-xs"
-					role="note">
-					{t('organizations.oauth.unverified')}
-				</p>
-				<p class="text-muted-foreground text-center text-sm">{t('organizations.oauth.can_do')}</p>
-				<p class="text-muted-foreground text-center text-xs">
-					{t('organizations.oauth.redirect_note', { host: redirectHost })}
-				</p>
+<AuthPanel heading={t('organizations.oauth.title')}>
+	<div class="mt-6 flex w-full max-w-sm flex-col gap-4">
+		{#if loading}
+			<p class="text-muted-foreground" role="status">{t('common.common.loading')}</p>
+		{:else if error}
+			<p class="font-medium text-destructive" role="alert">{error}</p>
+		{:else}
+			{#if agent}
+				<div class="mx-auto">
+					<!-- Codex signs in as OpenAI here; its own mark names it in the logs. -->
+					<AgentIcon agent={agent === 'codex' ? 'chatgpt' : agent} class="size-8" />
+				</div>
+			{/if}
+			<p class="text-lg font-semibold text-balance">
+				{t('organizations.oauth.wants_access', {
+					client: clientName,
+					organization: organizationName,
+				})}
+			</p>
+			<p class="text-pretty text-muted-foreground">{t('organizations.oauth.can_do')}</p>
+			<div
+				class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-left text-sm leading-relaxed">
+				<p role="note">{t('organizations.oauth.unverified')}</p>
 				{#if remote}
-					<p class="text-destructive text-balance text-center text-sm font-medium" role="alert">
+					<p class="font-medium text-destructive" role="alert">
 						{t('organizations.oauth.remote_warning', { host: redirectHost })}
 					</p>
 				{/if}
-				<div class="mt-2 flex gap-3">
-					<Button
-						variant="outline"
-						class="flex-1"
-						disabled={submitting}
-						onclick={() => decide(false)}>
-						{t('organizations.oauth.deny')}
-					</Button>
-					<Button class="flex-1" disabled={submitting} onclick={() => decide(true)}>
-						{submitting ? t('common.common.loading') : t('organizations.oauth.approve')}
-					</Button>
-				</div>
-			{/if}
-		</Card.Content>
-	</Card.Root>
-</div>
+				<p class="border-t pt-3 font-medium">
+					{t('organizations.oauth.redirect_note', { host: redirectHost })}
+				</p>
+			</div>
+			<div class="grid grid-cols-2 gap-3">
+				<Button
+					variant="outline"
+					class="min-h-12 whitespace-normal"
+					disabled={submitting}
+					onclick={() => decide(false)}>
+					{t('organizations.oauth.deny')}
+				</Button>
+				<Button
+					class="min-h-12 whitespace-normal"
+					disabled={submitting}
+					onclick={() => decide(true)}>
+					{submitting ? t('common.common.loading') : t('organizations.oauth.approve')}
+				</Button>
+			</div>
+		{/if}
+	</div>
+</AuthPanel>

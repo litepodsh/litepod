@@ -25,13 +25,23 @@ use crate::{
 
 struct Receiver {
     host: String,
+    port: u16,
     task: tokio::task::JoinHandle<()>,
 }
 static RECEIVER: tokio::sync::Mutex<Option<Receiver>> = tokio::sync::Mutex::const_new(None);
 const LOCAL: &str = "127.0.0.1";
+/// 2222 is the usual Git-over-SSH port of Forgejo and Gitea, so new receivers avoid it.
+pub const DEFAULT_PORT: u16 = 7022;
+/// Each server's forward listens on 127.0.0.1 in this range; the receiver binds 0.0.0.0.
+const FORWARD_PORTS: std::ops::RangeInclusive<u16> = 20_001..=30_000;
 
 pub fn enabled() -> bool {
     RECEIVER.try_lock().is_ok_and(|r| r.is_some())
+}
+
+/// The port the running receiver listens on, for the server setup instructions.
+pub fn port() -> Option<u16> {
+    RECEIVER.try_lock().ok()?.as_ref().map(|r| r.port)
 }
 
 // A stable, domain-separated host identity across API container replacements.
@@ -41,13 +51,25 @@ fn host_key() -> PrivateKey {
     Ed25519Keypair::from_seed(&mac.finalize().into_bytes().into()).into()
 }
 
-pub async fn settings(state: &SharedState) -> Result<String, AppError> {
-    Ok(
-        sqlx::query_scalar::<_, String>("SELECT host FROM reverse_ssh_settings WHERE id = 1")
-            .fetch_optional(&state.db)
-            .await?
-            .unwrap_or_else(|| std::env::var("LITEPOD_REVERSE_SSH_HOST").unwrap_or_default()),
+pub async fn settings(state: &SharedState) -> Result<(String, u16), AppError> {
+    if let Some((host, port)) = sqlx::query_as::<_, (String, i64)>(
+        "SELECT host, port FROM reverse_ssh_settings WHERE id = 1",
     )
+    .fetch_optional(&state.db)
+    .await?
+    {
+        return Ok((host, u16::try_from(port).unwrap_or(DEFAULT_PORT)));
+    }
+    // An unattended install never saved a row; servers it already enrolled dial 2222.
+    let enrolled =
+        sqlx::query_scalar::<_, i64>("SELECT EXISTS(SELECT 1 FROM servers WHERE reverse_ssh = 1)")
+            .fetch_one(&state.db)
+            .await?
+            != 0;
+    Ok((
+        std::env::var("LITEPOD_REVERSE_SSH_HOST").unwrap_or_default(),
+        if enrolled { 2222 } else { DEFAULT_PORT },
+    ))
 }
 
 pub async fn start(state: &SharedState) {
@@ -55,9 +77,9 @@ pub async fn start(state: &SharedState) {
         return;
     }
     let result = async {
-        let host = settings(state).await?;
+        let (host, port) = settings(state).await?;
         if !host.is_empty() {
-            configure(state, &host, false).await?;
+            configure(state, &host, port, false).await?;
         }
         Ok::<_, AppError>(())
     }
@@ -67,7 +89,12 @@ pub async fn start(state: &SharedState) {
     }
 }
 
-pub async fn configure(state: &SharedState, host: &str, save: bool) -> Result<(), AppError> {
+pub async fn configure(
+    state: &SharedState,
+    host: &str,
+    port: u16,
+    save: bool,
+) -> Result<(), AppError> {
     if state.is_cloud {
         return Err(AppError::InsufficientPermissions);
     }
@@ -80,9 +107,16 @@ pub async fn configure(state: &SharedState, host: &str, save: bool) -> Result<()
             "Enter a hostname or IPv4 address without a scheme or port".into(),
         ));
     }
+    if port < 1024 || FORWARD_PORTS.contains(&port) {
+        return Err(AppError::ValidationError(format!(
+            "Choose a port from 1024 to 65535 outside {}-{}",
+            FORWARD_PORTS.start(),
+            FORWARD_PORTS.end()
+        )));
+    }
     let mut current = RECEIVER.lock().await;
     if save
-        && settings(state).await? != host
+        && settings(state).await? != (host.to_owned(), port)
         && sqlx::query_scalar::<_, i64>(
             "SELECT EXISTS(SELECT 1 FROM servers WHERE reverse_ssh = 1)",
         )
@@ -91,31 +125,38 @@ pub async fn configure(state: &SharedState, host: &str, save: bool) -> Result<()
             != 0
     {
         return Err(AppError::ResourceInUse(
-            "Remove registered reverse SSH servers before changing the receiver".into(),
+            "Remove registered reverse SSH servers before changing the receiver host or port"
+                .into(),
         ));
     }
-    let listener = if !host.is_empty() && current.is_none() {
+    let previous = current.as_ref().map(|r| r.port);
+    let listener = if !host.is_empty() && previous != Some(port) {
         Some(
             TcpListener::bind(if cfg!(test) {
                 (LOCAL, 0)
             } else {
-                ("0.0.0.0", 2222)
+                ("0.0.0.0", port)
             })
             .await
-            .map_err(|e| AppError::ResourceInUse(format!("TCP 2222 is unavailable: {e}")))?,
+            .map_err(|e| AppError::ResourceInUse(format!("TCP {port} is unavailable: {e}")))?,
         )
     } else {
         None
     };
-    super::ssh_gateway::configure(state, !host.is_empty()).await?;
-    if save && let Err(error) = sqlx::query("INSERT INTO reverse_ssh_settings (id, host) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET host = excluded.host")
-        .bind(host).execute(&state.db).await {
-        let _ = super::ssh_gateway::configure(state,current.is_some()).await;
+    super::ssh_gateway::configure(state, (!host.is_empty()).then_some(port)).await?;
+    if save && let Err(error) = sqlx::query("INSERT INTO reverse_ssh_settings (id, host, port) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET host = excluded.host, port = excluded.port")
+        .bind(host).bind(i64::from(port)).execute(&state.db).await {
+        let _ = super::ssh_gateway::configure(state, previous).await;
         return Err(error.into());
     }
     if let Some(listener) = listener {
+        if let Some(old) = current.take() {
+            old.task.abort();
+            let _ = old.task.await;
+        }
         *current = Some(Receiver {
             host: host.to_owned(),
+            port,
             task: tokio::spawn(serve(listener, state.db.clone())),
         });
     } else if host.is_empty() {
@@ -216,19 +257,20 @@ pub async fn command(
     state: &SharedState,
     server: &ServerRecord,
 ) -> Result<Option<String>, AppError> {
-    let host = RECEIVER
+    let (host, receiver_port) = RECEIVER
         .lock()
         .await
         .as_ref()
-        .map(|r| r.host.clone())
+        .map(|r| (r.host.clone(), r.port))
         .ok_or_else(|| AppError::ValidationError("Reverse SSH is disabled".into()))?;
-    issue_command(state, server, &host).await
+    issue_command(state, server, &host, receiver_port).await
 }
 
 async fn issue_command(
     state: &SharedState,
     server: &ServerRecord,
     host: &str,
+    receiver_port: u16,
 ) -> Result<Option<String>, AppError> {
     if state.is_cloud || !server.reverse_ssh {
         return Err(AppError::ResourceNotFound);
@@ -266,6 +308,7 @@ async fn issue_command(
         id = id,
         port = port,
         host = host,
+        receiver_port = receiver_port,
         receiver = receiver,
         token = token,
         key = key
@@ -399,11 +442,22 @@ mod tests {
         assert!(matches!(result, Err(AppError::InsufficientPermissions)));
         for invalid in [
             "https://panel.example.org",
-            "host:2222",
+            "host:7022",
             "a\nUser root",
             "-oTest",
         ] {
-            assert!(configure(&state, invalid, true).await.is_err());
+            assert!(
+                configure(&state, invalid, DEFAULT_PORT, true)
+                    .await
+                    .is_err()
+            );
+        }
+        for port in [22, 20_001, 30_000] {
+            assert!(
+                configure(&state, "panel.example.org", port, true)
+                    .await
+                    .is_err()
+            );
         }
         let _ = update_reverse_ssh_handler(
             State(state.clone()),
@@ -413,10 +467,18 @@ mod tests {
         .await
         .unwrap();
         assert!(enabled());
-        assert_eq!(settings(&state).await.unwrap(), "panel.example.org");
-        configure(&state, "", true).await.unwrap();
+        assert_eq!(
+            settings(&state).await.unwrap(),
+            ("panel.example.org".to_owned(), DEFAULT_PORT)
+        );
+        configure(&state, "panel.example.org", 2223, true)
+            .await
+            .unwrap();
+        assert_eq!(RECEIVER.lock().await.as_ref().map(|r| r.port), Some(2223));
+        assert_eq!(settings(&state).await.unwrap().1, 2223);
+        configure(&state, "", 2223, true).await.unwrap();
         assert!(!enabled());
-        assert_eq!(settings(&state).await.unwrap(), "");
+        assert_eq!(settings(&state).await.unwrap().0, "");
         drop(state);
         crate::testing::cleanup_database(&path);
     }
@@ -436,7 +498,10 @@ mod tests {
             .unwrap()
             .port();
         let id = uuid::Uuid::now_v7().to_string();
-        let key = SshExecutor::generate_key().await.unwrap();
+        let target = SshTarget::parse(LOCAL, port, "litepod").unwrap();
+        let key = SshExecutor::generate_key(&target, Default::default())
+            .await
+            .unwrap();
         let record = repository::insert_pending(
             &state,
             &id,
@@ -468,7 +533,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let script = issue_command(&state, &record, LOCAL)
+        let script = issue_command(&state, &record, LOCAL, receiver)
             .await
             .unwrap()
             .unwrap();
@@ -483,9 +548,7 @@ mod tests {
             .split_once("\nCONFIG")
             .unwrap()
             .0;
-        let config = config
-            .replace("Port 2222", &format!("Port {receiver}"))
-            .replace(" 127.0.0.1:22", &format!(" 127.0.0.1:{dest_port}"));
+        let config = config.replace(" 127.0.0.1:22", &format!(" 127.0.0.1:{dest_port}"));
         let body = script
             .split_once('\n')
             .unwrap()
@@ -539,7 +602,7 @@ mod tests {
                 .is_none()
         );
         assert!(
-            issue_command(&state, &record, LOCAL)
+            issue_command(&state, &record, LOCAL, 2222)
                 .await
                 .unwrap()
                 .is_none()
@@ -563,7 +626,6 @@ mod tests {
             assert_eq!(&bytes, b"world");
             // A second SSH server behind the tunnel exercises Litepod's normal key scan.
             let inner = tokio::spawn(serve(destination, state.db.clone()));
-            let target = SshTarget::parse(LOCAL, port, "litepod").unwrap();
             let observed = SshExecutor::discover_host_key(&target).await.unwrap();
             assert_eq!(
                 observed.value,

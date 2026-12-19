@@ -2,8 +2,10 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { z } from 'zod';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import logo from '#lib/assets/favicon.svg';
+	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
+	import AuthFooter from '#lib/components/auth/auth-footer.svelte';
+	import NewPasswordFields from '#lib/components/auth/new-password-fields.svelte';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import {
 		FieldDescription,
 		FieldGroup,
@@ -13,7 +15,6 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { cn } from '#lib/utils.js';
 	import {
 		getRegistrationStatus,
 		register,
@@ -29,7 +30,7 @@
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let { class: className, ...restProps }: HTMLAttributes<HTMLDivElement> = $props();
-	const id = Math.random().toString(36).slice(2);
+	const id = $props.id();
 	let name = $state('');
 	let email = $state('');
 	let password = $state('');
@@ -47,17 +48,32 @@
 	let acceptTerms = $state(false);
 	const termsRequired = $derived(registrationStatus?.is_cloud ?? false);
 
-	const schema = z
-		.object({
-			name: z.string().min(1, t('auth.register.username_required')),
-			email: z.string().email(t('auth.register.invalid_email')),
-			password: z.string().min(8, t('auth.register.password_short')),
-			confirmPassword: z.string().min(1, t('auth.register.password_confirmation')),
-		})
-		.refine((data) => data.password === data.confirmPassword, {
-			message: t('auth.register.password_mismatch'),
-			path: ['confirmPassword'],
-		});
+	const statusFailed = $derived(!checking && !inviteToken && !registrationStatus);
+	const closed = $derived(!inviteToken && !registrationStatus?.public_registration_open);
+	const heading = $derived.by(() => {
+		if (checking) return t('auth.register.checking');
+		if (invitationUnavailable) return t('auth.register.invitation_unavailable');
+		if (statusFailed) return t('auth.register.unavailable');
+		if (closed) return t('auth.register.registration_by_invitation');
+		if (inviteToken) return t('auth.register.accept_invitation');
+		return registrationStatus?.is_cloud
+			? t('auth.register.create_your_account_organization')
+			: t('auth.register.create_first_administrator');
+	});
+
+	const schema = $derived(
+		z
+			.object({
+				name: z.string().min(1, t('auth.register.username_required')),
+				email: z.string().email(t('auth.register.invalid_email')),
+				password: z.string().min(8, t('auth.register.password_short')),
+				confirmPassword: z.string().min(1, t('auth.register.password_confirmation')),
+			})
+			.refine((data) => data.password === data.confirmPassword, {
+				message: t('auth.register.password_mismatch'),
+				path: ['confirmPassword'],
+			}),
+	);
 
 	onMount(async () => {
 		const token = new URLSearchParams(window.location.search).get('token');
@@ -145,165 +161,130 @@
 	}
 </script>
 
-<div
-	class={cn(
-		'bg-muted flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10',
-		className,
-	)}
-	{...restProps}>
-	<div class="w-full max-w-sm md:max-w-3xl">
-		<Card.Root class="overflow-hidden p-0">
-			<Card.Content class="grid p-0 md:grid-cols-2">
-				{#if checking}
-					<div class="flex items-center justify-center p-6 md:p-8">
-						<div class="text-muted-foreground">{t('auth.register.checking')}</div>
-					</div>
-				{:else if invitationUnavailable}
-					<div class="flex flex-col items-center justify-center gap-4 p-6 text-center md:p-8">
-						<h1 class="text-2xl font-bold">{t('auth.register.invitation_unavailable')}</h1>
-						<p class="text-destructive text-sm">{error}</p>
-						<Button href="/login">{t('auth.register.go_to_login')}</Button>
-					</div>
-				{:else if error && !inviteToken && !registrationStatus?.public_registration_open}
-					<div class="flex flex-col items-center justify-center gap-4 p-6 text-center md:p-8">
-						<h1 class="text-2xl font-bold">{t('auth.register.registration_by_invitation')}</h1>
-						<p class="text-destructive text-sm">{error}</p>
-						<Button href="/login">{t('auth.register.go_to_login')}</Button>
-					</div>
-				{:else if !inviteToken && !registrationStatus?.public_registration_open}
-					<div class="flex flex-col items-center justify-center gap-4 p-6 text-center md:p-8">
-						<h1 class="text-2xl font-bold">{t('auth.register.registration_by_invitation')}</h1>
-						<p class="text-muted-foreground">
-							{t('auth.register.invitation_description')}
-						</p>
-						<Button href="/login">{t('auth.register.go_to_login')}</Button>
-					</div>
-				{:else}
-					<form onsubmit={handleSubmit} class="p-6 md:p-8">
-						<FieldGroup>
-							<div class="flex flex-col items-center gap-2 text-center">
-								<h1 class="text-2xl font-bold">
-									{inviteToken
-										? t('auth.register.accept_invitation')
-										: registrationStatus?.is_cloud
-											? t('auth.register.create_your_account_organization')
-											: t('auth.register.create_first_administrator')}
-								</h1>
-								<p class="text-muted-foreground text-balance">
-									{inviteToken
-										? t('auth.register.set_password')
-										: registrationStatus?.is_cloud
-											? t('auth.register.your_account_organization')
-											: t('auth.register.setup_first_administrator')}
-								</p>
-							</div>
-							{#if error}<p class="text-destructive text-center text-sm font-medium">
-									{error}
-								</p>{/if}
-							<Field
-								><FieldLabel for="name-{id}">{t('auth.register.username')}</FieldLabel><Input
-									id="name-{id}"
-									autocomplete="nickname"
-									disabled={loading || !!inviteToken}
-									bind:value={name} /></Field>
-							<Field
-								><FieldLabel for="email-{id}">{t('auth.register.email')}</FieldLabel><Input
-									id="email-{id}"
-									type="email"
-									autocomplete="username"
-									disabled={loading || !!inviteToken}
-									bind:value={email} /></Field>
-							<Field
-								><FieldLabel for="password-{id}">{t('auth.register.password')}</FieldLabel><Input
-									id="password-{id}"
-									type="password"
-									autocomplete="new-password"
-									disabled={loading}
-									bind:value={password} /></Field>
-							<Field
-								><FieldLabel for="confirm-password-{id}"
-									>{t('auth.register.confirm_password')}</FieldLabel
-								><Input
-									id="confirm-password-{id}"
-									type="password"
-									autocomplete="new-password"
-									disabled={loading}
-									bind:value={confirmPassword} /></Field>
-							{#if !inviteToken && registrationStatus?.setup_token_required}
-								<Field
-									><FieldLabel for="setup-token-{id}">{t('auth.register.setup_token')}</FieldLabel
-									><Input
-										id="setup-token-{id}"
-										type="password"
-										autocomplete="off"
-										required
-										disabled={loading}
-										bind:value={setupToken} /><FieldDescription
-										>{t('auth.register.setup_token_hint')}</FieldDescription
-									></Field>
-							{/if}
-							{#if termsRequired}
-								<Field orientation="horizontal">
-									<Checkbox id="accept-terms-{id}" bind:checked={acceptTerms} disabled={loading} />
-									<FieldLabel for="accept-terms-{id}" class="text-sm font-normal leading-snug">
-										<span>
-											{t('auth.register.accept_terms_prefix')}
-											<a href="/terms" target="_blank" class="underline"
-												>{t('auth.login.terms_of_service')}</a
-											>,
-											<a href="/acceptable-use" target="_blank" class="underline"
-												>{t('auth.register.acceptable_use_policy')}</a>
-											{t('auth.login.terms_connector')}
-											<a href="/privacy" target="_blank" class="underline"
-												>{t('auth.login.privacy_policy')}</a
-											>.
-										</span>
-									</FieldLabel>
-								</Field>
-							{/if}
-							{#if !inviteToken && registrationStatus?.captcha_required}
-								<div
-									class="cf-turnstile"
-									data-sitekey={TURNSTILE_SITE_KEY}
-									data-action="turnstile-spin-v2"
-									bind:this={turnstileEl}>
-								</div>
-							{/if}
-							<Field
-								><Button type="submit" class="w-full" disabled={loading}
-									>{loading
-										? t('auth.register.save')
-										: inviteToken
-											? t('auth.register.activate_account')
-											: registrationStatus?.is_cloud
-												? t('auth.register.create_account_organization')
-												: t('auth.register.create_administrator')}</Button
-								></Field>
-						</FieldGroup>
-					</form>
+<AuthPanel centered {heading} class={className} {...restProps}>
+	{#if checking}
+		<Spinner class="mt-5 size-6" aria-label={heading} />
+	{:else if invitationUnavailable || closed}
+		{#if error}
+			<p class="mt-4 text-sm text-destructive" role="alert">{error}</p>
+		{:else}
+			<p class="mt-4 max-w-sm text-balance text-muted-foreground">
+				{t('auth.register.invitation_description')}
+			</p>
+		{/if}
+		{#if statusFailed}
+			<Button class="mt-6 min-h-11 px-5" onclick={() => location.reload()}
+				>{t('auth.not_found.retry')}</Button>
+		{/if}
+		<Button variant={statusFailed ? 'link' : 'default'} href="/login" class="mt-4 min-h-11 px-5"
+			>{t('auth.register.go_to_login')}</Button>
+	{:else}
+		<p class="mt-3 max-w-sm text-balance text-muted-foreground">
+			{inviteToken
+				? t('auth.register.set_password')
+				: registrationStatus?.is_cloud
+					? t('auth.register.your_account_organization')
+					: t('auth.register.setup_first_administrator')}
+		</p>
+		<form onsubmit={handleSubmit} class="mt-6 w-full max-w-sm text-left">
+			<FieldGroup class="gap-4">
+				<Field class="gap-2">
+					<FieldLabel for="name-{id}">{t('auth.register.username')}</FieldLabel>
+					<Input
+						id="name-{id}"
+						class="h-12 md:text-base"
+						autocomplete="nickname"
+						autocapitalize="none"
+						required
+						disabled={loading || !!inviteToken}
+						bind:value={name} />
+				</Field>
+				<Field class="gap-2">
+					<FieldLabel for="email-{id}">{t('auth.register.email')}</FieldLabel>
+					<Input
+						id="email-{id}"
+						class="h-12 md:text-base"
+						type="email"
+						autocomplete="username"
+						placeholder={t('auth.login.email_placeholder')}
+						required
+						disabled={loading || !!inviteToken}
+						bind:value={email} />
+				</Field>
+				<NewPasswordFields
+					label={t('auth.register.password')}
+					confirmLabel={t('auth.register.confirm_password')}
+					disabled={loading}
+					bind:password
+					bind:confirmPassword />
+				{#if !inviteToken && registrationStatus?.setup_token_required}
+					<Field class="gap-2">
+						<FieldLabel for="setup-token-{id}">{t('auth.register.setup_token')}</FieldLabel>
+						<Input
+							id="setup-token-{id}"
+							class="h-12 md:text-base"
+							type="password"
+							autocomplete="off"
+							required
+							disabled={loading}
+							aria-describedby="setup-hint"
+							bind:value={setupToken} />
+						<FieldDescription id="setup-hint"
+							>{t('auth.register.setup_token_hint')}</FieldDescription>
+					</Field>
 				{/if}
-				<div class="relative hidden overflow-hidden md:block">
-					<div class="absolute inset-0 bg-gradient-to-br from-[#EEF0FF] via-[#E6E7FC] to-[#F1E9FF]">
+				{#if termsRequired}
+					<Field orientation="horizontal" class="items-start">
+						<Checkbox
+							id="accept-terms-{id}"
+							class="mt-0.5 size-5 shrink-0"
+							bind:checked={acceptTerms}
+							disabled={loading} />
+						<FieldLabel for="accept-terms-{id}" class="text-sm leading-relaxed font-normal">
+							<span>
+								{t('auth.register.accept_terms_prefix')}
+								<a href="/terms" target="_blank" class="underline"
+									>{t('auth.login.terms_of_service')}</a
+								>,
+								<a href="/acceptable-use" target="_blank" class="underline"
+									>{t('auth.register.acceptable_use_policy')}</a>
+								{t('auth.login.terms_connector')}
+								<a href="/privacy" target="_blank" class="underline"
+									>{t('auth.login.privacy_policy')}</a
+								>.
+							</span>
+						</FieldLabel>
+					</Field>
+				{/if}
+				{#if !inviteToken && registrationStatus?.captcha_required}
+					<div
+						class="cf-turnstile self-center"
+						data-sitekey={TURNSTILE_SITE_KEY}
+						data-action="turnstile-spin-v2"
+						bind:this={turnstileEl}>
 					</div>
-					<div class="absolute inset-0 flex items-center justify-center">
-						<img
-							src={logo}
-							alt="litepod"
-							class="h-48 w-48 drop-shadow-[0_8px_24px_rgba(91,95,239,0.25)]" />
-					</div>
-				</div>
-			</Card.Content>
-		</Card.Root>
-		<FieldDescription class="px-6 text-center">
-			{#if registrationStatus?.is_cloud}
-				{t('auth.register.continue_terms')} <a href="/terms">{t('auth.login.terms_of_service')}</a>,
-				<a href="/acceptable-use">{t('legal.common.acceptable_use_policy')}</a>,
-				<a href="/refund">{t('auth.login.refund_policy')}</a>
-				{t('auth.login.terms_connector')}
-				<a href="/privacy">{t('auth.login.privacy_policy')}</a>.
-			{:else}
-				{t('legal.common.self_hosted_notice')}
-			{/if}
-		</FieldDescription>
-	</div>
-</div>
+				{/if}
+				{#if error}<p class="text-sm font-medium text-destructive" role="alert">{error}</p>{/if}
+				<Button
+					type="submit"
+					class="h-auto min-h-12 w-full py-2 text-base whitespace-normal"
+					disabled={loading}>
+					{loading
+						? t('auth.register.save')
+						: inviteToken
+							? t('auth.register.activate_account')
+							: registrationStatus?.is_cloud
+								? t('auth.register.create_account_organization')
+								: t('auth.register.create_administrator')}
+				</Button>
+			</FieldGroup>
+		</form>
+		{#if inviteToken || registrationStatus?.is_cloud}
+			<Button variant="link" href="/login" class="mt-2 min-h-11 text-foreground underline"
+				>{t('auth.login.back_to_sign_in')}</Button>
+		{/if}
+	{/if}
+	{#if !checking && registrationStatus}
+		<AuthFooter isCloud={registrationStatus.is_cloud} intro={t('auth.register.continue_terms')} />
+	{/if}
+</AuthPanel>

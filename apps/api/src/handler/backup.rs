@@ -90,6 +90,31 @@ pub async fn update_s3_config_handler(
     Ok(ok(config::save(&state, &req, &secret_access_key).await?))
 }
 
+#[derive(serde::Deserialize)]
+pub struct BackupBeforeUpdateRequest {
+    pub enabled: bool,
+}
+
+pub async fn update_backup_before_update_handler(
+    State(state): State<SharedState>,
+    Extension(user): Extension<AuthUser>,
+    Json(req): Json<BackupBeforeUpdateRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    if !user.is_sysadmin {
+        return Err(AppError::InsufficientPermissions);
+    }
+    config::set_backup_before_update(&state, req.enabled).await?;
+    let _ = crate::security::security_events::record(
+        &state,
+        None,
+        &user,
+        "backup.before_update_changed",
+        Some(if req.enabled { "on" } else { "off" }),
+    )
+    .await;
+    Ok(ok(req.enabled))
+}
+
 pub async fn list_backup_history_handler(
     State(state): State<SharedState>,
     Extension(user): Extension<AuthUser>,

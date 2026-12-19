@@ -18,6 +18,7 @@
 		confirmHostKey,
 		createServer,
 		getServerPublicKey,
+		getSshKeyTypes,
 		getTunnelCommand,
 		healthcheckServer,
 		preflightServer,
@@ -27,6 +28,7 @@
 		type ServerRole,
 		type Server,
 		type ServerJob,
+		type SshKeyType,
 	} from '#lib/clients/server-client.js';
 	import { toast } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -37,6 +39,7 @@
 		organizationId,
 		cloudMode,
 		reverseAvailable = false,
+		reversePort = null,
 		isSysadmin,
 		resume = null,
 		resumeStep = null,
@@ -48,6 +51,8 @@
 		/** Cloud remote servers always expose their own public Caddy edge. */
 		cloudMode: boolean;
 		reverseAvailable?: boolean;
+		/** Host port of the reverse SSH receiver, for the outbound firewall note. */
+		reversePort?: number | null;
 		/** The installation owner is exempt from Litepod Cloud Billing. */
 		isSysadmin: boolean;
 		/** Reopens the wizard on an already-registered server at the step its state implies. */
@@ -122,6 +127,14 @@
 
 	// Step 2
 	let keySource = $state<'generate' | 'import'>('generate');
+	const keyLabels: Record<SshKeyType, string> = {
+		ed25519: 'Ed25519',
+		ecdsa: 'ECDSA P-256',
+		'mldsa44-ed25519': 'ML-DSA-44 + Ed25519',
+		'mldsa87-p384': 'ML-DSA-87 + P-384',
+	};
+	let keyType = $state<SshKeyType>('ed25519');
+	let keyTypes = $state<SshKeyType[] | null>(null);
 	let privateKey = $state('');
 
 	// Step 3
@@ -130,6 +143,7 @@
 
 	// Step 4
 	let fingerprint = $state<string | null>(null);
+	let verified = $state(false);
 
 	// Step 5
 	let job = $state<ServerJob | null>(null);
@@ -190,10 +204,13 @@
 		publicAddress = '';
 		rootfulForcedByUser = false;
 		keySource = 'generate';
+		keyType = 'ed25519';
+		keyTypes = null;
 		privateKey = '';
 		publicKey = '';
 		authorizedKeysCommand = '';
 		fingerprint = null;
+		verified = false;
 		job = null;
 	}
 
@@ -202,7 +219,6 @@
 		switch (target.state) {
 			case 'needs_verification':
 				return target.host_key_fingerprint ? 3 : 2;
-			case 'needs_setup':
 			case 'setting_up':
 				return 4;
 			default:
@@ -216,7 +232,17 @@
 		wasOpen = open;
 		if (!open) return;
 		reset();
-		if (!resume) return;
+		if (!resume) {
+			let active = true;
+			void getSshKeyTypes(organizationId)
+				.catch(() => [])
+				.then((types) => {
+					if (active) keyTypes = types;
+				});
+			return () => {
+				active = false;
+			};
+		}
 		server = resume;
 		serverId = resume.id;
 		name = resume.name;
@@ -234,6 +260,10 @@
 		publicAddress = resume.public_address ?? '';
 		step = resumeStep ?? stepForState(resume);
 		if (step === 2) void loadAuthorization(resume.id);
+		if (step === 3) {
+			stepError = resume.last_error?.message ?? '';
+			if (resume.state === 'needs_setup') void testConnection();
+		}
 	});
 
 	function detailsError(): string | null {
@@ -328,7 +358,7 @@
 				credential:
 					keySource === 'import'
 						? { kind: 'import', private_key: privateKey }
-						: { kind: 'generate' },
+						: { kind: 'generate', key_type: keyType },
 			});
 			server = registration.server;
 			serverId = registration.server.id;
@@ -345,17 +375,14 @@
 	/** Scans the host key on first contact, then collects facts once it is trusted. */
 	async function testConnection() {
 		if (!serverId) return;
+		verified = false;
 		busy = true;
 		stepError = '';
 		try {
 			const result = await preflightServer(organizationId, serverId);
 			server = result.server;
-			if (result.observed_host_key_fingerprint) {
-				fingerprint = result.observed_host_key_fingerprint;
-				step = 3;
-				return;
-			}
-			fingerprint = null;
+			fingerprint = result.observed_host_key_fingerprint;
+			verified = !!server.host_key_fingerprint && server.state === 'needs_setup';
 			step = 3;
 		} catch (caught) {
 			stepError = caught instanceof Error ? caught.message : t('servers.connect.ssh_unreachable');
@@ -370,11 +397,10 @@
 		busy = true;
 		stepError = '';
 		try {
-			await confirmHostKey(organizationId, serverId, fingerprint);
+			server = await confirmHostKey(organizationId, serverId, fingerprint);
 			fingerprint = null;
 			// Facts are only reachable once the key is pinned, so preflight runs again here.
-			const result = await preflightServer(organizationId, serverId);
-			server = result.server;
+			await testConnection();
 		} catch (caught) {
 			stepError = caught instanceof Error ? caught.message : t('servers.connect.confirm_failed');
 		} finally {
@@ -402,6 +428,28 @@
 		void onDone();
 	}
 </script>
+
+{#snippet keySelector()}
+	<div class="grid gap-2">
+		<Label for="management-key-type">{t('servers.connect.label_key_type')}</Label>
+		<Select.Root type="single" bind:value={keyType} disabled={busy || !keyTypes?.length}>
+			<Select.Trigger id="management-key-type" class="w-full">{keyLabels[keyType]}</Select.Trigger>
+			<Select.Content>
+				{#each Object.entries(keyLabels) as [value, label] (value)}
+					<Select.Item {value} disabled={!keyTypes?.includes(value as SshKeyType)}
+						>{label}</Select.Item>
+				{/each}
+			</Select.Content>
+		</Select.Root>
+		<p class="text-xs text-muted-foreground">
+			{keyTypes === null
+				? t('organizations.common.loading')
+				: keyTypes.length
+					? t('servers.connect.key_type_hint')
+					: t('servers.connect.key_types_unavailable')}
+		</p>
+	</div>
+{/snippet}
 
 {#snippet remoteCommand(command: string)}
 	<div class="flex items-start gap-2 rounded-md border bg-muted/50 p-2 font-mono text-xs">
@@ -638,8 +686,9 @@
 							{/if}
 
 							{#if reverse}
+								{@render keySelector()}
 								<p class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-									{t('servers.connect.reverse_requirements')}
+									{t('servers.connect.reverse_requirements', { port: reversePort ?? 2222 })}
 								</p>
 							{:else}
 								<div class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
@@ -718,6 +767,7 @@
 								</Button>
 							</div>
 							{#if keySource === 'generate'}
+								{@render keySelector()}
 								<p class="text-xs text-muted-foreground">
 									{t('servers.connect.generate_hint')}
 								</p>
@@ -880,7 +930,7 @@
 									})}
 								</p>
 							</div>
-						{:else if server?.host_key_fingerprint}
+						{:else if verified && server}
 							<div class="space-y-4">
 								<div
 									class="flex items-start gap-3 rounded-lg border border-success/40 bg-success/5 p-3">
@@ -909,7 +959,7 @@
 									})}
 								</p>
 							</div>
-						{:else}
+						{:else if busy}
 							<div class="flex items-center gap-2 text-sm text-muted-foreground">
 								<LoaderCircleIcon class="size-4 animate-spin" />
 								{t('servers.connect.contacting')}
@@ -987,7 +1037,7 @@
 					</Button>
 				{:else if server?.state === 'unsupported'}
 					<Button onclick={close}>{t('organizations.common.close')}</Button>
-				{:else if server?.host_key_fingerprint}
+				{:else if verified}
 					<Button onclick={() => void install()} disabled={busy}>
 						{#if busy}<LoaderCircleIcon class="size-4 animate-spin" />{/if}
 						{busy ? t('servers.connect.starting') : t('servers.connect.install_configure')}

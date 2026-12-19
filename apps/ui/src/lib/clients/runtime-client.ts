@@ -2,6 +2,7 @@ import { api } from './base-client';
 
 export type RuntimeStatus = {
 	reverse_ssh?: boolean;
+	reverse_ssh_port?: number | null;
 	server_time: string;
 	started_at: string;
 	utc_offset_seconds: number;

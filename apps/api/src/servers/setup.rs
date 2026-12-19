@@ -1171,8 +1171,39 @@ fn meminfo_total_bytes(meminfo: &str) -> Option<u64> {
         .checked_mul(1024)
 }
 
-async fn collect_facts(server: &ServerRecord) -> Result<(ServerFacts, ServerState), AppError> {
-    let os_release = command(server, &["cat", "/etc/os-release"]).await?;
+// A shared SSH session could have authenticated with a different management key.
+async fn verify_login(server: &ServerRecord) -> Result<String, AppError> {
+    let (key, fingerprint, known_hosts) = credentials(server)?;
+    let run = SshExecutor::run_fresh_login(
+        &target(server)?,
+        key,
+        fingerprint,
+        known_hosts,
+        &["cat".into(), "/etc/os-release".into()],
+        QUICK_TIMEOUT,
+    )
+    .await?;
+    if run.exit_code != 0 {
+        let hint = if run.exit_code == 255
+            && (run.stderr.contains("Permission denied")
+                || run.stderr.contains("no mutual signature"))
+        {
+            "Check the SSH user, authorized_keys and whether the server accepts this key type. "
+        } else {
+            ""
+        };
+        return Err(AppError::ValidationError(format!(
+            "SSH command failed: {hint}{}",
+            super::ssh::clamp_tail(&run.stderr, 500)
+        )));
+    }
+    Ok(run.stdout)
+}
+
+async fn collect_facts(
+    server: &ServerRecord,
+    os_release: String,
+) -> Result<(ServerFacts, ServerState), AppError> {
     let state = classify_os(&os_release);
     let architecture = command(server, &["uname", "-m"])
         .await
@@ -1234,7 +1265,7 @@ async fn collect_facts(server: &ServerRecord) -> Result<(ServerFacts, ServerStat
 }
 
 pub async fn preflight(server: &ServerRecord) -> Result<(ServerFacts, ServerState), AppError> {
-    let result = collect_facts(server).await?;
+    let result = collect_facts(server, verify_login(server).await?).await?;
     // This call deliberately remains non-mutating. Its result is checked again by setup before
     // any apt or systemd action is attempted.
     let ssh_user = server.ssh_user.as_deref().unwrap_or_default();
@@ -1282,7 +1313,8 @@ pub async fn health_check(server: &ServerRecord) -> Result<(ServerFacts, ServerS
             )
         })?;
     }
-    let (facts, state) = collect_facts(server).await?;
+    let os_release = command(server, &["cat", "/etc/os-release"]).await?;
+    let (facts, state) = collect_facts(server, os_release).await?;
     Ok((
         facts,
         if state == ServerState::Unsupported {
@@ -2037,7 +2069,7 @@ where
     // Determine the distro family up front and fail fast, instead of only discovering an
     // unsupported host in the final preflight() call below, after package/systemd steps have
     // already run.
-    let os_release = command(server, &["cat", "/etc/os-release"]).await?;
+    let os_release = verify_login(server).await?;
     let family = distro::DistroFamily::detect(&os_release).ok_or_else(|| {
         AppError::ValidationError(
             "Only Debian/Ubuntu, Fedora, Arch, Alpine, and FreeBSD servers are supported".into(),

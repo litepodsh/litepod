@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as Card from '#lib/components/ui/card/index.js';
+	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
 	import {
 		FieldGroup,
 		Field,
@@ -12,7 +12,7 @@
 	import { z } from 'zod';
 	import { t } from '#lib/i18n/index.svelte.js';
 
-	const schema = z.object({ email: z.email(t('auth.forgot_password.email_invalid')) });
+	const schema = $derived(z.object({ email: z.email(t('auth.forgot_password.email_invalid')) }));
 
 	const id = $props.id();
 
@@ -43,62 +43,44 @@
 	}
 </script>
 
-<div class="bg-muted flex min-h-svh flex-col items-center justify-center p-6 md:p-10">
-	<div class="flex w-full max-w-sm flex-col gap-6">
-		<Card.Root class="p-0">
-			<Card.Content class="p-6 md:p-8">
-				{#if submitted}
-					<FieldGroup>
-						<div class="flex flex-col items-center gap-2 text-center">
-							<h1 class="text-2xl font-bold">{t('auth.forgot_password.check_email')}</h1>
-							<p class="text-muted-foreground text-balance">
-								{t('auth.forgot_password.email_sent', { email })}
-							</p>
-						</div>
-						<FieldDescription class="text-center">
-							<a href="/login">{t('auth.forgot_password.back_to_sign_in')}</a>
-						</FieldDescription>
-					</FieldGroup>
-				{:else}
-					<form onsubmit={handleSubmit}>
-						<FieldGroup>
-							<div class="flex flex-col items-center gap-2 text-center">
-								<h1 class="text-2xl font-bold">{t('auth.forgot_password.forgot_password')}</h1>
-								<p class="text-muted-foreground text-balance">
-									{t('auth.forgot_password.enter_email')}
-								</p>
-							</div>
-
-							{#if error}
-								<p class="text-destructive text-center text-sm font-medium">{error}</p>
-							{/if}
-
-							<Field>
-								<FieldLabel for="email-{id}">{t('auth.forgot_password.email')}</FieldLabel>
-								<Input
-									id="email-{id}"
-									type="email"
-									placeholder="m@example.com"
-									disabled={loading}
-									bind:value={email} />
-							</Field>
-
-							<Field>
-								<Button type="submit" class="w-full" disabled={loading}>
-									{loading
-										? t('auth.forgot_password.sending')
-										: t('auth.forgot_password.send_reset_link')}
-								</Button>
-							</Field>
-
-							<FieldDescription class="text-center">
-								{t('auth.forgot_password.remembered')}
-								<a href="/login">{t('auth.forgot_password.sign_in')}</a>
-							</FieldDescription>
-						</FieldGroup>
-					</form>
-				{/if}
-			</Card.Content>
-		</Card.Root>
-	</div>
-</div>
+<AuthPanel
+	heading={submitted
+		? t('auth.forgot_password.check_email')
+		: t('auth.forgot_password.forgot_password')}>
+	<p class="mt-3 max-w-sm text-balance text-muted-foreground" role="status">
+		{submitted
+			? t('auth.forgot_password.email_sent', { email })
+			: t('auth.forgot_password.enter_email')}
+	</p>
+	{#if !submitted}
+		<form onsubmit={handleSubmit} class="mt-6 w-full max-w-sm text-left">
+			<FieldGroup class="gap-4">
+				<Field class="gap-2">
+					<FieldLabel for="email-{id}">{t('auth.forgot_password.email')}</FieldLabel>
+					<Input
+						id="email-{id}"
+						class="h-12 md:text-base"
+						type="email"
+						autocomplete="email"
+						required
+						placeholder={t('auth.login.email_placeholder')}
+						disabled={loading}
+						bind:value={email} />
+				</Field>
+				{#if error}<p class="text-sm font-medium text-destructive" role="alert">{error}</p>{/if}
+				<Button
+					type="submit"
+					class="h-auto min-h-12 w-full py-2 text-base whitespace-normal"
+					disabled={loading}>
+					{loading ? t('auth.forgot_password.sending') : t('auth.forgot_password.send_reset_link')}
+				</Button>
+			</FieldGroup>
+		</form>
+	{/if}
+	<FieldDescription class="pt-6 text-center text-base">
+		{#if !submitted}{t('auth.forgot_password.remembered')}{/if}
+		<a class="py-3 font-medium text-foreground" href="/login">
+			{submitted ? t('auth.forgot_password.back_to_sign_in') : t('auth.forgot_password.sign_in')}
+		</a>
+	</FieldDescription>
+</AuthPanel>

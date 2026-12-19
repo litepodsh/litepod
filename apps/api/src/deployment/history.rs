@@ -693,6 +693,10 @@ fn row_to_run(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentRunDto, AppErro
         triggered_by: row
             .try_get(11)
             .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        mcp_agent: row
+            .try_get::<Option<String>, _>(18)
+            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .map(|client| crate::mcp::agent::agent_for(&client, &[]).to_owned()),
         mcp_client: row
             .try_get(18)
             .map_err(|e| AppError::DatabaseError(e.to_string()))?,

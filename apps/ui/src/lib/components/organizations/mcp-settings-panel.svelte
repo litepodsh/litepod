@@ -34,6 +34,8 @@
 	// `-s user` so the server is there in every folder, not only the one it was added from.
 	// OAuth-first: pasting the endpoint opens Litepod to sign in; no token.
 	const claudeCode = $derived(`claude mcp add -s user --transport http litepod ${endpoint}`);
+	// Codex always writes to the user's config, and signs in right after adding.
+	const codex = $derived(`codex mcp add litepod --url ${endpoint}`);
 	const desktop = $derived(
 		JSON.stringify(
 			{
@@ -105,6 +107,18 @@
 					<MonacoCodeBlock value={claudeCode} language="shell" class="pr-10" />
 					<CopyButton
 						value={claudeCode}
+						label={null}
+						revealOnHover={false}
+						class="absolute top-1.5 right-1.5 size-7 justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground" />
+				</div>
+			</div>
+			<div class="min-w-0">
+				<p class="text-sm font-medium">{t('organizations.mcp.codex')}</p>
+				<p class="text-muted-foreground mt-0.5 text-xs">{t('organizations.mcp.codex_hint')}</p>
+				<div class="relative mt-1.5">
+					<MonacoCodeBlock value={codex} language="shell" class="pr-10" />
+					<CopyButton
+						value={codex}
 						label={null}
 						revealOnHover={false}
 						class="absolute top-1.5 right-1.5 size-7 justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground" />
