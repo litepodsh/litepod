@@ -5,11 +5,13 @@
 
 	let {
 		title,
+		hidden = false,
 		description,
 		aside,
 		children,
 	}: {
 		title: string;
+		hidden?: boolean;
 		description?: string;
 		/** Extra content under the description, e.g. a status badge. */
 		aside?: Snippet;
@@ -18,7 +20,8 @@
 </script>
 
 <section
-	class="lp-panel grid gap-3.5 rounded-[15px] border border-foreground/9 bg-card p-4 text-sm text-card-foreground sm:p-5 md:grid-cols-[220px_minmax(0,1fr)] md:gap-6">
+	{hidden}
+	class="grid gap-3.5 rounded-xl border bg-card p-4 text-sm text-card-foreground sm:p-5 md:grid-cols-[220px_minmax(0,1fr)] md:gap-6">
 	<div class="min-w-0">
 		<h2 class="text-[15px] font-semibold">{title}</h2>
 		{#if description}

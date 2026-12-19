@@ -52,6 +52,11 @@ pub fn current() -> Option<RequestContext> {
     CURRENT.try_with(Clone::clone).ok()
 }
 
+/// Self-reported client label only. The authenticated user supplies the identity.
+pub fn is_litepod_cli(user_agent: Option<&str>) -> bool {
+    user_agent.is_some_and(|agent| agent.starts_with("litepod-cli/"))
+}
+
 /// Builds a `RequestContext` for `request` without taking anything out of it
 /// (`headers` and the `ConnectInfo` extension are both read-only). Lives next
 /// to the middleware so tests that exercise just the extraction can do so

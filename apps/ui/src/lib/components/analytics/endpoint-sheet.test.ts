@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import EndpointSheet from './endpoint-sheet.svelte';
 import type { PathAnalytics } from '#lib/clients/analytics-client.js';
@@ -41,6 +41,10 @@ describe('EndpointSheet', () => {
 		render(EndpointSheet, { path: '/version.json', range: '7d', load });
 		expect(load).toHaveBeenCalledWith('/version.json', '7d');
 		await waitFor(() => expect(screen.getByText('Berlin, DE')).toBeTruthy());
+		expect(screen.getByText('1.2.3.4')).toBeTruthy();
+		const country = screen.getByRole('button', { name: /Germany/ });
+		await fireEvent.click(country);
+		expect(country.getAttribute('aria-pressed')).toBe('true');
 		expect(screen.getByText('1.2.3.4')).toBeTruthy();
 		expect(screen.queryByText(/before IP breakdown/)).toBeNull();
 	});

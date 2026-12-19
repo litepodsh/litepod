@@ -54,14 +54,66 @@ describe('ApplicationMetricsTab', () => {
 			],
 			host: [],
 		});
-		const { container } = render(ApplicationMetricsTab, props);
+		const onContainerChange = vi.fn();
+		const { container } = render(ApplicationMetricsTab, { ...props, onContainerChange });
 		expect(historyMock).toHaveBeenCalledWith('org-1', 'p-1', 'e-1', 'a-1', '1h');
 		// Bucket 2 average, summed across containers: 3 + 2.
 		await vi.waitFor(() => expect(screen.getByText('Peak 5.0%')).toBeTruthy());
 		expect(container.querySelector('svg[aria-label="CPU, average"]')).toBeTruthy();
 
+		const picker = screen.getByRole('combobox');
+		await fireEvent.change(picker, { target: { value: 'worker' } });
+		expect(onContainerChange).toHaveBeenCalledWith('worker');
+		expect(screen.getByText('Peak 2.0%')).toBeTruthy();
+		expect(screen.getByText('Peak 50 B')).toBeTruthy();
+		expect(historyMock).toHaveBeenCalledTimes(1);
+
+		await fireEvent.change(picker, { target: { value: '' } });
+		expect(screen.getByText('Peak 5.0%')).toBeTruthy();
 		await fireEvent.click(screen.getByRole('tab', { name: '7d' }));
 		expect(historyMock).toHaveBeenLastCalledWith('org-1', 'p-1', 'e-1', 'a-1', '7d');
+	});
+
+	it('separates identically named containers on different servers', async () => {
+		historyMock.mockResolvedValue({
+			range: '1h',
+			from: 0,
+			to: 60_000,
+			bucket_seconds: 30,
+			host: [],
+			containers: [
+				{ server_id: 'one', container_name: 'web', points: [point(0, 1, 100)] },
+				{ server_id: 'two', container_name: 'web', points: [point(0, 3, 200)] },
+			],
+		});
+		render(ApplicationMetricsTab, {
+			...props,
+			containerName: 'two/web',
+			replicaServers: [
+				{ id: 'one', name: 'East' },
+				{ id: 'two', name: 'West' },
+			],
+		});
+		await screen.findByText('Peak 3.0%');
+		expect(screen.getByRole('option', { name: 'web · West', selected: true })).toBeTruthy();
+		await fireEvent.change(screen.getByRole('combobox'), { target: { value: 'one/web' } });
+		expect(screen.getByText('Peak 1.0%')).toBeTruthy();
+	});
+
+	it('never substitutes the app total for a missing selected container', async () => {
+		historyMock.mockResolvedValue({
+			range: '1h',
+			from: 0,
+			to: 60_000,
+			bucket_seconds: 30,
+			host: [],
+			containers: [{ container_name: 'web', points: [point(0, 2, 100)] }],
+		});
+		render(ApplicationMetricsTab, { ...props, containerName: 'worker' });
+		await screen.findByText(/Nothing stored for this window/);
+		expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('worker');
+		await fireEvent.change(screen.getByRole('combobox'), { target: { value: 'web' } });
+		expect(screen.getByText('Peak 2.0%')).toBeTruthy();
 	});
 
 	it('shows the empty and error states of the history', async () => {

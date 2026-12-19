@@ -1,5 +1,8 @@
 //! The actions MCP runs on the spot: `capabilities::MCP_DIRECT`.
 //!
+//! `update_instance` is the exception to what follows: it is not an
+//! application's, so it skips the target and gates on sysadmin instead.
+//!
 //! The route already proved org-wide Editor (`perm::AssistantUse`), capped by
 //! the token's scopes. `AppDeploy` is checked again at the application's own
 //! environment anyway, so a future narrower route gate cannot widen this.
@@ -31,6 +34,17 @@ fn failure(message: impl Into<String>) -> Outcome {
 pub async fn run(state: &SharedState, org: &OrgScope, action: &str, arguments: &Value) -> Outcome {
     if !capabilities::mcp_direct(action) || !capabilities::action_allowed(action) {
         return failure(format!("`{action}` does not run directly"));
+    }
+    // Instance-wide: no application to resolve, and sysadmin is checked inside.
+    if action == "update_instance" {
+        let version = arguments.get("version").and_then(Value::as_str);
+        return match tools::instance::update(state, &org.user, version).await {
+            Ok(result) => Outcome {
+                text: result.to_string(),
+                is_error: false,
+            },
+            Err(message) => failure(message),
+        };
     }
     let target = match tools::resolve_target(state, &org.organization_id, arguments).await {
         Ok(target) => target,

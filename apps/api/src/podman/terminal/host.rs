@@ -283,17 +283,7 @@ async fn build_launch(
             })
         }
         TerminalKind::Ssh => {
-            let target = SshTarget::parse(
-                server.ssh_host.as_deref().ok_or_else(|| {
-                    AppError::InternalError("Remote server has no SSH host".into())
-                })?,
-                server.ssh_port.ok_or_else(|| {
-                    AppError::InternalError("Remote server has no SSH port".into())
-                })?,
-                server.ssh_user.as_deref().ok_or_else(|| {
-                    AppError::InternalError("Remote server has no SSH user".into())
-                })?,
-            )?;
+            let target = crate::servers::setup::target(server)?;
             let (argv, key, hosts) = SshExecutor::interactive_shell_argv(
                 &target,
                 server.private_key_encrypted.as_deref().ok_or_else(|| {

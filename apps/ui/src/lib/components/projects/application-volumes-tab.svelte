@@ -151,15 +151,15 @@
 	</Tooltip.Root>
 {/snippet}
 
-<section class="rounded-xl border p-5">
+<section class="min-w-0">
 	<div class="flex flex-wrap items-start justify-between gap-3">
 		<div>
-			<p class="font-medium">{t('projects.application_volumes.managed_volumes')}</p>
+			<h2 class="text-base font-semibold">{t('projects.application_volumes.managed_volumes')}</h2>
 			<p class="mt-1 text-sm text-muted-foreground">
 				{t('projects.application_volumes.managed_volumes_hint')}
 			</p>
 		</div>
-		<div class="flex gap-2">
+		<div class="flex flex-wrap gap-2">
 			<Button variant="outline" disabled={busy} onclick={() => void onRefresh()}
 				><RefreshCwIcon class={busy ? 'animate-spin' : ''} />{t(
 					'projects.application_volumes.refresh',
@@ -173,9 +173,9 @@
 	</div>
 
 	{#if managedVolumes.length}
-		<div class="mt-4 grid gap-3 md:grid-cols-2">
+		<div class="mt-4 divide-y overflow-hidden rounded-xl border bg-card">
 			{#each managedVolumes as volume (volume.id)}
-				<article class="rounded-lg border p-4">
+				<article class="p-4">
 					<div class="flex items-start justify-between gap-3">
 						<div class="min-w-0">
 							<p class="truncate font-medium">{volume.name}</p>
@@ -272,10 +272,10 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<section class="mt-4 rounded-xl border p-5">
+<section class="mt-6 min-w-0 border-t pt-5">
 	<div class="flex flex-wrap items-start justify-between gap-3">
 		<div>
-			<p class="font-medium">{t('projects.application_volumes.live_mounts')}</p>
+			<h2 class="text-base font-semibold">{t('projects.application_volumes.live_mounts')}</h2>
 			<p class="mt-1 text-sm text-muted-foreground">
 				{t('projects.application_volumes.live_mounts_hint')}
 			</p>

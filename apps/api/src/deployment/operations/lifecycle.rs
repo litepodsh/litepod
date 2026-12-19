@@ -472,6 +472,7 @@ pub async fn cleanup(state: &SharedState, application_id: &str) {
         }
     }
     let _ = remove_runtime(state, application_id, None).await;
+    git::railpack::remove_cache(state, application_id).await;
     // An internal database resource owns a network of its own. Drop it here and
     // not in `force_project_teardown`, which also runs on every redeploy.
     if crate::deployment::resource_networks::is_resource(state, application_id)

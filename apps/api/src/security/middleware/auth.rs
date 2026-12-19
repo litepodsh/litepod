@@ -163,9 +163,35 @@ pub async fn auth_middleware(
             let now = Utc::now().naive_utc();
             let expires = chrono::NaiveDateTime::parse_from_str(expires_at, "%Y-%m-%d %H:%M:%S")
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            if now > expires {
+            if now >= expires {
                 let _ = personal_access_token::revoke(&state, &token_row.id).await;
                 return Err(StatusCode::UNAUTHORIZED);
+            }
+        }
+
+        let scopes: Vec<String> = serde_json::from_str(&token_row.scopes).unwrap_or_default();
+        // Device grants are read-only even for a SysAdmin. Older grants lack log consent.
+        if bearer.starts_with("lp_cli_") {
+            let route = request
+                .extensions()
+                .get::<MatchedPath>()
+                .map_or("", MatchedPath::as_str);
+            let allowed = match route {
+                "/api/v1/auth/me"
+                | "/api/v1/organizations"
+                | "/api/v1/organizations/{organization_id}/apps/summary"
+                | "/api/v1/organizations/{organization_id}/applications-stats"
+                | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment-runs" => {
+                    true
+                }
+                "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment-runs/{run_id}"
+                | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/logs" => {
+                    scopes.iter().any(|scope| scope == "app.logs.read")
+                }
+                _ => false,
+            };
+            if request.method() != Method::GET || !allowed {
+                return Err(StatusCode::FORBIDDEN);
             }
         }
 
@@ -180,8 +206,6 @@ pub async fn auth_middleware(
         if !user_row.is_active {
             return Err(StatusCode::UNAUTHORIZED);
         }
-
-        let scopes: Vec<String> = serde_json::from_str(&token_row.scopes).unwrap_or_default();
 
         personal_access_token::touch_last_used(&state, &token_row.id).await;
 
@@ -246,6 +270,8 @@ mod tests {
         }
         Router::new()
             .route("/probe", get(whoami))
+            .route("/api/v1/organizations", get(whoami).post(whoami))
+            .route("/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/logs", get(whoami))
             .route("/api/v1/organizations/{organization_id}/mcp", get(whoami))
             .route("/api/v1/account/tokens", get(whoami))
             .layer(middleware::from_fn_with_state(
@@ -340,6 +366,63 @@ mod tests {
             "an expired token should be revoked on use, same as an expired session"
         );
 
+        cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn cli_device_token_requires_explicit_log_scope_and_never_writes() {
+        let (state, path) = test_state().await;
+        let logs = "/api/v1/organizations/o/projects/p/environments/e/applications/a/logs";
+        let token = format!("lp_cli_{}", generate_token());
+        personal_access_token::create(
+            &state,
+            "token-1",
+            "editor",
+            "Litepod CLI",
+            &token,
+            &token[..17],
+            "[\"org.read\"]",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        for (method, uri, expected) in [
+            (Method::GET, "/api/v1/organizations", StatusCode::OK),
+            (Method::GET, logs, StatusCode::FORBIDDEN),
+            (Method::POST, "/api/v1/organizations", StatusCode::FORBIDDEN),
+            (Method::GET, "/api/v1/account/tokens", StatusCode::FORBIDDEN),
+        ] {
+            let mut request = bearer_request_to(uri, &token);
+            *request.method_mut() = method;
+            assert_eq!(
+                probe_router(state.clone())
+                    .oneshot(request)
+                    .await
+                    .unwrap()
+                    .status(),
+                expected
+            );
+        }
+        let scoped = format!("lp_cli_{}", generate_token());
+        personal_access_token::create(
+            &state,
+            "token-2",
+            "editor",
+            "Litepod CLI",
+            &scoped,
+            &scoped[..17],
+            r#"["org.read","app.logs.read"]"#,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let response = probe_router(state.clone())
+            .oneshot(bearer_request_to(logs, &scoped))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
         cleanup_database(&path);
     }
 

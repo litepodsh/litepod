@@ -16,6 +16,8 @@ pub struct ServerRecord {
     pub kind: String,
     pub name: String,
     pub reverse_ssh: bool,
+    pub require_pq_kex: bool,
+    pub ssh_fallback_keys: Vec<String>,
     pub ssh_host: Option<String>,
     pub ssh_port: Option<u16>,
     pub ssh_user: Option<String>,
@@ -46,6 +48,16 @@ pub struct ServerRecord {
     pub geo_resolved_at: Option<i64>,
     /// `deploy` runs applications; `build` only builds images for build servers.
     pub role: String,
+}
+
+impl ServerRecord {
+    pub fn management_keys(&self) -> Result<impl Iterator<Item = &str>, AppError> {
+        let first = self
+            .private_key_encrypted
+            .as_deref()
+            .ok_or(AppError::ResourceNotFound)?;
+        Ok(std::iter::once(first).chain(self.ssh_fallback_keys.iter().map(String::as_str)))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +93,9 @@ fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ServerRecord, AppError> {
             .try_get(2)
             .map_err(|error| AppError::DatabaseError(error.to_string()))?,
         reverse_ssh: record.try_get(25)?,
+        require_pq_kex: record.try_get(26)?,
+        ssh_fallback_keys: serde_json::from_str(record.try_get(27)?)
+            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
         ssh_host: record
             .try_get(3)
             .map_err(|error| AppError::DatabaseError(error.to_string()))?,
@@ -151,7 +166,7 @@ fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ServerRecord, AppError> {
 
 /// Column order is the contract with `row`, which reads by index. New columns
 /// go at the end so every existing index keeps pointing at the same column.
-const SELECT: &str = "id, kind, name, ssh_host, ssh_port, ssh_user, host_key_fingerprint, host_key_known_hosts, private_key_encrypted, ingress_mode, state, public_address, facts_json, last_error_code, last_error_message, podman_mode, organization_id, latitude, longitude, geo_city, geo_country, geo_asn, geo_timezone, geo_resolved_at, role, reverse_ssh";
+const SELECT: &str = "id, kind, name, ssh_host, ssh_port, ssh_user, host_key_fingerprint, host_key_known_hosts, private_key_encrypted, ingress_mode, state, public_address, facts_json, last_error_code, last_error_message, podman_mode, organization_id, latitude, longitude, geo_city, geo_country, geo_asn, geo_timezone, geo_resolved_at, role, reverse_ssh, require_pq_kex, ssh_fallback_keys";
 
 /// Every server an organization may use: the ones it owns, plus the shared
 /// `local` server of a self-hosted install (`organization_id IS NULL`).
@@ -319,9 +334,8 @@ pub async fn insert_pending(
     id: &str,
     organization_id: &str,
     name: &str,
-    ssh_host: &str,
-    ssh_port: u16,
-    ssh_user: &str,
+    target: &super::model::SshTarget,
+    fallback_keys: &[String],
     private_key_encrypted: &str,
     ingress_mode: IngressMode,
     podman_mode: PodmanMode,
@@ -340,13 +354,13 @@ pub async fn insert_pending(
     let now = Utc::now().timestamp_millis();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
-        "INSERT INTO servers (id, kind, name, ssh_host, ssh_port, ssh_user, private_key_encrypted, ingress_mode, podman_mode, state, public_address, organization_id, created_at, updated_at, role, reverse_ssh) VALUES (?1, 'ssh', ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'needs_verification', ?9, ?10, ?11, ?11, ?12, ?13)",
+        "INSERT INTO servers (id, kind, name, ssh_host, ssh_port, ssh_user, private_key_encrypted, ingress_mode, podman_mode, state, public_address, organization_id, created_at, updated_at, role, reverse_ssh, require_pq_kex, ssh_fallback_keys) VALUES (?1, 'ssh', ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'needs_verification', ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15)",
     )
     .bind(id)
     .bind(name)
-    .bind(ssh_host)
-    .bind(ssh_port as i64)
-    .bind(ssh_user)
+    .bind(&target.host)
+    .bind(i64::from(target.port))
+    .bind(&target.user)
     .bind(private_key_encrypted)
     .bind(ingress_mode.as_str())
     .bind(podman_mode.as_str())
@@ -355,6 +369,8 @@ pub async fn insert_pending(
     .bind(now)
     .bind(role)
     .bind(reverse_ssh)
+    .bind(target.require_pq_kex)
+    .bind(serde_json::to_string(fallback_keys).map_err(|e| AppError::InternalError(e.to_string()))?)
     .execute(&conn)
     .await
     .map_err(|error| {
@@ -414,13 +430,13 @@ pub async fn confirm_host_key(
     id: &str,
     fingerprint: &str,
     known_hosts_line: &str,
-    next: ServerState,
+    selected_key: &str,
 ) -> Result<ServerRecord, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query("UPDATE servers SET host_key_fingerprint = ?1, host_key_known_hosts = ?2, state = ?3, updated_at = ?4 WHERE id = ?5 AND kind = 'ssh'")
+    sqlx::query("UPDATE servers SET host_key_fingerprint = ?1, host_key_known_hosts = ?2, private_key_encrypted = ?3, ssh_fallback_keys = '[]', state = 'needs_setup', updated_at = ?4 WHERE id = ?5 AND kind = 'ssh' AND state = 'needs_verification'")
         .bind(fingerprint)
         .bind(known_hosts_line)
-        .bind(next.as_str())
+        .bind(selected_key)
         .bind(Utc::now().timestamp_millis())
         .bind(id)
         .execute(&conn)
@@ -465,19 +481,7 @@ pub async fn ensure_host_key_known_hosts(
     {
         return Ok(server);
     }
-    let target = crate::servers::model::SshTarget::parse(
-        server
-            .ssh_host
-            .as_deref()
-            .ok_or_else(|| AppError::InternalError("Remote server has no SSH host".into()))?,
-        server
-            .ssh_port
-            .ok_or_else(|| AppError::InternalError("Remote server has no SSH port".into()))?,
-        server
-            .ssh_user
-            .as_deref()
-            .ok_or_else(|| AppError::InternalError("Remote server has no SSH user".into()))?,
-    )?;
+    let target = super::setup::target(&server)?;
     let expected = server.host_key_fingerprint.as_deref().ok_or_else(|| {
         AppError::ValidationError("Confirm the SSH host fingerprint before connecting".into())
     })?;

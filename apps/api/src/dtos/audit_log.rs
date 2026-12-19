@@ -24,6 +24,7 @@ pub struct AuditLogDto {
     /// agent that is (see `mcp::agent`). `None` when it did not come over MCP.
     pub mcp_client: Option<String>,
     pub mcp_agent: Option<String>,
+    pub from_cli: bool,
     /// Provenance at request time. Always populated for HTTP-driven writes
     /// (set by `request_context_middleware`); `None` for rows written by a
     /// background job or CLI that never had a request to stamp.

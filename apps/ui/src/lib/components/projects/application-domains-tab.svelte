@@ -237,11 +237,12 @@
 
 <div class="grid gap-4 max-w-full">
 	<div class="flex flex-wrap items-center justify-between gap-3">
-		<div>
-			<p class="font-medium">{t('projects.application.domains')}</p>
-			<p class="text-sm text-muted-foreground">{t('projects.application_domains.description')}</p>
-		</div>
-		<div class="flex gap-2">
+		<h2 class="text-base font-semibold tracking-tight">
+			{t('projects.application.domains')}
+			<span class="ml-1 text-sm font-normal text-muted-foreground tabular-nums"
+				>{domains.length}</span>
+		</h2>
+		<div class="flex flex-wrap items-center gap-2">
 			{#if server && server.kind === 'ssh'}
 				<Button
 					variant="outline"
@@ -251,13 +252,17 @@
 					title={t('projects.application_domains.dns_help')}
 					><CircleHelpIcon class="size-4" /></Button>
 			{/if}
-			<Button variant="outline" disabled={busy || refreshing} onclick={() => void onRefresh()}
+			<Button
+				variant="ghost"
+				size="sm"
+				disabled={busy || refreshing}
+				onclick={() => void onRefresh()}
 				><RefreshCwIcon class={refreshing ? 'size-4 animate-spin' : 'size-4'} />{t(
 					'projects.application_general.refresh',
 				)}</Button>
-			<Button variant="outline" disabled={busy} onclick={() => void onGenerate()}
+			<Button variant="outline" size="sm" disabled={busy} onclick={() => void onGenerate()}
 				>{t('projects.dialogs_common.random_sslip')}</Button>
-			<Button disabled={busy} onclick={() => add()}
+			<Button size="sm" disabled={busy} onclick={() => add()}
 				>{t('projects.dialogs_common.add_domain')}</Button>
 		</div>
 	</div>
@@ -292,9 +297,9 @@
 			{t('projects.application_domains.empty')}
 		</p>
 	{:else}
-		<div class="lp-raised overflow-hidden rounded-xl border bg-card">
+		<div class="overflow-hidden rounded-xl border bg-card">
 			<div
-				class="lp-groove-b hidden grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_2rem] gap-4 px-4 py-2 text-xs text-muted-foreground sm:grid">
+				class="hidden border-b grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_2rem] gap-4 px-4 py-2 text-xs text-muted-foreground sm:grid">
 				<span>{t('projects.application_domains.col_domain')}</span>
 				<span>{t('projects.application_domains.col_target')}</span>
 				<span>{t('projects.application_domains.col_certificate')}</span>
@@ -326,11 +331,10 @@
 								>{/if}
 						</div>
 						<div class="mt-1.5 flex flex-wrap gap-1.5 text-xs">
-							{#if serverNameOf(domain)}<span
-									class="flex items-center gap-1 rounded-full corner-soft border px-2 py-0.5 font-medium"
+							{#if serverNameOf(domain)}<span class="flex items-center gap-1 text-muted-foreground"
 									><ServerIcon class="size-3 text-muted-foreground" />{serverNameOf(domain)}</span
 								>{/if}
-							<span class="rounded-full corner-soft bg-muted px-2 py-0.5 font-medium"
+							<span class="border-l pl-2 text-muted-foreground"
 								>{domain.is_local
 									? t('projects.application_domains.local')
 									: domain.ingress_mode === 'public_edge'

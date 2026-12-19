@@ -33,6 +33,7 @@
 	import CatalogUpdateBanner from '#lib/components/projects/catalog-update-banner.svelte';
 	import ApplicationDeploymentTab from '#lib/components/projects/application-deployment-tab.svelte';
 	import ApplicationTerminalTab from '#lib/components/projects/application-terminal-tab.svelte';
+	import CapsuleTabs from '#lib/components/custom/capsule-tabs.svelte';
 	import ApplicationMetricsTab from '#lib/components/projects/application-metrics-tab.svelte';
 	import AnalyticsPanel from '#lib/components/analytics/analytics-panel.svelte';
 	import {
@@ -98,6 +99,7 @@
 		getDeployment,
 		getEnvironmentVariables,
 		getDeploymentRun,
+		getDeploymentQueueJob,
 		listDeploymentQueue,
 		listDeploymentRuns,
 		listDomains,
@@ -326,6 +328,8 @@
 	let deleteDialogOpen = $state(false);
 	let deploymentRuns = $state<DeploymentRunDto[]>([]);
 	let selectedDeploymentRun = $state<DeploymentRunDetailDto | null>(null);
+	let pendingDeploymentRunId = $state<string | null>(null);
+	let outputRequest = 0;
 	let liveLogsPaused = $state(false);
 	let activeDeploymentJobId = $state<string | null>(null);
 	let activeDeploymentStatus = $state<string | null>(null);
@@ -345,6 +349,7 @@
 	let resourceLinks = $state<ResourceNetworkLinkDto[]>([]);
 	let resourceConsumers = $state<LinkedApplicationDto[]>([]);
 	let resourceLinksLoading = $state(false);
+	let metricsDisconnected = $state(false);
 	let containerMetrics = $state<Map<string, ContainerMetric>>(new Map());
 	let composeContent = $state('');
 	let composePortMappings = $state<PortMapping[]>([]);
@@ -359,7 +364,7 @@
 	const CONTAINER_STATUS_POLL_ACTIVE_MS = 15_000;
 	const CONTAINER_STATUS_POLL_BACKGROUND_MS = 60_000;
 	const STATUS_VISIBLE_TABS = ['general', 'containers', 'logs', 'terminal'];
-	const baseTabItems = [
+	const baseTabItems = $derived([
 		{ value: 'general', label: t('projects.application.general') },
 		{ value: 'environment', label: t('projects.application.environment') },
 		{ value: 'domains', label: t('projects.application.domains') },
@@ -370,8 +375,14 @@
 		{ value: 'analytics', label: t('projects.application.analytics') },
 		{ value: 'tasks', label: t('projects.application.tasks') },
 		{ value: 'advanced', label: t('projects.application.advanced') },
-	];
-	const defaultTab = baseTabItems[0].value;
+	]);
+	const defaultTab = 'general';
+	const containerTabs = $derived([
+		{ value: 'containers', label: t('projects.application.overview') },
+		{ value: 'metrics', label: t('projects.application.metrics') },
+		{ value: 'networks', label: t('projects.application_networks.title') },
+		{ value: 'volumes', label: t('projects.application.volumes') },
+	]);
 	const isInfrastructureTemplate = $derived(
 		application?.template_kind === 'postgres' ||
 			application?.template_kind === 'mariadb' ||
@@ -391,12 +402,6 @@
 		source?.deploy_type === 'compose'
 			? composeServiceStatuses.some((service) => isRunning(service.status))
 			: isRunning(containerStatus?.status ?? ''),
-	);
-	// Networks and Map live inside the Containers tab now. With nothing deployed
-	// all three sections render their own "nothing here" box, which stacks into
-	// three consecutive empty states; the container one already says what to do.
-	const hasNetworkData = $derived(
-		(networkOverview?.networks.length ?? 0) > 0 || (networkOverview?.containers.length ?? 0) > 0,
 	);
 	function buildTabItems() {
 		const target = { projectId, environmentId: environment?.id };
@@ -423,7 +428,7 @@
 				return item;
 			});
 		if (isDatabaseBackupSupported && allowed('backup.read', target)) {
-			items.splice(1, 0, { value: 'backups', label: t('projects.application.backups') });
+			items.splice(2, 0, { value: 'backups', label: t('projects.application.backups') });
 		}
 		return items;
 	}
@@ -431,31 +436,28 @@
 
 	// Tab selection mirrors ?tab= so it survives reload and deep links. Local
 	// state stays the source of truth for rendering; the URL follows it.
-	// Networks, Map, Volumes and Metrics were folded into Containers; keep their links working.
-	const MERGED_TABS: Record<string, string> = {
-		networks: 'containers',
-		map: 'containers',
-		volumes: 'containers',
-		metrics: 'containers',
-	};
-
 	function tabFromUrl(url: typeof page.url) {
 		const requested = url.searchParams.get('tab');
-		if (!requested) return defaultTab;
-		const resolved = MERGED_TABS[requested] ?? requested;
-		return tabItems.some((item) => item.value === resolved) ? resolved : defaultTab;
+		if (requested === 'map') return 'networks';
+		return requested && [...tabItems, ...containerTabs].some((item) => item.value === requested)
+			? requested
+			: defaultTab;
 	}
 
 	let activeTab = $state(tabFromUrl(page.url));
+	const inContainers = $derived(containerTabs.some((item) => item.value === activeTab));
 
-	// Back/forward navigation changes the URL without going through selectTab.
-	// Scoped to popstate only — reacting to page.url directly would also fire
-	// on our own replaceState() from selectTab and stomp the tab it just set.
+	// Follow browser history and links from the deployment indicator, skipping our own shallow updates.
 	afterNavigate((navigation) => {
 		if (navigation.shallow) return;
-		if (navigation.type !== 'popstate') return;
+		const linkedRun = page.url.searchParams.get('run');
+		if (navigation.type !== 'popstate' && !linkedRun) return;
 		activeTab = tabFromUrl(page.url);
-		if (activeTab === 'domains') void enterDomainsTab();
+		if (activeTab === 'deployment' && linkedRun && !loading && deploymentRuns.length) {
+			void refreshDeploymentRuns(linkedRun).catch(() =>
+				toast.error(t('organizations.queue.output_load_failed')),
+			);
+		} else if (activeTab === 'domains') void enterDomainsTab();
 		else void loadDeferredTab(activeTab);
 	});
 
@@ -514,16 +516,18 @@
 		};
 	});
 
-	let metricsContainerNames = $derived(
+	const hasMetricContainers = $derived(
 		metricContainerIds(
 			containerStatus,
 			source?.deploy_type === 'compose' ? composeServiceStatuses : [],
-		),
+		).length > 0,
 	);
 	$effect(() => {
+		metricsDisconnected = false;
 		if (
-			(activeTab !== 'general' && activeTab !== 'containers') ||
-			metricsContainerNames.length === 0 ||
+			activeTab !== 'containers' ||
+			application?.server_group ||
+			!hasMetricContainers ||
 			!organizationId ||
 			!environment
 		) {
@@ -536,17 +540,23 @@
 			environment.id,
 			applicationId,
 		);
+		stream.onerror = () => {
+			containerMetrics = new Map();
+			metricsDisconnected = true;
+		};
 		const updateMetrics = (event: Event) => {
 			try {
 				containerMetrics = metricIndex(
 					JSON.parse((event as MessageEvent<string>).data) as ContainerMetricsSnapshot,
 				);
+				metricsDisconnected = false;
 			} catch {
 				// Ignore malformed stream events and preserve the last valid metrics.
 			}
 		};
 		stream.addEventListener('metrics', updateMetrics);
 		return () => {
+			stream.onerror = null;
 			stream.removeEventListener('metrics', updateMetrics);
 			stream.close();
 		};
@@ -643,15 +653,7 @@
 	}
 
 	const deferredTabs = createDeferredTabLoader({
-		// Containers renders the container list, the network overview and the
-		// volumes and metrics, so opening it has to fetch all of them.
-		containers: async () => {
-			await Promise.all([
-				refreshRuntimeStatus(source?.deploy_type),
-				refreshNetworks(),
-				refreshVolumeState(),
-			]);
-		},
+		containers: () => refreshRuntimeStatus(source?.deploy_type),
 		deployment: refreshDeploymentRuns,
 		domains: async () => {
 			await refreshDomains();
@@ -706,18 +708,21 @@
 		}
 	}
 
-	function selectTab(value: string) {
+	function selectTab(value: string, container?: string) {
 		activeTab = value;
 		const url = new URL(page.url.href);
 
 		if (value === defaultTab) url.searchParams.delete('tab');
 		else url.searchParams.set('tab', value);
+		url.searchParams.delete('run');
+		if (container) url.searchParams.set('container', container);
+		else url.searchParams.delete('container');
 
 		goto(url, { shallow: true, replace: true, state: page.state });
 
 		if (value === 'domains') void enterDomainsTab();
 		else if (isDeferredTab(value)) void loadDeferredTab(value);
-		else void refreshTab(value);
+		else if (value === 'general' || value === 'advanced') void refreshTab(value);
 	}
 
 	function makePrivateNetworkEditable() {
@@ -791,6 +796,9 @@
 		portConstraints = { reserved_ports: [], taken_ports: [] };
 		deploymentRuns = [];
 		selectedDeploymentRun = null;
+		pendingDeploymentRunId = null;
+		outputRequest++;
+		liveLogsPaused = false;
 		managedVolumes = [];
 		volumes = [];
 		runtimeEnvironmentContent = '';
@@ -862,7 +870,7 @@
 					'mongodb',
 					'clickhouse',
 				].includes(app.template_kind ?? '') &&
-				activeTab === 'domains'
+				(activeTab === 'domains' || activeTab === 'analytics')
 			) {
 				activeTab = defaultTab;
 				const url = new URL(page.url.href);
@@ -964,7 +972,10 @@
 			]);
 			// A deploy started elsewhere (or before a reload) is still running, so
 			// reconnect to its persisted history and live queue events.
-			if (nextDeployment.status === 'deploying') void resumeLiveDeployment();
+			if (nextDeployment.status === 'deploying')
+				void resumeLiveDeployment().catch(() => {
+					if (gen === generation) deploymentStreamState = 'error';
+				});
 		} catch (caught) {
 			if (gen !== generation) return;
 			error = caught instanceof Error ? caught.message : 'Failed to load application';
@@ -1057,7 +1068,7 @@
 		if (!deployment) return;
 		setShellTabs(
 			tabItems.map((item) => ({ ...item, icon: APPLICATION_TAB_ICONS[item.value] })),
-			activeTab,
+			inContainers ? 'containers' : activeTab,
 			selectTab,
 			page.url.pathname,
 			prefetchTab,
@@ -1152,22 +1163,51 @@
 		};
 	}
 
+	function setRunLink(id: string | null) {
+		if (activeTab !== 'deployment' || page.url.searchParams.get('run') === id) return;
+		const url = new URL(page.url.href);
+		if (id) url.searchParams.set('run', id);
+		else url.searchParams.delete('run');
+		goto(url, { shallow: true, replace: true, state: page.state });
+	}
+
 	async function loadDeploymentRun(runId: string) {
 		if (!environment) return;
-		mergeDeploymentRun(
-			await getDeploymentRun(organizationId, projectId, environment.id, applicationId, runId),
-		);
+		const request = ++outputRequest;
+		pendingDeploymentRunId = runId;
+		try {
+			const detail = await getDeploymentRun(
+				organizationId,
+				projectId,
+				environment.id,
+				applicationId,
+				runId,
+			);
+			if (request === outputRequest) {
+				mergeDeploymentRun(detail);
+				setRunLink(runId);
+			}
+		} finally {
+			if (request === outputRequest) pendingDeploymentRunId = null;
+		}
 	}
 
 	async function selectDeploymentRun(runId: string) {
-		if (selectedDeploymentRun?.id === runId) {
+		const collapse = (pendingDeploymentRunId ?? selectedDeploymentRun?.id) === runId;
+		liveLogsPaused = false;
+		if (collapse) {
+			setRunLink(null);
+			outputRequest++;
+			pendingDeploymentRunId = null;
 			selectedDeploymentRun = null;
 			return;
 		}
 		try {
 			await loadDeploymentRun(runId);
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not load deployment output');
+			toast.error(
+				caught instanceof Error ? caught.message : t('organizations.queue.output_load_failed'),
+			);
 		}
 	}
 
@@ -1199,6 +1239,7 @@
 		if (selectedDeploymentRun?.id === runId) {
 			selectedDeploymentRun = null;
 			if (deploymentRuns[0]) await loadDeploymentRun(deploymentRuns[0].id);
+			else setRunLink(null);
 		}
 	}
 
@@ -1213,6 +1254,7 @@
 		);
 		selectedDeploymentRun = null;
 		if (deploymentRuns[0]) await loadDeploymentRun(deploymentRuns[0].id);
+		else setRunLink(null);
 	}
 
 	function stopDeploymentEvents() {
@@ -1226,10 +1268,9 @@
 
 	function appendDeploymentLog(log: DeploymentRunLogDto) {
 		if (!selectedDeploymentRun) return;
-		selectedDeploymentRun = {
-			...selectedDeploymentRun,
-			logs: [...selectedDeploymentRun.logs, log].slice(-MAX_VISIBLE_DEPLOYMENT_LOGS),
-		};
+		selectedDeploymentRun.logs = [...selectedDeploymentRun.logs, log].slice(
+			-MAX_VISIBLE_DEPLOYMENT_LOGS,
+		);
 		if (log.server_id) scheduleReplicaRefresh(selectedDeploymentRun.id);
 	}
 
@@ -1240,7 +1281,8 @@
 		if (replicaRefreshTimer) return;
 		replicaRefreshTimer = setTimeout(() => {
 			replicaRefreshTimer = null;
-			if (selectedDeploymentRun?.id === runId) void loadDeploymentRun(runId).catch(() => {});
+			if (!pendingDeploymentRunId && selectedDeploymentRun?.id === runId)
+				void loadDeploymentRun(runId).catch(() => {});
 		}, 3000);
 	}
 
@@ -1267,8 +1309,22 @@
 	// The worker can claim a job before the stream connects, so the `status`
 	// events that moved it past `queued` may never arrive; read it back instead.
 	async function syncDeploymentJobStatus(jobId: string) {
-		const current = (await listDeploymentQueue(organizationId)).find((item) => item.id === jobId);
-		if (!current || activeDeploymentJobId !== jobId) return;
+		const current = await getDeploymentQueueJob(jobId);
+		if (
+			activeDeploymentJobId !== jobId ||
+			!ACTIVE_JOB_STATUSES.includes(activeDeploymentStatus ?? '')
+		)
+			return;
+		if (!ACTIVE_JOB_STATUSES.includes(current.status)) {
+			stopDeploymentEvents();
+			await Promise.all([refreshDeploymentRuns(), refreshDeployment(), refreshRuntimeStatus()]);
+			return;
+		}
+		const run = deploymentRuns.find((run) => run.id === current.run_id);
+		if (run && current.started_at != null) {
+			run.execution_started_at = current.started_at;
+			run.queue_ms = Math.max(0, current.started_at - current.queued_at);
+		}
 		// Only move forward: a live event may have landed while this request ran.
 		const rank = (status: string | null) => ACTIVE_JOB_STATUSES.indexOf(status ?? '');
 		if (rank(current.status) > rank(activeDeploymentStatus))
@@ -1282,19 +1338,24 @@
 		activeDeploymentRunId = job.run_id;
 		const events = streamDeploymentQueueEvents();
 		deploymentEvents = events;
+		const syncOutput = () => {
+			if (!liveLogsPaused && !pendingDeploymentRunId && selectedDeploymentRun?.id === job.run_id)
+				void loadDeploymentRun(job.run_id).catch(() =>
+					toast.error(t('organizations.queue.output_load_failed')),
+				);
+		};
 		events.onopen = () => {
 			deploymentStreamRetryCount = 0;
 			deploymentStreamState = 'live';
-			void loadDeploymentRun(job.run_id);
+			syncOutput();
 			void syncDeploymentJobStatus(job.id).catch(() => {});
 		};
 		events.onerror = () => {
-			if (events.readyState === EventSource.CLOSED) return;
 			deploymentStreamRetryCount += 1;
 			// The browser retries EventSource connections on its own; after a few
 			// failures in a row that's clearly not working, so stop relying on it
 			// silently and give the user something to act on.
-			if (deploymentStreamRetryCount >= 3) {
+			if (events.readyState === EventSource.CLOSED || deploymentStreamRetryCount >= 3) {
 				events.close();
 				deploymentEvents = null;
 				deploymentStreamState = 'error';
@@ -1311,28 +1372,35 @@
 				now: Date.now(),
 			});
 			if (action.type === 'append') appendDeploymentLog(action.log);
-			else if (action.type === 'status') activeDeploymentStatus = action.status;
-			else if (action.type === 'steps') {
-				if (selectedDeploymentRun?.id === job.run_id)
-					selectedDeploymentRun = { ...selectedDeploymentRun, steps: action.steps };
+			else if (action.type === 'status') {
+				activeDeploymentStatus = action.status;
+				if (action.status === 'building' || action.status === 'deploying') {
+					if (selectedDeploymentRun?.id === job.run_id && !liveLogsPaused) syncOutput();
+					else void syncDeploymentJobStatus(job.id).catch(() => {});
+				}
+			} else if (action.type === 'steps') {
+				if (selectedDeploymentRun?.id === job.run_id) selectedDeploymentRun.steps = action.steps;
 			} else if (action.type === 'resync') {
-				void loadDeploymentRun(job.run_id);
+				syncOutput();
 				void syncDeploymentJobStatus(job.id).catch(() => {});
 			} else if (action.type === 'terminal') {
 				activeDeploymentStatus = action.status;
 				void (async () => {
 					await Promise.all([
-						loadDeploymentRun(job.run_id),
-						refreshDeploymentRuns(job.run_id),
+						refreshDeploymentRuns(),
 						refreshDeployment(),
 						refreshRuntimeStatus(),
 						deferredTabs.refresh('volumes'),
 					]);
-					if (deployment?.status === 'running') toast.success('Application deployed');
-					else if (action.status === 'failed') showDeploymentFailure();
+					if (deploymentEvents !== events) return;
+					if (action.status === 'failed') showDeploymentFailure();
 					else if (action.status === 'canceled') toast.error('Deployment canceled');
-					stopDeploymentEvents();
-				})();
+					else if (deployment?.status === 'running') toast.success('Application deployed');
+				})()
+					.catch(() => toast.error(t('organizations.queue.load_failed')))
+					.finally(() => {
+						if (deploymentEvents === events) stopDeploymentEvents();
+					});
 			}
 		};
 		for (const kind of ['log', 'status', 'terminal', 'resync', 'steps']) {
@@ -1341,11 +1409,11 @@
 	}
 
 	async function resumeLiveDeployment() {
+		const gen = generation;
 		const job = (await listDeploymentQueue(organizationId)).find(
 			(item) => item.application_id === applicationId && ACTIVE_JOB_STATUSES.includes(item.status),
 		);
-		if (!job) return;
-		await loadDeploymentRun(job.run_id);
+		if (!job || gen !== generation) return;
 		startDeploymentEvents(job);
 	}
 
@@ -1355,11 +1423,8 @@
 		try {
 			await resumeLiveDeployment();
 			if (!deploymentEvents) {
-				// No active job anymore — the deploy likely finished while
-				// disconnected. Fall back to a plain refresh instead of leaving
-				// the error state up with nothing to reconnect to.
-				await Promise.all([refreshDeploymentRuns(), refreshDeployment()]);
-				deploymentStreamState = 'idle';
+				stopDeploymentEvents();
+				await Promise.all([refreshDeploymentRuns(), refreshDeployment(), refreshRuntimeStatus()]);
 			}
 		} catch (caught) {
 			toast.error(
@@ -1784,21 +1849,27 @@
 		// auto-opening the newest run; every later refresh keeps whatever is
 		// already selected - or stays collapsed if the user collapsed it.
 		const firstLoad = deploymentRuns.length === 0;
-		deploymentRuns = await listDeploymentRuns(
-			organizationId,
-			projectId,
-			environment.id,
-			applicationId,
-		);
+		const gen = generation;
+		const next = await listDeploymentRuns(organizationId, projectId, environment.id, applicationId);
+		if (gen !== generation) return;
+		deploymentRuns = next;
+		if (pendingDeploymentRunId && !selectedRunId) return;
+		const linked = firstLoad ? page.url.searchParams.get('run') : null;
 		const runId =
-			selectedRunId ?? selectedDeploymentRun?.id ?? (firstLoad ? deploymentRuns[0]?.id : undefined);
-		if (runId) await loadDeploymentRun(runId);
+			selectedRunId ?? selectedDeploymentRun?.id ?? linked ?? (firstLoad ? next[0]?.id : undefined);
+		if (runId && next.some((run) => run.id === runId)) await loadDeploymentRun(runId);
+		else if (runId) {
+			selectedDeploymentRun = null;
+			setRunLink(null);
+			toast.error(t('organizations.queue.run_missing'));
+		}
 	}
 
 	async function saveSource(input: SourceConfigDto) {
 		if (!environment) return;
 		busy = true;
 		try {
+			const cleanBuildChanged = input.clean_build !== source?.clean_build;
 			source = await saveApplicationSource(
 				organizationId,
 				projectId,
@@ -1806,6 +1877,15 @@
 				applicationId,
 				input,
 			);
+			if (cleanBuildChanged && source.deploy_type === 'git' && source.build_method === 'railpack') {
+				source = await setCleanBuild(
+					organizationId,
+					projectId,
+					environment.id,
+					applicationId,
+					input.clean_build,
+				);
+			}
 			await refreshDeployment();
 			toast.success('Source saved');
 		} catch (caught) {
@@ -1870,7 +1950,15 @@
 		if (!environment) return;
 		busy = true;
 		try {
-			source = await setCleanBuild(organizationId, projectId, environment.id, applicationId, value);
+			const saved = await setCleanBuild(
+				organizationId,
+				projectId,
+				environment.id,
+				applicationId,
+				value,
+			);
+			// Replacing the entire source also resets unsaved edits in the form.
+			if (source) source.clean_build = saved.clean_build;
 		} catch (caught) {
 			toast.error(caught instanceof Error ? caught.message : 'Could not update clean build');
 			throw caught;
@@ -2109,14 +2197,6 @@
 		}
 	}
 
-	function openContainerTerminal(containerName: string) {
-		activeTab = 'terminal';
-		const url = new URL(page.url.href);
-		url.searchParams.set('tab', 'terminal');
-		url.searchParams.set('container', containerName);
-		goto(url, { shallow: true, replace: true, state: page.state });
-	}
-
 	async function refreshVolumeState() {
 		if (!environment) return;
 		busy = true;
@@ -2341,7 +2421,7 @@
 		</Tooltip.Trigger>
 		<Tooltip.Content class="max-w-xs">{t('projects.application.delete_hint')}</Tooltip.Content>
 	</Tooltip.Root>
-	{#if deployment}
+	{#if deployment && (activeTab !== 'general' || isInfrastructureTemplate || !source) && allowed( 'app.deploy', { projectId, environmentId: environment?.id } )}
 		{#if hasRunningContainer}
 			<Button variant="outline" size="sm" disabled={busy} onclick={() => void stop()}>
 				<SquareIcon />{t('projects.environment.stop')}
@@ -2359,9 +2439,9 @@
 
 <svelte:window onkeydown={handleTabShortcut} />
 
-<div class="flex w-full min-w-0 flex-col gap-6 px-4 py-6 sm:px-6">
+<div class="flex w-full min-w-0 flex-col gap-4 px-4 py-4 sm:px-6">
 	{#if loading}
-		<p class="text-sm text-muted-foreground">{t('projects.application.loading')}</p>
+		<SkeletonRows rows={3} height="h-20" label={t('projects.application.loading')} />
 	{:else if error}
 		<div class="rounded-lg border border-destructive/30 bg-destructive/5 p-4">
 			<p class="font-medium">{t('projects.application.unable_to_load')}</p>
@@ -2384,10 +2464,17 @@
 					· {t('projects.previews.banner', { number: application.preview_number })}
 				</p>
 			{/if}
-			<div class="mt-2 min-w-0 max-w-full">
-				<!-- Containers stays mounted while loading: a shorter skeleton collapses the page and moves the scroll. -->
-				{#if refreshingTab && !['general', 'deployment', 'containers'].includes(activeTab)}
-					<SkeletonRows rows={4} height="h-20" label="Loading tab" />
+			<div class="min-w-0 max-w-full">
+				{#if inContainers}
+					<CapsuleTabs
+						class="mb-4 max-w-full max-sm:[&_button]:h-10! max-sm:[&_button]:px-1.5!"
+						label={t('projects.application.containers')}
+						items={containerTabs}
+						value={activeTab}
+						onchange={selectTab} />
+				{/if}
+				{#if refreshingTab && !inContainers && !['general', 'deployment'].includes(activeTab)}
+					<SkeletonRows rows={4} height="h-20" label={t('projects.application.loading')} />
 				{:else if activeTab === 'general' && application.template_kind === 'postgres'}
 					<PostgresResourceDetail
 						{organizationId}
@@ -2565,7 +2652,6 @@
 						onStart={start}
 						onRemoveRuntime={removeRuntime}
 						{containerStatus}
-						{containerMetrics}
 						onSaveSource={saveSource}
 						onSetCleanBuild={handleSetCleanBuild}
 						onLoadBranches={loadBranches}
@@ -2748,22 +2834,22 @@
 						onComposeContentChange={(content) => (composeContent = content)}
 						onCreateRuntimeVariables={handleCreateRuntimeVariables}
 						mode="configuration" />
-				{:else if activeTab === 'advanced' && source && basicAuth}<div class="grid gap-6">
-						<ApplicationAdvancedTab
-							server={application.server}
-							onLoadResourceBaseline={() =>
-								getResourceBaseline(organizationId, projectId, environment!.id, applicationId)}
-							{source}
-							{domains}
-							{basicAuth}
-							{busy}
-							onSaveSource={saveSource}
-							onSaveBasicAuth={saveBasicAuth}
-							onAddBasicAuthUser={addBasicAuthUserHandler}
-							onDeleteBasicAuthUser={deleteBasicAuthUserHandler}
-							{healthCheck}
-							onSaveHealthCheck={saveHealthCheck}
-							onSaveRuntimeLimits={saveRuntimeLimits} />
+				{:else if activeTab === 'advanced' && source && basicAuth}
+					<ApplicationAdvancedTab
+						server={application.server}
+						onLoadResourceBaseline={() =>
+							getResourceBaseline(organizationId, projectId, environment!.id, applicationId)}
+						{source}
+						{domains}
+						{basicAuth}
+						{busy}
+						onSaveSource={saveSource}
+						onSaveBasicAuth={saveBasicAuth}
+						onAddBasicAuthUser={addBasicAuthUserHandler}
+						onDeleteBasicAuthUser={deleteBasicAuthUserHandler}
+						{healthCheck}
+						onSaveHealthCheck={saveHealthCheck}
+						onSaveRuntimeLimits={saveRuntimeLimits}>
 						{#if environment && organizationId}
 							{#if source.deploy_type === 'git'}
 								<ApplicationBuildServerCard
@@ -2819,13 +2905,13 @@
 									})} />
 							{/if}
 						{/if}
-					</div>
+					</ApplicationAdvancedTab>
 				{:else if activeTab === 'deployment'}<ApplicationDeploymentTab
 						runs={deploymentRuns}
 						selected={selectedDeploymentRun}
-						liveStatus={selectedDeploymentRun?.id === activeDeploymentRunId
-							? activeDeploymentStatus
-							: null}
+						liveRunId={activeDeploymentRunId}
+						liveStatus={activeDeploymentStatus}
+						pendingId={pendingDeploymentRunId}
 						streamState={deploymentStreamState}
 						applicationName={application.name}
 						onSelect={selectDeploymentRun}
@@ -2873,78 +2959,82 @@
 						{busy}
 						onSave={saveEnvironment}
 						onReveal={application.preview_of ? undefined : revealEnvironment}
-						{domainMarkers} />{:else if activeTab === 'containers'}<div class="flex flex-col gap-6">
-						<ApplicationContainersTab
-							{containerStatus}
-							composeServices={composeServiceStatuses}
-							{containerMetrics}
-							deployType={source?.deploy_type}
-							{busy}
-							isCompose={source?.deploy_type === 'compose'}
-							isGroup={!!application?.server_group}
-							{organizationId}
-							{projectId}
-							environmentId={environment.id}
-							{applicationId}
-							onRefresh={() => refreshRuntimeStatus(source?.deploy_type)}
-							onComposeStart={handleComposeStart}
-							onComposeStop={handleComposeStop}
-							onOpenTerminal={openContainerTerminal} />
-						{#if hasNetworkData || refreshingTab || source?.deploy_type === 'compose'}
-							<ApplicationNetworksTab
-								overview={networkOverview}
-								loading={refreshingTab}
-								error={networkError}
-								isCompose={source?.deploy_type === 'compose'}
-								onRefresh={() => deferredTabs.refresh('networks')}
-								onMakePrivateNetworkExplicit={makePrivateNetworkEditable}
-								{resourceLinks}
-								{resourceConsumers}
-								{resourceLinksLoading}
-								isResource={isInfrastructureTemplate}
-								onToggleResourceLink={toggleResourceLink}
-								organizationId={organizationId ?? ''}
-								serverId={application?.server?.id ?? null}
-								onProbe={probeNetworks}
-								onStats={statsNetworks} />
-						{/if}
-						<ApplicationVolumesTab
-							{volumes}
-							{managedVolumes}
-							isCompose={source?.deploy_type === 'compose' ||
-								(source?.deploy_type === 'git' && source?.build_method === 'compose')}
-							composeServices={composeServices.map((service) => service.name)}
-							{busy}
-							loading={refreshingTab}
-							onRefresh={refreshVolumeState}
-							onCreateManagedVolume={handleCreateManagedVolume}
-							onAttachManagedVolume={handleAttachManagedVolume}
-							onDetachManagedVolume={handleDetachManagedVolume}
-							onDeleteManagedVolume={handleDeleteManagedVolume}
-							{workspaceFor}
-							{managedWorkspaceFor}
-							{organizationId}
-							restores={volumeRestores(organizationId, projectId, environment!.id, applicationId)}
-							appBackups={appVolumeBackups(
+						{domainMarkers} />{:else if activeTab === 'containers'}
+					{#if metricsDisconnected}
+						<p role="status" class="mb-3 text-sm text-muted-foreground">
+							{t('projects.application_metrics.stream_error')}
+						</p>
+					{/if}
+					<ApplicationContainersTab
+						{containerStatus}
+						composeServices={composeServiceStatuses}
+						{containerMetrics}
+						deployType={source?.deploy_type}
+						{busy}
+						isCompose={source?.deploy_type === 'compose'}
+						isGroup={!!application?.server_group}
+						{organizationId}
+						{projectId}
+						environmentId={environment.id}
+						{applicationId}
+						onRefresh={() => refreshRuntimeStatus(source?.deploy_type)}
+						onComposeStart={handleComposeStart}
+						onComposeStop={handleComposeStop}
+						onOpenTerminal={(name) => selectTab('terminal', name)}
+						onMetrics={(name) => selectTab('metrics', name)} />
+				{:else if activeTab === 'networks'}
+					<ApplicationNetworksTab
+						overview={networkOverview}
+						loading={refreshingTab}
+						error={networkError}
+						isCompose={source?.deploy_type === 'compose'}
+						onRefresh={() => deferredTabs.refresh('networks')}
+						onMakePrivateNetworkExplicit={makePrivateNetworkEditable}
+						{resourceLinks}
+						{resourceConsumers}
+						{resourceLinksLoading}
+						isResource={isInfrastructureTemplate}
+						onToggleResourceLink={toggleResourceLink}
+						organizationId={organizationId ?? ''}
+						serverId={application?.server?.id ?? null}
+						onProbe={probeNetworks}
+						onStats={statsNetworks} />
+				{:else if activeTab === 'volumes'}
+					<ApplicationVolumesTab
+						{volumes}
+						{managedVolumes}
+						isCompose={source?.deploy_type === 'compose' ||
+							(source?.deploy_type === 'git' && source?.build_method === 'compose')}
+						composeServices={composeServices.map((service) => service.name)}
+						{busy}
+						loading={refreshingTab}
+						onRefresh={refreshVolumeState}
+						onCreateManagedVolume={handleCreateManagedVolume}
+						onAttachManagedVolume={handleAttachManagedVolume}
+						onDetachManagedVolume={handleDetachManagedVolume}
+						onDeleteManagedVolume={handleDeleteManagedVolume}
+						{workspaceFor}
+						{managedWorkspaceFor}
+						{organizationId}
+						restores={volumeRestores(organizationId, projectId, environment!.id, applicationId)}
+						appBackups={appVolumeBackups(organizationId, projectId, environment!.id, applicationId)}
+						backupsFor={(volumeName) =>
+							volumeBackups(
 								organizationId,
 								projectId,
 								environment!.id,
 								applicationId,
-							)}
-							backupsFor={(volumeName) =>
-								volumeBackups(
-									organizationId,
-									projectId,
-									environment!.id,
-									applicationId,
-									volumeName,
-								)} />
-						<ApplicationMetricsTab
-							organizationId={organizationId ?? ''}
-							{projectId}
-							environmentId={environment.id}
-							{applicationId} />
-					</div>
+								volumeName,
+							)} />
+				{:else if activeTab === 'metrics'}
+					<ApplicationMetricsTab
+						replicaServers={application.server_group ? pinServers : undefined}
+						containerName={page.url.searchParams.get('container') ?? ''}
+						onContainerChange={(name) => selectTab('metrics', name)}
+						organizationId={organizationId ?? ''}
+						{projectId}
+						environmentId={environment.id}
+						{applicationId} />
 				{:else if activeTab === 'terminal'}
 					<ApplicationTerminalTab
 						{organizationId}
@@ -2960,6 +3050,7 @@
 						onOpenChange={(next) => (hostShellOpen = next)} />
 				{:else if activeTab === 'analytics'}
 					<AnalyticsPanel
+						separateRoutes
 						description={t('analytics.panel.app_description')}
 						load={(range) =>
 							getApplicationAnalytics(

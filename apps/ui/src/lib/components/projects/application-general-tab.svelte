@@ -45,11 +45,6 @@
 		ComposeServiceStatus,
 		ValidationResponse,
 	} from '#lib/clients/project-client.js';
-	import {
-		formatCpu,
-		formatMemory,
-		type ContainerMetric,
-	} from '#lib/clients/container-metrics-client.js';
 
 	let {
 		deployment,
@@ -58,7 +53,6 @@
 		deployHook = null,
 		busy = false,
 		containerStatus = null,
-		containerMetrics = new Map(),
 		onUpload,
 		onUploadSourceArchive,
 		sourceArchiveDownloadUrl = null,
@@ -93,7 +87,6 @@
 		deployHook?: DeployHookDto | null;
 		busy?: boolean;
 		containerStatus?: ContainerStatusDto | null;
-		containerMetrics?: ReadonlyMap<string, ContainerMetric>;
 		onUpload: (file: File) => Promise<void>;
 		/** Stores a ZIP as the project source, in place of a repository. */
 		onUploadSourceArchive: (file: File) => Promise<void>;
@@ -429,7 +422,7 @@
 		} catch {
 			return;
 		}
-		await onDeploy(cleanBuild);
+		await onDeploy();
 	}
 
 	// A project ZIP rarely ships a Dockerfile, so a fresh ZIP source starts on Railpack.
@@ -539,6 +532,7 @@
 	async function toggleCleanBuild(value: boolean) {
 		const previous = cleanBuild;
 		cleanBuild = value;
+		if (source.deploy_type !== 'git' || source.build_method !== 'railpack') return;
 		try {
 			await onSetCleanBuild(value);
 		} catch {
@@ -585,9 +579,8 @@
 	</Tooltip.Root>
 {/snippet}
 
-<div class="grid min-w-0 gap-6">
-	<section
-		class="order-first lp-lifted min-w-0 rounded-[min(var(--radius-4xl),28px)] bg-card px-5 py-4 ring-1 ring-foreground/8">
+<div class="grid min-w-0 gap-4">
+	<section class="order-first min-w-0 rounded-xl border bg-card px-5 py-4">
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div class="flex min-w-0 flex-wrap items-center gap-2">
 				<p class="text-sm font-medium">{t('projects.application_general.status')}</p>
@@ -610,16 +603,6 @@
 			</div>
 			{#if deployType !== 'compose'}
 				<div class="flex flex-wrap items-center gap-2">
-					{#if deployType === 'git' && buildMethod === 'railpack'}
-						<!-- <label class="flex items-center gap-2 text-sm text-muted-foreground">
-							<SoftSwitch
-								checked={cleanBuild}
-								onCheckedChange={(value) => void toggleCleanBuild(value)}
-								disabled={busy || !canDeploy}
-							/>
-							<span>Clean build</span>
-						</label> -->
-					{/if}
 					{#if allowedHere('app.deploy')}
 						{@render runtimeAction({
 							tip: containerIsRunning
@@ -706,59 +689,6 @@
 				</div>
 			{/if}
 		</div>
-		<div class="mt-3 flex flex-wrap gap-2">
-			{#if deployType === 'compose'}
-				{#if composeStatus.length === 0}
-					<span class="text-xs text-muted-foreground"
-						>{t('projects.application_general.no_compose_containers')}</span>
-				{:else}
-					{#each composeStatus as service}
-						{@const serviceRunning = ['running', 'up'].some((value) =>
-							service.status.toLowerCase().startsWith(value),
-						)}
-						{@const metric = containerMetrics.get(service.container_name)}
-						<span
-							class="inline-flex max-w-full items-center gap-1.5 rounded-full corner-soft border px-2 py-1 text-xs {serviceRunning
-								? 'border-success/30 bg-success/10 text-success'
-								: 'bg-muted text-muted-foreground'}">
-							<span
-								class="size-1.5 shrink-0 rounded-full {serviceRunning
-									? 'bg-success'
-									: 'bg-muted-foreground'}"></span>
-							<span class="shrink-0 font-medium">{service.service}</span>
-							<span class="min-w-0 truncate font-mono">{service.container_name}</span>
-							{#if serviceRunning}<span class="text-muted-foreground"
-									>{metric
-										? `CPU ${formatCpu(metric.cpu_percent)} · RAM ${formatMemory(metric.memory_usage_bytes, metric.memory_limit_bytes)}`
-										: t('projects.application_general.metrics_unavailable')}</span
-								>{/if}
-						</span>
-					{/each}
-				{/if}
-			{:else if containerStatus?.container_name}
-				{@const containerRunning = containerStatus.label === 'Running'}
-				{@const metric = containerMetrics.get(containerStatus.container_name)}
-				<span
-					class="inline-flex max-w-full items-center gap-1.5 rounded-full corner-soft border px-2 py-1 text-xs {containerRunning
-						? 'border-success/30 bg-success/10 text-success'
-						: 'bg-muted text-muted-foreground'}">
-					<span
-						class="size-1.5 shrink-0 rounded-full {containerRunning
-							? 'bg-success'
-							: 'bg-muted-foreground'}"></span>
-					<span class="min-w-0 truncate font-mono">{containerStatus.container_name}</span>
-					<span class="shrink-0">{containerStatus.status}</span>
-					{#if containerRunning}<span class="text-muted-foreground"
-							>{metric
-								? `CPU ${formatCpu(metric.cpu_percent)} · RAM ${formatMemory(metric.memory_usage_bytes, metric.memory_limit_bytes)}`
-								: t('projects.application_general.metrics_unavailable')}</span
-						>{/if}
-				</span>
-			{:else}
-				<span class="text-xs text-muted-foreground"
-					>{t('projects.application_general.no_container_deployed')}</span>
-			{/if}
-		</div>
 		{#if deployment.replicas.length > 0}
 			{@const runningReplicas = deployment.replicas.filter(
 				(replica) => replica.status === 'running',
@@ -810,66 +740,68 @@
 				{t('projects.application_general.no_domain_yet')}
 			</p>{/if}
 		{#if deployHook}
-			<div class="mt-3 mb-1 grid gap-2 rounded-lg bg-muted/50 p-2.5 text-sm">
-				<p class="text-xs text-muted-foreground">{t('projects.application_general.deploy_url')}</p>
-				{#if deployHook.url}
-					<div class="flex flex-wrap gap-2">
-						<Input
-							readonly
-							value={deployHook.url}
-							class="font-mono text-xs"
-							aria-label={t('projects.application_general.deploy_url')} />
-						<CopyButton
-							value={deployHook.url}
-							label={null}
-							revealOnHover={false}
-							errorMessage={t('projects.application_general.copy_deploy_url_failed')}
-							class="inline-flex size-9 shrink-0 items-center justify-center rounded-md border bg-background hover:bg-accent hover:text-accent-foreground"
-							iconClass="size-4" />
-						<Button
-							variant="outline"
-							size="icon"
-							disabled={busy}
-							onclick={() => void onRotateDeployHook()}
-							aria-label={t('projects.application_general.rotate_deploy_url')}
-							><RefreshCwIcon class="size-4" /></Button>
-					</div>
-					<p class="text-xs font-medium">
-						{t('projects.application_general.deploy_url_shown_once')}
-					</p>
-				{:else}
-					<div class="flex flex-wrap items-center gap-2">
-						<p class="text-xs text-muted-foreground">
-							{deployHook.configured
-								? t('projects.application_general.deploy_url_configured')
-								: t('projects.application_general.deploy_url_none')}
+			<details class="mt-3 border-t pt-3 text-sm" open={!!deployHook.url}>
+				<summary class="cursor-pointer font-medium"
+					>{t('projects.application_general.deploy_url')}</summary>
+				<div class="mt-3 grid gap-2">
+					{#if deployHook.url}
+						<div class="flex flex-wrap gap-2">
+							<Input
+								readonly
+								value={deployHook.url}
+								class="font-mono text-xs"
+								aria-label={t('projects.application_general.deploy_url')} />
+							<CopyButton
+								value={deployHook.url}
+								label={null}
+								revealOnHover={false}
+								errorMessage={t('projects.application_general.copy_deploy_url_failed')}
+								class="inline-flex size-9 shrink-0 items-center justify-center rounded-md border bg-background hover:bg-accent hover:text-accent-foreground"
+								iconClass="size-4" />
+							<Button
+								variant="outline"
+								size="icon"
+								disabled={busy}
+								onclick={() => void onRotateDeployHook()}
+								aria-label={t('projects.application_general.rotate_deploy_url')}
+								><RefreshCwIcon class="size-4" /></Button>
+						</div>
+						<p class="text-xs font-medium">
+							{t('projects.application_general.deploy_url_shown_once')}
 						</p>
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={busy}
-							onclick={() => void onRotateDeployHook()}>
-							<RefreshCwIcon class="size-4" />
-							{deployHook.configured
-								? t('projects.application_general.rotate_deploy_url')
-								: t('projects.application_general.generate_deploy_url')}
-						</Button>
-					</div>
-				{/if}
-				<p class="text-xs text-muted-foreground">
-					{t('projects.application_general.deploy_hook_hint')}
-				</p>
-				{#if deployType === 'image'}
-					<p class="mt-1 text-xs text-muted-foreground">
-						{t('projects.application_general.deploy_hook_docker_hub_hint')}
+					{:else}
+						<div class="flex flex-wrap items-center gap-2">
+							<p class="text-xs text-muted-foreground">
+								{deployHook.configured
+									? t('projects.application_general.deploy_url_configured')
+									: t('projects.application_general.deploy_url_none')}
+							</p>
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={busy}
+								onclick={() => void onRotateDeployHook()}>
+								<RefreshCwIcon class="size-4" />
+								{deployHook.configured
+									? t('projects.application_general.rotate_deploy_url')
+									: t('projects.application_general.generate_deploy_url')}
+							</Button>
+						</div>
+					{/if}
+					<p class="text-xs text-muted-foreground">
+						{t('projects.application_general.deploy_hook_hint')}
 					</p>
-				{/if}
-			</div>
+					{#if deployType === 'image'}
+						<p class="mt-1 text-xs text-muted-foreground">
+							{t('projects.application_general.deploy_hook_docker_hub_hint')}
+						</p>
+					{/if}
+				</div>
+			</details>
 		{/if}
 	</section>
 
-	<section
-		class="lp-lifted min-w-0 rounded-[min(var(--radius-4xl),28px)] bg-card p-5 ring-1 ring-foreground/8">
+	<section class="min-w-0 rounded-xl border bg-card p-5">
 		<p class="text-base font-semibold tracking-tight">{t('projects.application_general.source')}</p>
 		<div class="mt-3 flex flex-wrap gap-2">
 			<Button
@@ -1153,8 +1085,7 @@
 	</section>
 
 	{#if deployType === 'git'}
-		<section
-			class="lp-lifted min-w-0 rounded-[min(var(--radius-4xl),28px)] bg-card p-5 ring-1 ring-foreground/8">
+		<section class="min-w-0 rounded-xl border bg-card p-5">
 			<p class="text-base font-semibold tracking-tight">
 				{t('projects.application_general.build')}
 			</p>
@@ -1233,6 +1164,21 @@
 						<p class="text-xs text-muted-foreground">
 							{t('projects.application_general.start_command_hint')}
 						</p>
+					</div>
+					<div class="flex items-center justify-between gap-3 rounded-lg border p-3">
+						<div>
+							<Label for="clean-build">{t('projects.application_general.clean_build')}</Label>
+							<p id="clean-build-hint" class="text-xs text-muted-foreground">
+								{t('projects.application_general.clean_build_hint')}
+							</p>
+						</div>
+						<SoftSwitch
+							id="clean-build"
+							class="shrink-0"
+							aria-describedby="clean-build-hint"
+							checked={cleanBuild}
+							onCheckedChange={(value) => void toggleCleanBuild(value)}
+							disabled={busy || !allowedHere('app.update')} />
 					</div>
 				{/if}
 				<div class="grid gap-2">

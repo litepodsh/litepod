@@ -7,9 +7,16 @@ use crate::dtos::deployment::{
     DeploymentRunReplicaDto, DeploymentRunStepDto,
 };
 use crate::{dtos::response::AppError, state::state::SharedState};
+use crate::security::middleware::request_context;
 
 const DEFAULT_LOG_TAIL: usize = 500;
 const MAX_LOG_TAIL: usize = 1_000;
+
+// Deleting a run cascades to its job, which can still be cleaning up after finish().
+const FINISHED_RUN: &str = "status IN ('succeeded', 'failed', 'canceled') AND NOT EXISTS (
+    SELECT 1 FROM deployment_jobs j WHERE j.run_id = application_deployment_runs.id
+    AND j.status IN ('queued', 'building', 'deploying')
+)";
 
 fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
@@ -26,7 +33,9 @@ pub async fn start(
 ) -> Result<String, AppError> {
     let id = Uuid::now_v7().to_string();
     let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query("INSERT INTO application_deployment_runs (id, application_id, source_type, build_method, status, started_at, triggered_by, branch, created_by) VALUES (?1, ?2, ?3, ?4, 'building', ?5, ?6, ?7, ?8)")
+    let from_cli = created_by.is_some() && request_context::current()
+        .is_some_and(|ctx| request_context::is_litepod_cli(ctx.user_agent.as_deref()));
+    sqlx::query("INSERT INTO application_deployment_runs (id, application_id, source_type, build_method, status, started_at, triggered_by, branch, created_by, from_cli) VALUES (?1, ?2, ?3, ?4, 'building', ?5, ?6, ?7, ?8, ?9)")
         .bind(id.clone())
         .bind(application_id)
         .bind(source_type)
@@ -35,11 +44,7 @@ pub async fn start(
         .bind(triggered_by)
         .bind(branch)
         .bind(created_by)
-        .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    sqlx::query("DELETE FROM application_deployment_runs WHERE id IN (SELECT id FROM application_deployment_runs WHERE application_id = ?1 ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET 10)")
-        .bind(application_id)
+        .bind(from_cli)
         .execute(&conn)
         .await
         .map_err(|e| AppError::DatabaseError(e.to_string()))?;
@@ -589,6 +594,18 @@ pub async fn finish(
         .await
         .map_err(|e| AppError::DatabaseError(e.to_string()))?;
     crate::notifications::notify_deployment_finished(state, run_id, status, &phase, error).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM application_deployment_runs WHERE id IN (
+            SELECT id FROM application_deployment_runs
+            WHERE application_id = (SELECT application_id FROM application_deployment_runs WHERE id = ?1)
+            AND status IN ('succeeded', 'failed', 'canceled')
+            ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET 10
+        ) AND {FINISHED_RUN}"
+    )))
+    .bind(run_id)
+    .execute(&conn)
+    .await
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
@@ -605,7 +622,8 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
     const MESSAGE: &str = "Deployment was interrupted because the server restarted";
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query(
-        "SELECT id FROM application_deployment_runs WHERE status IN ('building', 'deploying')",
+        "SELECT id FROM application_deployment_runs WHERE status IN ('building', 'deploying')
+         AND NOT EXISTS (SELECT 1 FROM deployment_jobs j WHERE j.run_id = application_deployment_runs.id AND j.status = 'queued')",
     )
     .fetch_all(&conn)
     .await
@@ -635,11 +653,13 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
     Ok(())
 }
 
-const RUN_COLUMNS: &str = "r.id, r.source_type, r.build_method, r.status, r.started_at, r.finished_at, r.last_error, r.commit_sha, r.commit_message, r.commit_author_name, r.commit_author_email, r.triggered_by, r.branch, j.id, u.id, u.name, u.email, j.status, r.mcp_client";
+const RUN_COLUMNS: &str = "r.id, r.source_type, r.build_method, r.status, r.started_at, r.finished_at, r.last_error, r.commit_sha, r.commit_message, r.commit_author_name, r.commit_author_email, r.triggered_by, r.branch, j.id, u.id, u.name, u.email, j.status, r.mcp_client, \
+    MAX(0, COALESCE(j.started_at, j.finished_at) - j.queued_at) AS queue_ms, j.started_at AS execution_started_at, r.from_cli";
 const RUN_JOINS: &str =
     "LEFT JOIN deployment_jobs j ON j.run_id = r.id LEFT JOIN users u ON u.id = r.created_by";
 
 fn row_to_run(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentRunDto, AppError> {
+    let db = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
     let started_at: i64 = row
         .try_get(4)
         .map_err(|e| AppError::DatabaseError(e.to_string()))?;
@@ -648,6 +668,7 @@ fn row_to_run(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentRunDto, AppErro
         .map_err(|e| AppError::DatabaseError(e.to_string()))?;
     let duration_ms = finished_at.map(|f| f - started_at);
     Ok(DeploymentRunDto {
+        from_cli: row.try_get("from_cli").map_err(db)?,
         id: row
             .try_get(0)
             .map_err(|e| AppError::DatabaseError(e.to_string()))?,
@@ -675,6 +696,8 @@ fn row_to_run(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentRunDto, AppErro
         started_at,
         finished_at,
         duration_ms,
+        queue_ms: row.try_get("queue_ms").map_err(db)?,
+        execution_started_at: row.try_get("execution_started_at").map_err(db)?,
         last_error: row
             .try_get(6)
             .map_err(|e| AppError::DatabaseError(e.to_string()))?,
@@ -725,50 +748,45 @@ fn row_to_run(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentRunDto, AppErro
     })
 }
 
-/// Deletes one run and its logs (cascade). Refuses to delete a run that's
-/// still `deploying` - stop it first so the flusher/log_buffers registry
-/// isn't torn out from under an in-flight build.
+/// Deletes a finished run and its logs in one guarded statement.
 pub async fn delete_run(
     state: &SharedState,
     application_id: &str,
     run_id: &str,
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let row = sqlx::query(
-        "SELECT status FROM application_deployment_runs WHERE id = ?1 AND application_id = ?2",
-    )
+    let deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM application_deployment_runs WHERE id = ?1 AND application_id = ?2 AND {FINISHED_RUN}"
+    )))
     .bind(run_id)
     .bind(application_id)
-    .fetch_optional(&conn)
+    .execute(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
-    .ok_or(AppError::ResourceNotFound)?;
-    let status: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    if status == "deploying" {
-        return Err(AppError::ValidationError(
-            "Stop the deployment before deleting it".into(),
-        ));
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    if deleted.rows_affected() > 0 {
+        return Ok(());
     }
-    sqlx::query("DELETE FROM application_deployment_runs WHERE id = ?1 AND application_id = ?2")
+    sqlx::query("SELECT 1 FROM application_deployment_runs WHERE id = ?1 AND application_id = ?2")
         .bind(run_id)
         .bind(application_id)
-        .execute(&conn)
+        .fetch_optional(&conn)
         .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    Ok(())
+        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .ok_or(AppError::ResourceNotFound)?;
+    Err(AppError::ValidationError(
+        "Stop the deployment before deleting it".into(),
+    ))
 }
 
-/// Deletes every finished run for the application. Runs still `deploying`
-/// are left alone (same reasoning as `delete_run`).
 pub async fn delete_all(state: &SharedState, application_id: &str) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query("DELETE FROM application_deployment_runs WHERE application_id = ?1 AND status NOT IN ('building', 'deploying')")
-        .bind(application_id)
-        .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM application_deployment_runs WHERE application_id = ?1 AND {FINISHED_RUN}"
+    )))
+    .bind(application_id)
+    .execute(&conn)
+    .await
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
@@ -784,28 +802,21 @@ pub async fn delete_all_completed(
     state: &SharedState,
 ) -> Result<GlobalHistoryDeleteResult, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let deployment_runs_deleted: i64 = sqlx::query(
-        "SELECT COUNT(*) FROM application_deployment_runs WHERE status NOT IN ('building', 'deploying')",
-    )
+    let deployment_log_lines_deleted = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM application_deployment_run_logs WHERE run_id IN (
+            SELECT id FROM application_deployment_runs WHERE {FINISHED_RUN}
+        )"
+    )))
     .fetch_one(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
-    .try_get(0)
     .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let deployment_log_lines_deleted: i64 = sqlx::query(
-        "SELECT COUNT(*) FROM application_deployment_run_logs WHERE run_id IN (SELECT id FROM application_deployment_runs WHERE status NOT IN ('building', 'deploying'))",
-    )
-    .fetch_one(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
-    .try_get(0)
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    sqlx::query(
-        "DELETE FROM application_deployment_runs WHERE status NOT IN ('building', 'deploying')",
-    )
+    let deployment_runs_deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM application_deployment_runs WHERE {FINISHED_RUN}"
+    )))
     .execute(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .rows_affected() as i64;
     Ok(GlobalHistoryDeleteResult {
         deployment_runs_deleted,
         deployment_log_lines_deleted,
@@ -1484,6 +1495,13 @@ mod tests {
         .execute(&state.db)
         .await
         .unwrap();
+        sqlx::query("UPDATE deployment_jobs SET started_at = 1251 WHERE id = 'job-1'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let run = list(&state, "application-1").await.unwrap().pop().unwrap();
+        assert_eq!(run.queue_ms, Some(1250));
+        assert_eq!(run.execution_started_at, Some(1251));
         let mut events = state.queue_runtime.events.subscribe();
 
         plan_steps(&state, &run_id, planned_steps("compose", "compose"))
@@ -1566,6 +1584,27 @@ mod tests {
             ["succeeded", "failed", "skipped", "skipped"]
         );
         assert_eq!(of("server-b"), ["running", "pending", "pending", "pending"]);
+        cleanup(path);
+    }
+
+    #[tokio::test]
+    async fn cli_run_keeps_its_actor_and_client() {
+        use axum::{Router, body::Body, http::Request, routing::post};
+        use tower::ServiceExt;
+
+        let (state, path) = test_state().await;
+        let inner = state.clone();
+        let router = Router::new()
+            .route("/", post(move || async move {
+                start(&inner, "application-1", "git", "docker", "manual_deploy", None, Some("user-1")).await.unwrap()
+            }))
+            .layer(axum::middleware::from_fn(request_context::request_context_middleware));
+        router.oneshot(Request::post("/").header("user-agent", "litepod-cli/0.1.0")
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let run = list(&state, "application-1").await.unwrap().remove(0);
+        assert!(run.from_cli);
+        assert_eq!(run.actor.unwrap().id, "user-1");
+        assert!(run.mcp_client.is_none());
         cleanup(path);
     }
 

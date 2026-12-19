@@ -1,9 +1,11 @@
 use axum::{Extension, Json, extract::State};
 use podman_api::Podman;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::{
+    deployment::git::railpack::cache_name,
     dtos::response::{AppError, ok},
+    notifications::event::CleanupSummary,
     security::middleware::auth::AuthUser,
     state::state::SharedState,
 };
@@ -13,16 +15,67 @@ pub struct PruneRequest {
     pub containers: Option<bool>,
     pub images: Option<bool>,
     pub volumes: Option<bool>,
+    pub railpack_cache: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct PruneResult {
-    pub containers_freed: i64,
-    pub containers_space: i64,
-    pub images_freed: i64,
-    pub images_space: i64,
-    pub volumes_freed: i64,
-    pub volumes_space: i64,
+async fn local_railpack_caches(
+    state: &SharedState,
+) -> Result<std::collections::HashMap<String, bool>, AppError> {
+    let rows = sqlx::query_as::<_, (String, bool)>(
+        "SELECT a.id, EXISTS (SELECT 1 FROM deployment_jobs j WHERE j.application_id = a.id
+            AND j.status IN ('queued', 'building', 'deploying'))
+          OR EXISTS (SELECT 1 FROM application_deployment_runs r WHERE r.application_id = a.id
+            AND r.status IN ('queued', 'building', 'deploying'))
+         FROM applications a WHERE a.server_id = 'local' OR a.build_server_id = 'local'",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, busy)| (cache_name(&id), busy))
+        .collect())
+}
+
+async fn prune_railpack_cache(
+    state: &SharedState,
+    podman: &Podman,
+    result: &mut CleanupSummary,
+) -> Result<(), AppError> {
+    let usage = podman
+        .data_usage()
+        .await
+        .map_err(|e| AppError::InternalError(format!("Railpack cache inspection failed: {e}")))?;
+    let caches = local_railpack_caches(state).await?;
+    for volume in usage.volumes.unwrap_or_default() {
+        let Some(name) = volume.volume_name else {
+            continue;
+        };
+        let Some(&busy) = caches.get(&name) else {
+            continue;
+        };
+        if busy || volume.links != Some(0) || state.data_volume.as_ref() == Some(&name) {
+            result.railpack_cache_skipped += 1;
+            continue;
+        }
+        // delete() refuses a newly attached volume. remove() would force removal.
+        match podman.volumes().get(&name).delete().await {
+            Ok(()) => {
+                result.railpack_cache_freed += 1;
+                result.railpack_cache_space += volume.size.unwrap_or_default().max(0);
+            }
+            Err(podman_api::Error::Fault { code, .. }) if code.as_u16() == 404 => {}
+            Err(podman_api::Error::Fault { code, .. }) if code.as_u16() == 409 => {
+                result.railpack_cache_skipped += 1;
+            }
+            Err(e) => {
+                return Err(AppError::InternalError(format!(
+                    "Railpack cache cleanup failed: {e}"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn delete_deployment_history_handler(
@@ -56,14 +109,11 @@ pub async fn prune_handler(
     let podman = Podman::new(&state.podman_socket)
         .map_err(|e| AppError::InternalError(format!("Podman unavailable: {e}")))?;
 
-    let mut result = PruneResult {
-        containers_freed: 0,
-        containers_space: 0,
-        images_freed: 0,
-        images_space: 0,
-        volumes_freed: 0,
-        volumes_space: 0,
-    };
+    let mut result = CleanupSummary::default();
+
+    if request.railpack_cache.unwrap_or(false) {
+        prune_railpack_cache(&state, &podman, &mut result).await?;
+    }
 
     if request.containers.unwrap_or(false) {
         let report = podman
@@ -99,14 +149,7 @@ pub async fn prune_handler(
 
     crate::notifications::notify_cleanup(
         &state,
-        crate::notifications::event::CleanupSummary {
-            containers_freed: result.containers_freed,
-            containers_space: result.containers_space,
-            images_freed: result.images_freed,
-            images_space: result.images_space,
-            volumes_freed: result.volumes_freed,
-            volumes_space: result.volumes_space,
-        },
+        result.clone(),
         Some(crate::handler::common::actor_label(&user).as_str()),
     )
     .await;
@@ -117,13 +160,105 @@ pub async fn prune_handler(
         &user,
         "maintenance.pruned",
         Some(&format!(
-            "containers:{}, images:{}, volumes:{}",
+            "containers:{}, images:{}, volumes:{}, railpack_cache:{}, railpack_removed:{}, railpack_skipped:{}",
             request.containers.unwrap_or(false),
             request.images.unwrap_or(false),
-            request.volumes.unwrap_or(false)
+            request.volumes.unwrap_or(false),
+            request.railpack_cache.unwrap_or(false),
+            result.railpack_cache_freed,
+            result.railpack_cache_skipped
         )),
     )
     .await;
 
     Ok(ok(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{auth_user, cleanup_database, seed_application, test_state};
+
+    #[tokio::test]
+    async fn railpack_cleanup_is_opt_in_and_requires_sysadmin() {
+        let old: PruneRequest = serde_json::from_str(r#"{"volumes":true}"#).unwrap();
+        assert!(!old.railpack_cache.unwrap_or(false));
+        let (state, path) = test_state().await;
+        let request = serde_json::from_str(r#"{"railpack_cache":true}"#).unwrap();
+        let result =
+            prune_handler(State(state), Extension(auth_user("editor")), Json(request)).await;
+        assert!(matches!(result, Err(AppError::InsufficientPermissions)));
+        cleanup_database(&path);
+    }
+
+    async fn local_app(state: &SharedState) -> String {
+        let (_, _, app) = seed_application(state, "organization-a").await;
+        sqlx::query("INSERT OR IGNORE INTO servers (id, kind, name, ingress_mode, state, created_at, updated_at) VALUES ('local', 'local', 'Local', 'central', 'ready', 1, 1)")
+            .execute(&state.db).await.unwrap();
+        let id = uuid::Uuid::now_v7().to_string();
+        sqlx::query(
+            "UPDATE applications SET id=?1, server_id='local', build_method='railpack' WHERE id=?2",
+        )
+        .bind(&id)
+        .bind(app)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn local_cache_selection_protects_active_apps() {
+        let (state, path) = test_state().await;
+        let id = local_app(&state).await;
+        seed_application(&state, "organization-b").await;
+        let cache = cache_name(&id);
+        let caches = local_railpack_caches(&state).await.unwrap();
+        assert_eq!(caches.len(), 1);
+        assert!(!caches[&cache]);
+        crate::deployment::history::start(&state, &id, "git", "railpack", "manual", None, None)
+            .await
+            .unwrap();
+        assert!(local_railpack_caches(&state).await.unwrap()[&cache]);
+        cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a local PODMAN_SOCKET"]
+    async fn railpack_prune_only_deletes_the_exact_idle_cache() {
+        use podman_api::opts::VolumeCreateOpts;
+        let podman = Podman::new(std::env::var("PODMAN_SOCKET").unwrap()).unwrap();
+        let (state, path) = test_state().await;
+        let id = local_app(&state).await;
+        let cache = cache_name(&id);
+        let run =
+            crate::deployment::history::start(&state, &id, "git", "railpack", "manual", None, None)
+                .await
+                .unwrap();
+        let other = format!("{cache}-other");
+        for name in [&cache, &other] {
+            podman
+                .volumes()
+                .create(&VolumeCreateOpts::builder().name(name).build())
+                .await
+                .unwrap();
+        }
+        let mut result = CleanupSummary::default();
+        let outcome = async {
+            prune_railpack_cache(&state, &podman, &mut result).await?;
+            crate::deployment::history::finish(&state, &run, "succeeded", None).await?;
+            prune_railpack_cache(&state, &podman, &mut result).await
+        }
+        .await;
+        let deleted = podman.volumes().get(&cache).inspect().await.is_err();
+        let preserved = podman.volumes().get(&other).inspect().await.is_ok();
+        for name in [&cache, &other] {
+            let _ = podman.volumes().get(name).delete().await;
+        }
+        cleanup_database(&path);
+        outcome.unwrap();
+        assert!(deleted && preserved);
+        assert_eq!(result.railpack_cache_skipped, 1);
+        assert_eq!(result.railpack_cache_freed, 1);
+    }
 }

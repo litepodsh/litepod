@@ -68,7 +68,7 @@ tonic = { version = "0.14", default-features = false, features = ["channel", "co
 tonic-prost = "0.14"
 prost = "0.14"
 tokio-stream = "0.1.18"
-tokio-util = { version = "0.7.18", features = ["compat", "io"] }
+tokio-util = { version = "0.7.18", features = ["compat", "io-util", "codec"] }
 toml = "1.1.2"
 tar = "0.4"
 tower-http = { version = "0.7.0", features = ["cors", "fs", "compression-full"] }

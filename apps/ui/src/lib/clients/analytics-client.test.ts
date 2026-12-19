@@ -1,5 +1,27 @@
-import { describe, expect, it } from 'vitest';
-import { endpointPath, formatLatency, sumSparklines } from './analytics-client';
+import { describe, expect, it, vi } from 'vitest';
+import { api } from './base-client';
+import {
+	getOrganizationAnalytics,
+	getOrganizationPathAnalytics,
+	endpointPath,
+	formatLatency,
+	sumSparklines,
+} from './analytics-client';
+
+vi.mock('./base-client', () => ({ api: vi.fn(async () => ({ data: {} })) }));
+
+it('keeps the selected scope when inspecting a path', async () => {
+	await getOrganizationAnalytics('org', '24h');
+	expect(api).toHaveBeenLastCalledWith('/api/v1/organizations/org/analytics?range=24h');
+	await getOrganizationAnalytics('org', '7d', 'host a');
+	expect(api).toHaveBeenLastCalledWith(
+		'/api/v1/organizations/org/servers/host%20a/analytics?range=7d',
+	);
+	await getOrganizationPathAnalytics('org', '/api/items', '7d', 'host a', 'app&b');
+	expect(api).toHaveBeenLastCalledWith(
+		'/api/v1/organizations/org/servers/host%20a/analytics/path?path=%2Fapi%2Fitems&range=7d&application_id=app%26b',
+	);
+});
 
 it('sums the sparklines of the given apps only', () => {
 	const sparklines = {

@@ -943,7 +943,7 @@ async fn write_remote_archive(
             OsString::from("-v"),
             remote_volume_mount(volume)?,
             OsString::from("-v"),
-            OsString::from(format!("{workspace}:/staging:ro")),
+            OsString::from(format!("{workspace}:/staging:ro,z")),
             OsString::from(HELPER_IMAGE),
             OsString::from("tar"),
             OsString::from("-xf"),

@@ -1,0 +1,17 @@
+[package]
+name = "litepod-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "litepod"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+litepod-client.workspace = true
+litepod-tui = { path = "../tui" }
+serde_json = "1"
+rpassword = "7"
+tokio.workspace = true

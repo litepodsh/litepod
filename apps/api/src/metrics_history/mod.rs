@@ -439,6 +439,7 @@ pub struct HistoryPoint {
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct ContainerHistory {
+    pub server_id: String,
     pub container_name: String,
     pub points: Vec<HistoryPoint>,
 }
@@ -542,17 +543,18 @@ fn history(
     let sql = format!(
         "SELECT container_name,
                 epoch_ms(time_bucket(to_seconds(?::BIGINT), ts, TIMESTAMP '1970-01-01')) AS bucket,
-                avg(cpu_percent), max(cpu_percent), avg(mem_bytes), max(mem_limit_bytes)
+                avg(cpu_percent), max(cpu_percent), avg(mem_bytes), max(mem_limit_bytes), server_id
          FROM container_samples
          WHERE {column} = ? AND ts >= make_timestamp(?::BIGINT * 1000)
            AND ts < make_timestamp(?::BIGINT * 1000)
-         GROUP BY container_name, bucket
-         ORDER BY container_name, bucket"
+         GROUP BY container_name, server_id, bucket
+         ORDER BY container_name, server_id, bucket"
     );
     let mut statement = conn.prepare(&sql)?;
     let rows = statement.query_map(params![bucket_seconds, id, since_ms, to], |row| {
         Ok((
             row.get::<_, String>(0)?,
+            row.get::<_, String>(6)?,
             HistoryPoint {
                 ts: row.get(1)?,
                 cpu_avg: row.get(2)?,
@@ -564,10 +566,13 @@ fn history(
     })?;
     let mut containers: Vec<ContainerHistory> = Vec::new();
     for row in rows {
-        let (container_name, point) = row?;
+        let (container_name, server_id, point) = row?;
         match containers.last_mut() {
-            Some(last) if last.container_name == container_name => last.points.push(point),
+            Some(last) if last.container_name == container_name && last.server_id == server_id => {
+                last.points.push(point)
+            }
             _ => containers.push(ContainerHistory {
+                server_id,
                 container_name,
                 points: vec![point],
             }),
@@ -1198,6 +1203,22 @@ mod tests {
 
         let server = history(&conn, Scope::Server("server-1"), preset(Range::Hour), NOW).unwrap();
         assert_eq!(server.containers.len(), 3);
+    }
+
+    #[test]
+    fn same_named_replicas_keep_separate_histories() {
+        let conn = open(None).unwrap();
+        let first = sample(NOW - MINUTE, Some("org"), Some("app"), "web", 10.0);
+        let mut second = sample(NOW - MINUTE, Some("org"), Some("app"), "web", 40.0);
+        second.server_id = "server-2".into();
+        insert(&conn, &[first, second]).unwrap();
+
+        let result = history(&conn, Scope::Application("app"), preset(Range::Hour), NOW).unwrap();
+        assert_eq!(result.containers.len(), 2);
+        assert_eq!(result.containers[0].server_id, "server-1");
+        assert_eq!(result.containers[0].points[0].cpu_avg, Some(10.0));
+        assert_eq!(result.containers[1].server_id, "server-2");
+        assert_eq!(result.containers[1].points[0].cpu_avg, Some(40.0));
     }
 
     #[test]

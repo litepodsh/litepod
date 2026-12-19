@@ -201,15 +201,12 @@ fn default_build_memory_leaves_a_gib_and_half_the_free_swap() {
         default_build_memory(&meminfo(8 * 1024 * 1024, 4 * 1024 * 1024)),
         Some((7 * gib, 9 * gib))
     );
-    // A host that is already short still gets a 1 GiB build rather than none.
-    assert_eq!(
-        default_build_memory(&meminfo(512 * 1024, 0)),
-        Some((gib, gib))
-    );
+    // A host that is already short cannot admit another build.
+    assert_eq!(default_build_memory(&meminfo(512 * 1024, 0)), Some((0, 0)));
     assert_eq!(default_build_memory("MemTotal: 16000000 kB\n"), None);
     assert_eq!(
         default_build_memory_log_line(7 * gib, 9 * gib),
-        "Resources: no build limit configured; capping this build at 7168 MiB RAM + 2048 MiB swap (from the server's free memory) so it cannot freeze the server"
+        "Resources: no build limit configured; capping this build at 7168 MiB RAM + 2048 MiB swap"
     );
 }
 

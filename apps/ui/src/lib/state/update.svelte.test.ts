@@ -40,7 +40,7 @@ describe('updateState.startUpdate', () => {
 			dragonfly: 'v1.39.0',
 		});
 		expect(toast.info).toHaveBeenCalledWith(
-			'Installing update. Only the control plane restarts (~10s); your deployed apps keep running.',
+			'Installing update. Only the control plane restarts (about 1 minute); your deployed apps keep running.',
 		);
 		expect(updateState.applying).toBe(true);
 		expect(updateState.phase).toBe('watching');

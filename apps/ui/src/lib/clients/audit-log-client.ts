@@ -17,6 +17,7 @@ export type AuditLogDto = {
 	/** The MCP client behind the action and which known agent it is; null off MCP. */
 	mcp_client: string | null;
 	mcp_agent: string | null;
+	from_cli?: boolean;
 	source_ip: string | null;
 	user_agent: string | null;
 	request_id: string | null;

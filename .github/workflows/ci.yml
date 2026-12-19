@@ -5,8 +5,9 @@ name: ci
 # dependency advisories (`cargo audit`, `bun audit` at high and above). The Dockerfile is exercised by the release
 # workflow (manual dispatch defaults to a dry run).
 
-# Manual only: run it from the Actions tab (or `gh workflow run ci --ref <branch>`).
 on:
+  pull_request:
+    branches: [main, next]
   workflow_dispatch:
 
 concurrency:
@@ -33,7 +34,7 @@ jobs:
       - name: Install native deps (xmlsec1 for saml, libclang for bindgen)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libxmlsec1-dev libclang-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libxmlsec1-dev libclang-dev podman uidmap
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -54,6 +55,9 @@ jobs:
       - name: cargo test
         run: cargo test --locked --features saml
 
+      - name: Queue and volume regressions over the Podman socket
+        run: bash ../scripts/test-deployment-regressions.sh
+
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
@@ -65,6 +69,7 @@ jobs:
   # The release builds the OpenBSD binary (install-openbsd.sh); this catches a break
   # before then. Same VM, packages and settings as release.yml's build-openbsd.
   api-openbsd:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

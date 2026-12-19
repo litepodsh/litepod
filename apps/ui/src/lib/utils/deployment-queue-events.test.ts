@@ -4,6 +4,7 @@ import type { DeploymentQueueEvent, DeploymentRunDetailDto } from '#lib/clients/
 
 const run = {
 	id: 'run-1',
+	job_id: 'job-1',
 	logs: [{ sequence: 0, level: 'info', message: 'Deployment started', created_at: 1 }],
 } as unknown as DeploymentRunDetailDto;
 
@@ -34,6 +35,17 @@ describe('queueEventAction', () => {
 				server_id: null,
 			},
 		});
+	});
+
+	it('never adds live logs to a historical run selected during a build', () => {
+		expect(
+			queueEventAction(event({}), {
+				activeJobId: 'job-1',
+				livePaused: false,
+				run: { ...run, job_id: 'older-job' },
+				now: 42,
+			}),
+		).toEqual({ type: 'ignore' });
 	});
 
 	it('ignores a log line already in the run', () => {

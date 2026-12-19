@@ -16,6 +16,7 @@ export type MetricsHistoryPoint = {
 };
 
 export type ContainerHistory = {
+	server_id: string;
 	container_name: string;
 	points: MetricsHistoryPoint[];
 };
@@ -100,19 +101,17 @@ export async function updateMetricsRetention(
 }
 
 /** Sums every container per bucket: the application-wide CPU and memory series. */
-export function totalSeries(history: MetricsHistory): {
-	ts: number[];
-	cpuAvg: number[];
-	cpuMax: number[];
-	memAvg: number[];
-} {
-	const buckets = new Map<number, { cpuAvg: number; cpuMax: number; memAvg: number }>();
+export function totalSeries(history: MetricsHistory) {
+	const buckets = new Map<
+		number,
+		{ cpuAvg: number | null; cpuMax: number | null; memAvg: number | null }
+	>();
 	for (const container of history.containers) {
 		for (const point of container.points) {
-			const bucket = buckets.get(point.ts) ?? { cpuAvg: 0, cpuMax: 0, memAvg: 0 };
-			bucket.cpuAvg += point.cpu_avg ?? 0;
-			bucket.cpuMax += point.cpu_max ?? 0;
-			bucket.memAvg += point.mem_avg ?? 0;
+			const bucket = buckets.get(point.ts) ?? { cpuAvg: null, cpuMax: null, memAvg: null };
+			if (point.cpu_avg !== null) bucket.cpuAvg = (bucket.cpuAvg ?? 0) + point.cpu_avg;
+			if (point.cpu_max !== null) bucket.cpuMax = (bucket.cpuMax ?? 0) + point.cpu_max;
+			if (point.mem_avg !== null) bucket.memAvg = (bucket.memAvg ?? 0) + point.mem_avg;
 			buckets.set(point.ts, bucket);
 		}
 	}

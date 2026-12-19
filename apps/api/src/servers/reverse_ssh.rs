@@ -5,7 +5,10 @@ use std::{sync::Arc, time::Duration};
 use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
 use russh::{
-    keys::{Algorithm, PrivateKey, ssh_key::private::Ed25519Keypair},
+    keys::{
+        Algorithm, EcdsaCurve, PrivateKey,
+        ssh_key::{LineEnding, private::Ed25519Keypair},
+    },
     server::{self, Auth, Session, VerifiedPublicKey},
 };
 use sha2::{Digest, Sha256};
@@ -20,7 +23,7 @@ use super::{
 use crate::{
     dtos::{response::AppError, server::CreateServerRequest},
     state::state::SharedState,
-    utils::security::get_encryption_key,
+    utils::security::{decrypt_data, encrypt_data, get_encryption_key},
 };
 
 struct Receiver {
@@ -49,6 +52,34 @@ fn host_key() -> PrivateKey {
     let mut mac = Hmac::<Sha256>::new_from_slice(&get_encryption_key()).expect("HMAC key");
     mac.update(b"litepod/reverse-ssh/host-ed25519/v1");
     Ed25519Keypair::from_seed(&mac.finalize().into_bytes().into()).into()
+}
+
+const P256: Algorithm = Algorithm::Ecdsa {
+    curve: EcdsaCurve::NistP256,
+};
+
+async fn host_keys(db: &SqlitePool) -> Result<Vec<PrivateKey>, AppError> {
+    let query = "SELECT ecdsa_encrypted FROM reverse_ssh_host_key WHERE id = 1";
+    let secret = get_encryption_key();
+    let encrypted: String = match sqlx::query_scalar(query).fetch_optional(db).await? {
+        Some(value) => value,
+        None => {
+            let pem = PrivateKey::random(&mut rand::rng(), P256)
+                .and_then(|key| key.to_openssh(LineEnding::LF))
+                .map_err(|e| AppError::InternalError(e.to_string()))?;
+            sqlx::query(
+                "INSERT OR IGNORE INTO reverse_ssh_host_key (id, ecdsa_encrypted) VALUES (1, ?)",
+            )
+            .bind(encrypt_data(&pem, &secret).map_err(AppError::InternalError)?)
+            .execute(db)
+            .await?;
+            sqlx::query_scalar(query).fetch_one(db).await?
+        }
+    };
+    let pem = decrypt_data(&encrypted, &secret).map_err(AppError::InternalError)?;
+    let ecdsa =
+        PrivateKey::from_openssh(pem).map_err(|e| AppError::InternalError(e.to_string()))?;
+    Ok(vec![host_key(), ecdsa])
 }
 
 pub async fn settings(state: &SharedState) -> Result<(String, u16), AppError> {
@@ -131,7 +162,8 @@ pub async fn configure(
     }
     let previous = current.as_ref().map(|r| r.port);
     let listener = if !host.is_empty() && previous != Some(port) {
-        Some(
+        Some((
+            host_keys(&state.db).await?,
             TcpListener::bind(if cfg!(test) {
                 (LOCAL, 0)
             } else {
@@ -139,7 +171,7 @@ pub async fn configure(
             })
             .await
             .map_err(|e| AppError::ResourceInUse(format!("TCP {port} is unavailable: {e}")))?,
-        )
+        ))
     } else {
         None
     };
@@ -149,7 +181,7 @@ pub async fn configure(
         let _ = super::ssh_gateway::configure(state, previous).await;
         return Err(error.into());
     }
-    if let Some(listener) = listener {
+    if let Some((keys, listener)) = listener {
         if let Some(old) = current.take() {
             old.task.abort();
             let _ = old.task.await;
@@ -157,7 +189,7 @@ pub async fn configure(
         *current = Some(Receiver {
             host: host.to_owned(),
             port,
-            task: tokio::spawn(serve(listener, state.db.clone())),
+            task: tokio::spawn(serve(listener, state.db.clone(), keys)),
         });
     } else if host.is_empty() {
         if let Some(old) = current.take() {
@@ -170,9 +202,9 @@ pub async fn configure(
     Ok(())
 }
 
-async fn serve(listener: TcpListener, db: SqlitePool) {
+async fn serve(listener: TcpListener, db: SqlitePool, keys: Vec<PrivateKey>) {
     let config = Arc::new(server::Config {
-        keys: vec![host_key()],
+        keys,
         inactivity_timeout: Some(Duration::from_secs(60)),
         keepalive_interval: Some(Duration::from_secs(15)),
         max_auth_attempts: 3,
@@ -275,16 +307,7 @@ async fn issue_command(
     if state.is_cloud || !server.reverse_ssh {
         return Err(AppError::ResourceNotFound);
     }
-    let key = SshExecutor::public_key_from_encrypted(
-        server
-            .private_key_encrypted
-            .as_deref()
-            .ok_or(AppError::ResourceNotFound)?,
-    )
-    .await?;
-    if key.contains(['\n', '\r', '\'']) {
-        return Err(AppError::ValidationError("Invalid SSH public key".into()));
-    }
+    let key = SshExecutor::public_keys(server).await?;
     let user = server
         .ssh_user
         .as_deref()
@@ -292,10 +315,14 @@ async fn issue_command(
     let port = server.ssh_port.ok_or(AppError::ResourceNotFound)?;
     SshTarget::parse(LOCAL, port, user)?;
     let id = uuid::Uuid::parse_str(&server.id).map_err(|_| AppError::ResourceNotFound)?;
-    let receiver = host_key()
-        .public_key()
-        .to_openssh()
-        .map_err(|e| AppError::InternalError(e.to_string()))?;
+    let mut receiver = String::new();
+    for key in host_keys(&state.db).await? {
+        let public = key
+            .public_key()
+            .to_openssh()
+            .map_err(|e| AppError::InternalError(e.to_string()))?;
+        receiver.push_str(&format!("[{host}]:{receiver_port} {public}\n"));
+    }
     let token = hex::encode(rand::random::<[u8; 24]>());
     let updated = sqlx::query("UPDATE servers SET tunnel_token_hash = ?, tunnel_expires_at = ? WHERE id = ? AND reverse_ssh = 1 AND tunnel_key IS NULL")
         .bind(hash(&token)).bind(Utc::now().timestamp() + 600).bind(&server.id).execute(&state.db).await?;
@@ -344,7 +371,7 @@ impl server::Handler for Tunnel {
         user: &str,
         key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        if user.len() != 48 || key.public_key.algorithm() != Algorithm::Ed25519 {
+        if user.len() != 48 || !matches!(key.public_key.algorithm(), Algorithm::Ed25519 | P256) {
             return Ok(Auth::reject());
         }
         let fingerprint = key
@@ -485,10 +512,19 @@ mod tests {
 
     #[tokio::test]
     async fn openssh_enrollment_forwarding_and_revocation() {
+        check_tunnel(crate::servers::model::SshKeyType::Ed25519).await;
+        check_tunnel(crate::servers::model::SshKeyType::Ecdsa).await;
+    }
+
+    async fn check_tunnel(kind: crate::servers::model::SshKeyType) {
         let (state, path) = crate::testing::test_state().await;
         let listener = TcpListener::bind((LOCAL, 0)).await.unwrap();
         let receiver = listener.local_addr().unwrap().port();
-        let task = tokio::spawn(serve(listener, state.db.clone()));
+        let task = tokio::spawn(serve(
+            listener,
+            state.db.clone(),
+            host_keys(&state.db).await.unwrap(),
+        ));
         let destination = TcpListener::bind((LOCAL, 0)).await.unwrap();
         let dest_port = destination.local_addr().unwrap().port();
         let port = TcpListener::bind((LOCAL, 0))
@@ -499,17 +535,17 @@ mod tests {
             .port();
         let id = uuid::Uuid::now_v7().to_string();
         let target = SshTarget::parse(LOCAL, port, "litepod").unwrap();
-        let key = SshExecutor::generate_key(&target, Default::default())
+        let key = SshExecutor::generate_keys(&target, Some(kind))
             .await
-            .unwrap();
+            .unwrap()
+            .remove(0);
         let record = repository::insert_pending(
             &state,
             &id,
             "organization-a",
             "home",
-            LOCAL,
-            port,
-            "litepod",
+            &target,
+            &[],
             &key.private_key_encrypted,
             IngressMode::PrivateRelay,
             PodmanMode::Rootless,
@@ -562,11 +598,16 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        let known = SecretFile::write(&format!(
-            "[{LOCAL}]:{receiver} {}\n",
-            host_key().public_key().to_openssh().unwrap()
-        ))
-        .unwrap();
+        let pins = script
+            .split_once("printf '%s' '")
+            .unwrap()
+            .1
+            .split_once("' > \"$dir/known_hosts\"")
+            .unwrap()
+            .0;
+        assert!(pins.contains(" ssh-ed25519 ") && pins.contains(" ecdsa-sha2-nistp256 "));
+        let known = SecretFile::write(pins).unwrap();
+        let config = format!("{config}\n    HostKeyAlgorithms {}\n", kind.algorithm());
         let identity = SshExecutor::decrypt_key(&key.private_key_encrypted).unwrap();
         let config = config
             .replace(
@@ -625,7 +666,11 @@ mod tests {
             stream.read_exact(&mut bytes).await.unwrap();
             assert_eq!(&bytes, b"world");
             // A second SSH server behind the tunnel exercises Litepod's normal key scan.
-            let inner = tokio::spawn(serve(destination, state.db.clone()));
+            let inner = tokio::spawn(serve(
+                destination,
+                state.db.clone(),
+                host_keys(&state.db).await.unwrap(),
+            ));
             let observed = SshExecutor::discover_host_key(&target).await.unwrap();
             assert_eq!(
                 observed.value,

@@ -1147,6 +1147,21 @@ mod tests {
         assert!(!saved.clean_build);
         assert!(!get(&state, "application-1").await.unwrap().clean_build);
 
+        set_clean_build(&state, "application-1", true)
+            .await
+            .unwrap();
+        let mut request = git_request();
+        request.build_method = "railpack".into();
+        request.dockerfile_path = None;
+        let saved = save(&state, "application-1", request).await.unwrap();
+        assert!(saved.clean_build);
+        let mut other = saved.clone();
+        other.git_branch = Some("untrusted".into());
+        assert_ne!(
+            super::super::git::railpack::cache_scope(&saved),
+            super::super::git::railpack::cache_scope(&other)
+        );
+
         let error = set_clean_build(&state, "missing", false).await.unwrap_err();
         assert!(matches!(error, AppError::ApplicationNotFound));
         cleanup(path);

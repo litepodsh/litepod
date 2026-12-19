@@ -1,12 +1,8 @@
 <script lang="ts">
-	import ActivityIcon from '@lucide/svelte/icons/activity';
-	import GaugeIcon from '@lucide/svelte/icons/gauge';
-	import NetworkIcon from '@lucide/svelte/icons/network';
-	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import LinePanel from './line-panel.svelte';
+	import StatStrip from './stat-strip.svelte';
 	import RecentVisitors from './recent-visitors.svelte';
 	import { clientLabel } from './client-label';
-	import CellChart from '#lib/components/custom/cell-chart.svelte';
-	import KpiCard from '#lib/components/home/kpi-card.svelte';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import {
@@ -15,31 +11,34 @@
 		type AnalyticsRange,
 		type PathAnalytics,
 	} from '#lib/clients/analytics-client.js';
-	import { countryName, flag } from '#lib/utils/countries.js';
+	import VisitorMap from './visitor-map.svelte';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
 	/** One endpoint: how often it is called, by how many IPs, and from where. */
 	let {
 		path = $bindable(null),
+		appName,
 		range,
 		load,
 	}: {
 		/** The endpoint shown; null keeps the sheet closed. */
 		path?: string | null;
+		appName?: string;
 		range: AnalyticsRange;
 		load: (path: string, range: AnalyticsRange) => Promise<PathAnalytics>;
 	} = $props();
 
 	let data = $state<PathAnalytics | null>(null);
+	let heading = $state<HTMLElement | null>(null);
 	let error = $state('');
-	let hovered = $state<number | null>(null);
+	let country = $state<string | null>(null);
 
 	$effect(() => {
 		const selected = path;
 		const span = range;
 		data = null;
+		country = null;
 		error = '';
-		hovered = null;
 		if (!selected) return;
 		let cancelled = false;
 		load(selected, span).then(
@@ -55,26 +54,9 @@
 	});
 
 	const count = (value: number) => compactNumber(value, i18n.locale);
-	let requests = $derived(data?.series.map((point) => point.requests) ?? []);
-	let point = $derived(hovered === null ? undefined : data?.series[hovered]);
-	const when = (ms: number) =>
-		new Date(ms).toLocaleString(i18n.locale, {
-			month: 'short',
-			day: 'numeric',
-			hour: '2-digit',
-			minute: '2-digit',
-		});
-
 	let groups = $derived(
 		data
 			? [
-					{
-						title: t('analytics.endpoint.countries'),
-						rows: data.countries.map((entry) => ({
-							...entry,
-							label: `${flag(entry.key)} ${countryName(entry.key, i18n.locale)}`,
-						})),
-					},
 					{
 						title: t('analytics.endpoint.regions'),
 						rows: data.regions.map((entry) => ({ ...entry, label: entry.key })),
@@ -103,10 +85,19 @@
 	}}>
 	<Sheet.Content
 		side="right"
+		onOpenAutoFocus={(event) => {
+			event.preventDefault();
+			heading?.focus();
+		}}
 		class="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-4xl">
 		<Sheet.Header>
-			<Sheet.Title class="font-mono break-all">{path}</Sheet.Title>
-			<Sheet.Description>{t('analytics.endpoint.description')}</Sheet.Description>
+			<Sheet.Title bind:ref={heading} tabindex={-1} class="outline-none pr-10 font-mono break-all"
+				>{path}</Sheet.Title>
+			<Sheet.Description
+				>{#if appName}{appName} ·
+				{/if}{t(`analytics.range.${range}`)} · {t(
+					'analytics.endpoint.description',
+				)}</Sheet.Description>
 		</Sheet.Header>
 
 		<div class="flex min-w-0 flex-col gap-4 px-4 pb-6">
@@ -121,57 +112,52 @@
 					{t('analytics.endpoint.no_requests')}
 				</p>
 			{:else}
-				<div class="kpis">
-					<KpiCard
-						title={t('analytics.panel.requests')}
-						value={count(data.requests)}
-						icon={ActivityIcon} />
-					<KpiCard
-						title={t('analytics.endpoint.unique_ips')}
-						sub={t('analytics.endpoint.unique_ips_sub')}
-						value={count(data.ips)}
-						icon={NetworkIcon} />
-					<KpiCard
-						title={t('analytics.dashboard.server_errors')}
-						value={count(data.errors)}
-						icon={TriangleAlertIcon} />
-					<KpiCard
-						title={t('analytics.panel.latency')}
-						sub={t('analytics.panel.latency_sub')}
-						value={formatLatency(data.p95_ms)}
-						icon={GaugeIcon} />
-				</div>
-
-				<div class="lp-raised flex min-w-0 flex-col gap-3 rounded-2xl border bg-card p-4">
-					<div class="flex flex-wrap items-baseline justify-between gap-2">
-						<h3 class="text-[15px] font-semibold tracking-tight">
-							{t('analytics.panel.requests_over_time')}
-						</h3>
-						{#if point}
-							<span class="text-xs text-muted-foreground tabular-nums">
-								{when(point.ts)} · {count(point.requests)} · {count(point.ips)} IP
-							</span>
-						{/if}
-					</div>
-					<CellChart
-						values={requests}
-						cols={requests.length}
-						rows={6}
-						onhover={(index) => (hovered = index)}
-						ariaLabel={t('analytics.panel.chart_aria')} />
-				</div>
-
+				<StatStrip
+					items={[
+						{ label: t('analytics.panel.requests'), value: count(data.requests) },
+						{ label: t('analytics.endpoint.unique_ips'), value: data.ips ? count(data.ips) : '—' },
+						{ label: t('analytics.dashboard.server_errors'), value: count(data.errors) },
+						{
+							label: t('analytics.dashboard.duration') + ' · p95',
+							value: formatLatency(data.p95_ms),
+							hint: t('analytics.panel.avg_hint', { value: formatLatency(data.avg_ms) }),
+						},
+					]} />
+				<LinePanel
+					title={t('analytics.panel.requests_over_time')}
+					ts={data.series.map((p) => p.ts)}
+					format={count}
+					series={[
+						{
+							label: t('analytics.panel.requests'),
+							color: 'text-primary',
+							values: data.series.map((p) => p.requests),
+						},
+						...(data.ips
+							? [
+									{
+										label: t('analytics.endpoint.unique_ips'),
+										color: 'text-muted-foreground',
+										values: data.series.map((p) => p.ips),
+									},
+								]
+							: []),
+					]}
+					legend={!!data.ips} />
 				{#if data.ips === 0}
 					<p class="rounded-xl border p-4 text-sm text-muted-foreground">
 						{t('analytics.endpoint.no_ips')}
 					</p>
 				{:else}
+					{#if data.countries.length}
+						<VisitorMap countries={data.countries} bind:selected={country} />
+					{/if}
 					<div class="groups">
 						{#each groups as group (group.title)}
 							{@const top = Math.max(1, ...group.rows.map((row) => row.requests))}
-							<section class="lp-raised flex min-w-0 flex-col rounded-2xl border bg-card">
-								<header class="lp-groove-b flex items-baseline justify-between gap-3 px-4 py-3">
-									<h3 class="text-[15px] font-semibold tracking-tight">{group.title}</h3>
+							<section class="flex min-w-0 flex-col rounded-xl border bg-card">
+								<header class="border-b flex items-baseline justify-between gap-3 px-4 py-3">
+									<h3 class="text-sm font-semibold tracking-tight">{group.title}</h3>
 									<span class="shrink-0 text-xs text-muted-foreground">
 										{t('analytics.endpoint.row_legend')}
 									</span>
@@ -185,7 +171,7 @@
 													{count(row.requests)} · {count(row.ips)} IP
 												</span>
 											</span>
-											<span class="lp-well block h-1 overflow-hidden rounded-full bg-muted">
+											<span class="block h-0.5 overflow-hidden rounded-full bg-muted">
 												<i
 													class="block h-full rounded-full bg-primary"
 													style="width: {(row.requests / top) * 100}%"></i>
@@ -198,6 +184,7 @@
 					</div>
 
 					<RecentVisitors
+						bind:country
 						visitors={data.visitors}
 						title={t('analytics.endpoint.top_ips')}
 						subtitle={t('analytics.endpoint.top_ips_sub', {
@@ -211,11 +198,6 @@
 </Sheet.Root>
 
 <style>
-	.kpis {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-		gap: 12px;
-	}
 	.groups {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));

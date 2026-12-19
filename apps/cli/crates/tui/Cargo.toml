@@ -1,0 +1,10 @@
+[package]
+name = "litepod-tui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+litepod-client.workspace = true
+tokio = { workspace = true, features = ["time"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }

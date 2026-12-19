@@ -150,11 +150,18 @@ export type Sparklines = {
 const org = (organizationId: string) =>
 	`/api/v1/organizations/${encodeURIComponent(organizationId)}`;
 
+export type AnalyticsApp = { application: { id: string; name: string }; href: string };
+
+const scope = (id: string, serverId?: string) =>
+	serverId === undefined ? org(id) : `${org(id)}/servers/${encodeURIComponent(serverId)}`;
+
 export async function getOrganizationAnalytics(
 	organizationId: string,
 	range: AnalyticsRange,
+	serverId?: string,
 ): Promise<Analytics> {
-	return (await api<Analytics>(`${org(organizationId)}/analytics?range=${range}`)).data!;
+	return (await api<Analytics>(`${scope(organizationId, serverId)}/analytics?range=${range}`))
+		.data!;
 }
 
 export async function getApplicationAnalytics(
@@ -177,8 +184,13 @@ export async function getOrganizationPathAnalytics(
 	organizationId: string,
 	path: string,
 	range: AnalyticsRange,
+	serverId?: string,
+	applicationId?: string,
 ): Promise<PathAnalytics> {
-	return (await api<PathAnalytics>(`${org(organizationId)}/${pathQuery(path, range)}`)).data!;
+	const app = applicationId ? `&application_id=${encodeURIComponent(applicationId)}` : '';
+	return (
+		await api<PathAnalytics>(`${scope(organizationId, serverId)}/${pathQuery(path, range)}${app}`)
+	).data!;
 }
 
 export async function getApplicationPathAnalytics(

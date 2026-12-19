@@ -11,7 +11,14 @@
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
 	import { AnimatedTabs } from '#lib/components/custom/animated-tabs/index.js';
+	import SshNegotiation from '#lib/components/servers/ssh-negotiation.svelte';
 	import CopyButton from '#lib/components/custom/copy-button.svelte';
+	import AnalyticsPanel from '#lib/components/analytics/analytics-panel.svelte';
+	import {
+		getOrganizationAnalytics,
+		getOrganizationPathAnalytics,
+	} from '#lib/clients/analytics-client.js';
+	import { allowed } from '#lib/state/permissions.svelte.js';
 	import MetricsHistoryExplorer from '#lib/components/metrics/metrics-history-explorer.svelte';
 	import OsIcon from '#lib/components/os-icon.svelte';
 	import RenameServerDialog from '#lib/components/servers/rename-server-dialog.svelte';
@@ -142,7 +149,8 @@
 
 	const tabs = $derived([
 		{ value: 'overview', label: t('servers.detail.tab_overview') },
-		...(live ? [{ value: 'metrics', label: t('servers.card.history') }] : []),
+		...(live ? [{ value: 'metrics', label: t('projects.application.metrics') }] : []),
+		...(allowed('org.read') ? [{ value: 'analytics', label: t('analytics.panel.title') }] : []),
 		...(canConsole ? [{ value: 'terminal', label: t('servers.detail.tab_terminal') }] : []),
 		...(isRemote && canManage ? [{ value: 'security', label: t('servers.security.menu') }] : []),
 	]);
@@ -430,6 +438,7 @@
 						<span>{t('servers.detail.ingress')}: {server.ingress_mode.replaceAll('_', ' ')}</span>
 						{#if isRemote}<span>Podman: {server.podman_mode}</span>{/if}
 					</div>
+					{#if isRemote}<SshNegotiation {server} />{/if}
 					{#if server.host_key_fingerprint}
 						<CopyButton
 							value={server.host_key_fingerprint}
@@ -488,14 +497,24 @@
 				</section>
 			{/if}
 		{:else if visibleTab === 'metrics'}
-			<div class="lp-raised rounded-2xl border bg-card p-4 sm:p-5">
-				{#key serverId}
-					<MetricsHistoryExplorer
-						host
-						memoryFallback={server.facts?.capacity?.memory_bytes ?? null}
-						load={(window) => getServerMetricsHistory(organizationId, serverId, window)} />
-				{/key}
-			</div>
+			{#key serverId}
+				<MetricsHistoryExplorer
+					host
+					memoryFallback={server.facts?.capacity?.memory_bytes ?? null}
+					load={(window) => getServerMetricsHistory(organizationId, serverId, window)} />
+			{/key}
+		{:else if visibleTab === 'analytics'}
+			{#key serverId}
+				<AnalyticsPanel
+					description={t('analytics.panel.server_description')}
+					apps={(applications ?? []).map((application) => ({
+						application,
+						href: `${environmentApplicationsHref(application.project_id, application.environment_name)}/${encodeURIComponent(application.id)}`,
+					}))}
+					load={(range) => getOrganizationAnalytics(organizationId, range, serverId)}
+					loadPath={(path, range, appId) =>
+						getOrganizationPathAnalytics(organizationId, path, range, serverId, appId)} />
+			{/key}
 		{:else if visibleTab === 'security'}
 			<div class="lp-raised flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5">
 				<div class="flex flex-wrap items-center justify-between gap-2">

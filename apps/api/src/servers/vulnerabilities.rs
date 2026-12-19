@@ -740,6 +740,8 @@ mod tests {
             name: id.into(),
             ssh_host: None,
             reverse_ssh: false,
+            require_pq_kex: false,
+            ssh_fallback_keys: vec![],
             ssh_port: None,
             ssh_user: None,
             host_key_fingerprint: None,

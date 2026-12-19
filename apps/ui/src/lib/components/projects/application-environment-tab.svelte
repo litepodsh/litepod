@@ -499,10 +499,12 @@
 	}
 </script>
 
-<div class="grid max-w-full gap-4">
-	<div>
+<div class="grid min-w-0 gap-4">
+	<header class="flex flex-wrap items-center justify-between gap-3">
 		<div class="flex items-center gap-1.5">
-			<p class="font-medium">{t('projects.application_env_tab.title')}</p>
+			<h2 class="text-base font-semibold tracking-tight">
+				{t('projects.application_env_tab.title')}
+			</h2>
 			<Popover.Root>
 				<Popover.Trigger
 					class="text-muted-foreground hover:text-foreground rounded-full transition-colors"
@@ -510,7 +512,7 @@
 					title={t('projects.application_env_tab.about_generated_secrets')}>
 					<InfoIcon class="size-4" />
 				</Popover.Trigger>
-				<Popover.Content class="w-96 gap-3" align="start">
+				<Popover.Content class="w-96 max-w-[calc(100vw-2rem)] gap-3 break-words" align="start">
 					<div class="grid gap-1">
 						<p class="font-medium">{t('projects.application_env_tab.generate_secret')}</p>
 						<p class="text-muted-foreground text-xs">
@@ -552,24 +554,24 @@
 				</Popover.Content>
 			</Popover.Root>
 		</div>
-	</div>
-	<section class="bg-card lp-raised overflow-hidden rounded-xl border">
-		<div class="lp-groove-b flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
-			<div class="flex flex-wrap items-center gap-1.5 max-sm:w-full">
-				<SegmentedSwitch
-					label={t('projects.application_env_tab.scope_label')}
-					class="w-60 max-sm:flex-1"
-					items={[
-						{
-							value: 'runtime',
-							label: `${t('projects.application_env_tab.runtime')} ${Object.keys(runtimeVars).length}`,
-						},
-						{
-							value: 'build',
-							label: `${t('projects.application_env_tab.build_time')} ${Object.keys(buildVars).length}`,
-						},
-					]}
-					bind:value={() => scope, (next: Scope) => switchScope(next)} />
+		<SegmentedSwitch
+			label={t('projects.application_env_tab.scope_label')}
+			class="w-full sm:w-72"
+			items={[
+				{
+					value: 'runtime',
+					label: `${t('projects.application_env_tab.runtime')} ${Object.keys(runtimeVars).length}`,
+				},
+				{
+					value: 'build',
+					label: `${t('projects.application_env_tab.build_time')} ${Object.keys(buildVars).length}`,
+				},
+			]}
+			bind:value={() => scope, (next: Scope) => switchScope(next)} />
+	</header>
+	<section class="min-w-0 overflow-hidden rounded-xl border bg-card">
+		<div class="flex flex-wrap items-center justify-between gap-2 border-b p-3">
+			<div class="flex flex-wrap items-center gap-1.5 empty:hidden">
 				{#if !editing}
 					<SegmentedSwitch
 						label={t('projects.application_env_tab.view_label')}
@@ -581,7 +583,7 @@
 						bind:value={view} />
 				{/if}
 			</div>
-			<div class="flex flex-wrap gap-1.5 max-sm:w-full max-sm:*:flex-1">
+			<div class="ml-auto flex flex-wrap gap-1.5">
 				{#if editing}
 					<Button size="sm" variant="outline" disabled={operationBusy} onclick={cancelEditing}
 						>{t('projects.projects.cancel')}</Button>

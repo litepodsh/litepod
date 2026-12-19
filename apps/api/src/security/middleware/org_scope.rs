@@ -407,7 +407,14 @@ mod tests {
                 "{route}"
             );
         }
-        for route in ["", "/applications", "/ports", "/podman/metrics/history"] {
+        for route in [
+            "",
+            "/applications",
+            "/analytics",
+            "/analytics/path",
+            "/ports",
+            "/podman/metrics/history",
+        ] {
             assert_eq!(
                 status(route, auth_user("viewer"), "local").await,
                 StatusCode::OK,

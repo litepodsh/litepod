@@ -17,6 +17,8 @@ use crate::{
     state::state::SharedState,
 };
 
+pub(super) mod memory;
+
 const MAX_LIST_LIMIT: usize = 100;
 
 fn is_stream_expired_error(error: &AppError) -> bool {
@@ -41,6 +43,7 @@ pub struct QueueEvent {
 }
 
 pub struct QueueRuntime {
+    pub(super) memory: std::sync::Mutex<memory::Pool>,
     pub notify: Notify,
     pub events: broadcast::Sender<QueueEvent>,
     pub cancellations: Mutex<std::collections::HashMap<String, CancellationToken>>,
@@ -56,6 +59,7 @@ impl Default for QueueRuntime {
         // costs the viewer log lines.
         let (events, _) = broadcast::channel(1024);
         Self {
+            memory: Default::default(),
             notify: Notify::new(),
             events,
             cancellations: Mutex::new(std::collections::HashMap::new()),
@@ -110,6 +114,9 @@ pub async fn pinned_to<T>(server_id: &str, future: impl std::future::Future<Outp
 #[derive(Debug, Clone)]
 #[allow(dead_code)] // richer snapshot fields are filled in by future worker iterations.
 pub struct DeploymentJobSnapshot {
+    // Dropping the job releases every replica's reservation, including on cancellation or panic.
+    _reservation: Option<std::sync::Arc<memory::Reservation>>,
+    memory_timeout: bool,
     pub id: String,
     pub application_id: String,
     pub project_id: String,
@@ -136,6 +143,7 @@ pub struct DeploymentJobDto {
     pub source_type: String,
     pub build_method: String,
     pub status: String,
+    pub waiting_for_memory: bool,
     pub queued_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
@@ -153,12 +161,16 @@ pub struct DeploymentJobDto {
     pub commit_author_email: Option<String>,
     pub triggered_by: Option<String>,
     pub mcp_client: Option<String>,
+    pub from_cli: bool,
     /// Which known agent that client is, for its icon.
     pub mcp_agent: Option<String>,
     pub actor: Option<DeploymentRunActorDto>,
 }
 
-fn row_to_job(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentJobDto, AppError> {
+fn row_to_job(
+    state: &SharedState,
+    row: &sqlx::sqlite::SqliteRow,
+) -> Result<DeploymentJobDto, AppError> {
     use sqlx::Row;
     let started_at: Option<i64> = row
         .try_get(11)
@@ -168,6 +180,17 @@ fn row_to_job(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentJobDto, AppErro
         .map_err(|e| AppError::DatabaseError(e.to_string()))?;
     let duration_ms = finished_at.zip(started_at).map(|(f, s)| f - s);
     Ok(DeploymentJobDto {
+        from_cli: row
+            .try_get("from_cli")
+            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        waiting_for_memory: row.get::<&str, _>(9) == "queued"
+            && state
+                .queue_runtime
+                .memory
+                .lock()
+                .unwrap()
+                .waiting
+                .contains_key(row.get::<&str, _>(0)),
         id: row
             .try_get(0)
             .map_err(|e| AppError::DatabaseError(e.to_string()))?,
@@ -266,7 +289,7 @@ fn row_to_job(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentJobDto, AppErro
     })
 }
 
-const JOB_COLUMNS: &str = "j.id, j.application_id, a.name, j.project_id, p.name, j.environment_id, j.organization_id, j.source_type, j.build_method, j.status, j.queued_at, j.started_at, j.finished_at, j.cancel_requested, j.canceled_at, j.builder_container_name, j.builder_container_id, j.run_id, j.sanitized_error, r.commit_sha, r.commit_message, r.branch, r.commit_author_name, r.commit_author_email, r.triggered_by, u.id, u.name, u.email, r.mcp_client";
+const JOB_COLUMNS: &str = "j.id, j.application_id, a.name, j.project_id, p.name, j.environment_id, j.organization_id, j.source_type, j.build_method, j.status, j.queued_at, j.started_at, j.finished_at, j.cancel_requested, j.canceled_at, j.builder_container_name, j.builder_container_id, j.run_id, j.sanitized_error, r.commit_sha, r.commit_message, r.branch, r.commit_author_name, r.commit_author_email, r.triggered_by, u.id, u.name, u.email, r.mcp_client, r.from_cli";
 const JOB_JOINS: &str = "LEFT JOIN applications a ON a.id = j.application_id LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN application_deployment_runs r ON r.id = j.run_id LEFT JOIN users u ON u.id = r.created_by";
 
 pub async fn enqueue(
@@ -335,7 +358,7 @@ pub async fn get(state: &SharedState, job_id: &str) -> Result<DeploymentJobDto, 
     .fetch_optional(&conn)
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?
-    .map(|row| row_to_job(&row))
+    .map(|row| row_to_job(state, &row))
     .transpose()?
     .ok_or(AppError::ResourceNotFound)
 }
@@ -355,7 +378,7 @@ pub async fn list_for_organization(
     .fetch_all(&conn)
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    rows.iter().map(row_to_job).collect()
+    rows.iter().map(|row| row_to_job(state, row)).collect()
 }
 
 /// A second authorization path, separate from `security::authz::extract`: queue routes are
@@ -406,87 +429,158 @@ pub async fn claim_next(state: &SharedState) -> Result<Option<DeploymentJobSnaps
 
 async fn claim_next_once(state: &SharedState) -> Result<Option<DeploymentJobSnapshot>, AppError> {
     let conn = get_conn(state).await;
-    let mut tx = conn
-        .begin()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let Some(row) = sqlx::query(
-        "SELECT j.id, j.application_id, j.project_id, j.environment_id, j.organization_id, j.source_type, j.source_snapshot, j.build_method, j.build_snapshot, j.run_id, j.target_server_id FROM deployment_jobs j WHERE j.status = 'queued' AND NOT EXISTS (SELECT 1 FROM deployment_jobs earlier WHERE earlier.application_id = j.application_id AND earlier.status IN ('queued', 'building', 'deploying') AND (earlier.queued_at < j.queued_at OR (earlier.queued_at = j.queued_at AND earlier.id < j.id))) AND (SELECT COUNT(*) FROM deployment_jobs active WHERE active.status IN ('building', 'deploying')) < (SELECT max_concurrent_builds FROM build_configuration WHERE id = 1) ORDER BY j.queued_at, j.id LIMIT 1",
-    )
-    .fetch_optional(&mut *tx)
+    const ELIGIBLE: &str = "j.status = 'queued' AND NOT EXISTS (
+        SELECT 1 FROM deployment_jobs earlier WHERE earlier.application_id = j.application_id
+        AND earlier.status IN ('queued', 'building', 'deploying')
+        AND (earlier.queued_at, earlier.id) < (j.queued_at, j.id))
+        AND (SELECT COUNT(*) FROM deployment_jobs active WHERE active.status IN ('building', 'deploying'))
+        < (SELECT max_concurrent_builds FROM build_configuration WHERE id = 1)";
+    // Never hold a database transaction open across a build host probe.
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT j.id, j.application_id, j.project_id, j.environment_id, j.organization_id,
+          j.source_type, j.source_snapshot, j.build_method, j.build_snapshot, j.run_id, j.target_server_id,
+          COALESCE(a.build_server_id, j.target_server_id, a.server_id), a.build_memory_mib, a.build_swap_mib,
+          (SELECT max_concurrent_builds FROM build_configuration WHERE id = 1)
+          FROM deployment_jobs j JOIN applications a ON a.id = j.application_id
+          WHERE {ELIGIBLE} ORDER BY j.queued_at, j.id"
+    )))
+    .fetch_all(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
-    else {
-        tx.commit()
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        return Ok(None);
-    };
-    let snapshot = DeploymentJobSnapshot {
-        id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        application_id: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        project_id: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        environment_id: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        organization_id: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        source_type: row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        source_snapshot: row
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_method: row
-            .try_get(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_snapshot: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        run_id: row
-            .try_get(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        target_server_id: row
-            .try_get(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-    };
-    let changed = sqlx::query("UPDATE deployment_jobs SET status = 'building', started_at = ?1, claimed_at = ?1 WHERE id = ?2 AND status = 'queued'")
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let mut draining = std::collections::HashSet::new();
+    for row in rows {
+        let id: &str = row.get(0);
+        let mut reservation = None;
+        let mut memory_timeout = false;
+        if row.get::<&str, _>(5) == "git" && matches!(row.get::<&str, _>(7), "docker" | "railpack")
+        {
+            let hosts = match row.get::<Option<String>, _>(11) {
+                Some(host) => vec![host],
+                None => crate::servers::groups::resolve_target_servers(state, row.get(1))
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|server| server.id)
+                    .collect(),
+            };
+            // Let the normal execution path report missing/invalid targets.
+            if !hosts.is_empty() {
+                if hosts.iter().any(|host| draining.contains(host)) {
+                    continue;
+                }
+                futures_util::future::join_all(
+                    hosts.iter().map(|host| memory::Pool::sample(state, host)),
+                )
+                .await;
+                let mut pool = state.queue_runtime.memory.lock().unwrap();
+                reservation = pool.reserve(
+                    row.get(9),
+                    &hosts,
+                    row.get(12),
+                    row.get(13),
+                    row.get::<i64, _>(14) as usize,
+                );
+                if reservation.is_none() {
+                    let since = pool.waiting.entry(id.into()).or_insert_with(|| {
+                        let _ = state.queue_runtime.events.send(QueueEvent {
+                            job_id: id.into(),
+                            kind: "status".into(),
+                            sequence: None,
+                            level: None,
+                            payload: "queued".into(),
+                            server_id: None,
+                        });
+                        std::time::Instant::now()
+                    });
+                    let waited = since.elapsed();
+                    if pool.in_use(&hosts) {
+                        // Give older builds a chance to fit when the current jobs finish.
+                        if waited >= Duration::from_secs(60) {
+                            draining.extend(hosts);
+                        }
+                        continue;
+                    }
+                    if waited < Duration::from_secs(15 * 60) {
+                        continue;
+                    }
+                    memory_timeout = true;
+                }
+            }
+        }
+        let snapshot = DeploymentJobSnapshot {
+            _reservation: reservation,
+            memory_timeout,
+            id: row
+                .try_get(0)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            application_id: row
+                .try_get(1)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            project_id: row
+                .try_get(2)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            environment_id: row
+                .try_get(3)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            organization_id: row
+                .try_get(4)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            source_type: row
+                .try_get(5)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            source_snapshot: row
+                .try_get(6)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            build_method: row
+                .try_get(7)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            build_snapshot: row
+                .try_get(8)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            run_id: row
+                .try_get(9)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            target_server_id: row
+                .try_get(10)
+                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        };
+        let changed = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE deployment_jobs AS j SET status = 'building', started_at = ?1, claimed_at = ?1
+             WHERE j.id = ?2 AND {ELIGIBLE}"
+        )))
         .bind(now_ms())
-        .bind(snapshot.id.clone())
-        .execute(&mut *tx)
+        .bind(id)
+        .execute(&conn)
         .await
         .map_err(|e| AppError::DatabaseError(e.to_string()))?
         .rows_affected();
-    tx.commit()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    if changed == 1 {
-        let token = CancellationToken::new();
         state
             .queue_runtime
-            .cancellations
+            .memory
             .lock()
-            .await
-            .insert(snapshot.id.clone(), token);
-        let _ = state.queue_runtime.events.send(QueueEvent {
-            job_id: snapshot.id.clone(),
-            kind: "status".into(),
-            sequence: None,
-            level: None,
-            payload: "building".into(),
-            server_id: None,
-        });
-        Ok(Some(snapshot))
-    } else {
-        Ok(None)
+            .unwrap()
+            .waiting
+            .remove(id);
+        if changed == 1 {
+            let token = CancellationToken::new();
+            state
+                .queue_runtime
+                .cancellations
+                .lock()
+                .await
+                .insert(snapshot.id.clone(), token);
+            let _ = state.queue_runtime.events.send(QueueEvent {
+                job_id: snapshot.id.clone(),
+                kind: "status".into(),
+                sequence: None,
+                level: None,
+                payload: "building".into(),
+                server_id: None,
+            });
+            return Ok(Some(snapshot));
+        }
     }
+    Ok(None)
 }
 
 pub async fn request_cancel(
@@ -495,12 +589,27 @@ pub async fn request_cancel(
 ) -> Result<DeploymentJobDto, AppError> {
     let conn = get_conn(state).await;
     let timestamp = now_ms();
-    sqlx::query("UPDATE deployment_jobs SET status = CASE WHEN status = 'queued' THEN 'canceled' ELSE status END, cancel_requested = 1, canceled_at = CASE WHEN status = 'queued' THEN ?1 ELSE canceled_at END, finished_at = CASE WHEN status = 'queued' THEN ?1 ELSE finished_at END WHERE id = ?2 AND status IN ('queued', 'building', 'deploying')")
-        .bind(timestamp)
-        .bind(job_id)
-        .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let canceled_in_queue = sqlx::query_scalar::<_, bool>(
+        "UPDATE deployment_jobs SET
+            status = CASE WHEN status = 'queued' THEN 'canceled' ELSE status END,
+            cancel_requested = 1,
+            canceled_at = CASE WHEN status = 'queued' THEN ?1 ELSE canceled_at END,
+            finished_at = CASE WHEN status = 'queued' THEN ?1 ELSE finished_at END
+         WHERE id = ?2 AND status IN ('queued', 'building', 'deploying')
+         RETURNING status = 'canceled'",
+    )
+    .bind(timestamp)
+    .bind(job_id)
+    .fetch_optional(&conn)
+    .await
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    state
+        .queue_runtime
+        .memory
+        .lock()
+        .unwrap()
+        .waiting
+        .remove(job_id);
     if let Some(token) = state
         .queue_runtime
         .cancellations
@@ -521,6 +630,16 @@ pub async fn request_cancel(
         server_id: None,
     });
     let job = get(state, job_id).await?;
+    if canceled_in_queue == Some(true) {
+        // Queued jobs never reach execute_claimed to close their history.
+        crate::deployment::history::finish(
+            state,
+            &job.run_id,
+            "canceled",
+            Some("Deployment canceled by user"),
+        )
+        .await?;
+    }
     if job.status == "canceled" {
         let _ = state.queue_runtime.events.send(QueueEvent {
             job_id: job_id.to_owned(),
@@ -677,6 +796,9 @@ async fn execute_claimed(state: SharedState, job: DeploymentJobSnapshot) {
     let target_server_id = job.target_server_id.clone();
     let pipeline: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> =
         Box::pin(async move {
+            if job.memory_timeout {
+                return Err("Build waited 15 minutes for available RAM or swap. Check the build server and application limits.".into());
+            }
             let target_servers =
                 crate::servers::groups::resolve_target_servers(&pipeline_state, &application_id)
                     .await
@@ -870,7 +992,7 @@ async fn execute_claimed(state: SharedState, job: DeploymentJobSnapshot) {
         Err(error) if cancellation.is_cancelled() => ("canceled", Some(error)),
         Err(error) => ("failed", Some(error)),
     };
-    if job.build_method == "railpack" {
+    if !job.memory_timeout && job.build_method == "railpack" {
         crate::deployment::git::railpack::cleanup_run(&state, &job.application_id, &job.run_id)
             .await;
     }
@@ -902,13 +1024,25 @@ async fn execute_claimed(state: SharedState, job: DeploymentJobSnapshot) {
         .await;
     }
     let conn = get_conn(&state).await;
-    let _ = sqlx::query("UPDATE deployment_jobs SET status = ?1, finished_at = ?2, sanitized_error = ?3 WHERE id = ?4")
-        .bind(status)
-        .bind(now_ms())
-        .bind(error)
-        .bind(job.id.clone())
-        .execute(&conn)
-        .await;
+    match sqlx::query_as::<_, (i64, i64)>(
+        "UPDATE deployment_jobs SET status = ?1, finished_at = ?2, sanitized_error = ?3 WHERE id = ?4
+         RETURNING MAX(0, started_at - queued_at), MAX(0, finished_at - started_at)",
+    )
+    .bind(status)
+    .bind(now_ms())
+    .bind(error)
+    .bind(&job.id)
+    .fetch_one(&conn)
+    .await
+    {
+        Ok((queue_ms, execution_ms)) => {
+            metrics::histogram!("litepod_deployment_queue_seconds").record(queue_ms as f64 / 1000.0);
+            metrics::histogram!("litepod_deployment_execution_seconds", "status" => status)
+                .record(execution_ms as f64 / 1000.0);
+            tracing::info!(job_id = %job.id, status, queue_ms, execution_ms, "Deployment job finished");
+        }
+        Err(error) => tracing::error!(job_id = %job.id, %error, "Could not finish deployment job"),
+    }
     let job_id = job.id.clone();
     let _ = state.queue_runtime.events.send(QueueEvent {
         job_id: job_id.clone(),
@@ -1146,6 +1280,7 @@ mod tests {
             .await
             .unwrap();
         }
+        state.queue_runtime.memory.lock().unwrap().seed("local", 12);
         (state, path)
     }
 
@@ -1183,6 +1318,125 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
         }
+    }
+
+    #[tokio::test]
+    async fn cleanup_preserves_active_jobs_through_a_burst_and_worker_cleanup() {
+        let (state, path) = test_state().await;
+        let app = "application-1";
+        let first = queue_job(&state, app).await;
+        claim_next(&state).await.unwrap().unwrap();
+        let mut waiting = Vec::new();
+        for _ in 0..10 {
+            waiting.push(queue_job(&state, app).await);
+        }
+        for job in [&first, &waiting[0]] {
+            assert!(matches!(
+                history::delete_run(&state, app, &job.run_id).await,
+                Err(AppError::ValidationError(_))
+            ));
+        }
+        history::finish(&state, &first.run_id, "succeeded", None)
+            .await
+            .unwrap();
+        history::delete_all(&state, app).await.unwrap();
+        assert_eq!(
+            history::delete_all_completed(&state)
+                .await
+                .unwrap()
+                .deployment_runs_deleted,
+            0
+        );
+        assert!(claim_next(&state).await.unwrap().is_none());
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM deployment_jobs")
+                .fetch_one(&state.db)
+                .await
+                .unwrap(),
+            11
+        );
+        for job in &waiting {
+            request_cancel(&state, &job.id).await.unwrap();
+        }
+        assert!(get(&state, &first.id).await.is_ok());
+        history::delete_run(&state, app, &waiting[0].run_id)
+            .await
+            .unwrap();
+        assert!(matches!(
+            get(&state, &waiting[0].id).await,
+            Err(AppError::ResourceNotFound)
+        ));
+        cleanup(path);
+    }
+
+    #[tokio::test]
+    async fn restart_keeps_waiting_runs_queued_and_deletion_protected() {
+        let (state, path) = test_state().await;
+        let job = queue_job(&state, "application-1").await;
+        history::fail_interrupted(&state).await.unwrap();
+        recover_interrupted(&state).await.unwrap();
+        let runs = history::list(&state, &job.application_id).await.unwrap();
+        assert_eq!(runs[0].status, "queued");
+        history::delete_all_completed(&state).await.unwrap();
+        assert_eq!(claim_next(&state).await.unwrap().unwrap().id, job.id);
+        cleanup(path);
+    }
+
+    #[tokio::test]
+    async fn memory_wait_allows_a_smaller_job_and_can_be_canceled() {
+        let (state, path) = test_state().await;
+        sqlx::query("UPDATE applications SET build_memory_mib=16384, build_cpu_cores=1 WHERE id='application-1'")
+            .execute(&state.db).await.unwrap();
+        let blocked = queue_job(&state, "application-1").await;
+        let other = queue_job(&state, "application-2").await;
+        sqlx::query("UPDATE deployment_jobs SET queued_at=1 WHERE id=?1")
+            .bind(&blocked.id)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let claimed = claim_next(&state).await.unwrap().unwrap();
+        assert_eq!(claimed.id, other.id);
+        assert!(get(&state, &blocked.id).await.unwrap().waiting_for_memory);
+        assert!(
+            !request_cancel(&state, &blocked.id)
+                .await
+                .unwrap()
+                .waiting_for_memory
+        );
+        cleanup(path);
+    }
+
+    #[tokio::test]
+    async fn waiting_for_memory_recovers_without_requeuing() {
+        let (state, path) = test_state().await;
+        state.queue_runtime.memory.lock().unwrap().seed("local", 0);
+        let waiting = queue_job(&state, "application-1").await;
+        assert!(claim_next(&state).await.unwrap().is_none());
+        assert!(get(&state, &waiting.id).await.unwrap().waiting_for_memory);
+        state.queue_runtime.memory.lock().unwrap().seed("local", 6);
+        let claimed = claim_next(&state).await.unwrap().unwrap();
+        assert_eq!(claimed.id, waiting.id);
+        assert!(!get(&state, &waiting.id).await.unwrap().waiting_for_memory);
+        assert!(
+            state
+                .queue_runtime
+                .memory
+                .lock()
+                .unwrap()
+                .limits(&waiting.run_id)
+                .is_some()
+        );
+        drop(claimed);
+        assert!(
+            state
+                .queue_runtime
+                .memory
+                .lock()
+                .unwrap()
+                .limits(&waiting.run_id)
+                .is_none()
+        );
+        cleanup(path);
     }
 
     #[tokio::test]

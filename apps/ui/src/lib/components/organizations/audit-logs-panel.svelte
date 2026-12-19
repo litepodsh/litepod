@@ -24,6 +24,7 @@
 	} from '#lib/clients/audit-log-client.js';
 	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
 	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
+	import TerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import AuditLogDetail from './audit-log-detail.svelte';
 	import { updateOrganization, type OrganizationDto } from '#lib/clients/organization-client.js';
 	import { toast } from '#lib/utils/toast.js';
@@ -454,9 +455,15 @@
 			</Avatar.Fallback>
 		</Avatar.Root>
 		<div class="min-w-0">
-			<p class="truncate text-sm">
-				{entry.actor_email ?? t('organizations.audit_logs.deleted_user')}
+			<p class="flex items-center gap-1 text-sm">
+				{#if entry.from_cli}
+					<TerminalIcon class="size-3.5 shrink-0" aria-label="Litepod CLI" role="img" />
+				{/if}
+				<span class="truncate">{entry.actor_name || entry.actor_email || t('organizations.audit_logs.deleted_user')}</span>
 			</p>
+			{#if entry.actor_name && entry.actor_email}
+				<p class="text-muted-foreground truncate text-xs">{entry.actor_email}</p>
+			{/if}
 			{#if entry.mcp_client}
 				<p class="text-muted-foreground flex items-center gap-1 text-xs">
 					<AgentIcon agent={entry.mcp_agent} class="size-3.5 shrink-0" />

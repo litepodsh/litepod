@@ -1,38 +1,9 @@
 name: release
 
-# Multiarch release to Docker Hub, split into parallel jobs:
-#   prepare        -> resolve + validate version/channel/caddy pin
-#   build (amd64)  -> native binary + image + probe        } in parallel
-#   build (arm64)  -> `cross` binary + qemu image + probe  }
-#   publish        -> load both images, assemble the manifest list, push
-# Mirrors `just release-dockerhub` (used on the Linux release server); keep the
-# build args, label check and probes in sync with that recipe.
-#
-# Triggers:
-#   - push a tag vX.Y.Z           -> stable channel (:vX.Y.Z + :latest)
-#   - dispatch on `next` with vX.Y.Z-next.N and dry_run=false
-#                                 -> next channel  (:vX.Y.Z-next.N + :next)
-#   - push a tag vX.Y.Z-next.N   -> next channel too (same result)
-#   - manual dispatch with a version (same rules). `dry_run` (default on)
-#     builds, probes and assembles the manifest but pushes nothing.
-#   - push to main or next touching the Rust deps, or weekly (main) -> cache warm-up: only
-#     the binaries are built, no image, nothing published.
-#
-# The runners are always fresh, so the Dockerfile's sccache mount is empty
-# every run. Both binaries are therefore built on the runner and COPYed in
-# (PREBUILT_API), with `api/target` persisted per arch by rust-cache.
-# Actions caches are scoped per ref: a tag run can only restore caches saved
-# by its own tag or by main, and every release is a new tag. So stable
-# releases (tagged on main) are warmed by a dry run on main: `just bump litepod`
-# dispatches it first and the tag run queues behind it (concurrency group).
-# Next releases do not use tags to start: `just bump-next litepod` dispatches
-# this workflow on the `next` branch, which saves and restores its own cache
-# (save-if below), and the release creates the vX.Y.Z-next.N tag itself. A push
-# to `next` touching Cargo.lock re-warms that cache. The weekly schedule only
-# runs on main, so an idle `next` cache can expire after 7 days (cold build).
-#
-# version.json and the install scripts are published from the website
-# (litepod.sh), not here.
+# A stable tag builds each platform once. Linux publishes after both image
+# probes pass. BSD packages attach independently to that same release.
+# Branch dependency changes and the weekly run refresh the Rust caches.
+# Manual dispatch supports a dry run and the next branch release flow.
 
 on:
   push:
@@ -40,7 +11,7 @@ on:
       - "v*.*.*"
     # Path filters are not evaluated for tag pushes, so tags still trigger.
     branches: [main, next]
-    paths: ["apps/api/Cargo.lock", "apps/api/Cross.toml"]
+    paths: ["apps/api/Cargo.lock", "apps/api/Cargo.toml", "apps/api/Cross.toml", "rust-toolchain.toml"]
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
@@ -110,6 +81,33 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "channel=${channel}" >> "$GITHUB_OUTPUT"
           echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.version.outputs.warm != 'true'
+
+      - name: Build UI
+        if: steps.version.outputs.warm != 'true'
+        working-directory: apps/ui
+        env:
+          VITE_API_URL: ""
+          VITE_TURNSTILE_SITE_KEY: "0x4AAAAAAEJF4ZVxaxz5WzUH"
+        run: |
+          bun install --frozen-lockfile
+          bun run test
+          bun run build
+          test -f build/404.html
+          # Same trim as the Dockerfile: plaintext and json are the only Monaco languages used.
+          rm -f build/_app/immutable/workers/ts.worker-*.js* \
+                build/_app/immutable/workers/css.worker-*.js* \
+                build/_app/immutable/workers/html.worker-*.js*
+
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.warm != 'true'
+        with:
+          name: ui
+          path: apps/ui/build/
+          include-hidden-files: true
+          retention-days: 1
 
   build:
     needs: prepare
@@ -186,7 +184,7 @@ jobs:
         if: matrix.arch == 'amd64'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libxmlsec1-dev libclang-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libxmlsec1-dev libclang-dev podman uidmap
 
       # A restored cache can hold a half-published duckdb-sources/<key> (no
       # .complete marker); libduckdb-sys then fails to rename over it with
@@ -197,6 +195,10 @@ jobs:
       - name: cargo build amd64 binary
         if: matrix.arch == 'amd64'
         run: cargo build --release --features saml --manifest-path api/Cargo.toml
+
+      - name: Gate publication on queue and volume regressions
+        if: matrix.arch == 'amd64' && needs.prepare.outputs.warm != 'true'
+        run: bash scripts/test-deployment-regressions.sh --release
 
       # Natively cross-compiled on the amd64 host; the Dockerfile's arm64
       # stage only copies it in (PREBUILT_API), so no Rust runs under qemu.
@@ -211,6 +213,12 @@ jobs:
             --manifest-path api/Cargo.toml \
             --target-dir api/target
 
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.warm != 'true'
+        with:
+          name: ui
+          path: apps/prebuilt-ui
+
       - name: podman build (linux/${{ matrix.arch }})
         if: needs.prepare.outputs.warm != 'true'
         env:
@@ -224,7 +232,7 @@ jobs:
           fi
           podman build --platform="linux/${ARCH}" \
             -f Dockerfile \
-            --build-arg VITE_API_URL="" \
+            --build-arg UI_SOURCE=prebuilt \
             --build-arg LITEPOD_VERSION="${VERSION}" \
             --build-arg LITEPOD_GIT_SHA="${GITHUB_SHA::7}" \
             --build-arg TARGETARCH="${ARCH}" \
@@ -265,29 +273,12 @@ jobs:
   # Ubuntu runner); duckdb and aws-lc are C/C++ and do not cross-compile cleanly.
   build-freebsd:
     needs: prepare
-    if: needs.prepare.outputs.warm != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Build UI
-        working-directory: apps/ui
-        env:
-          VITE_API_URL: ""
-          VITE_TURNSTILE_SITE_KEY: "0x4AAAAAAEJF4ZVxaxz5WzUH"
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-          test -f build/404.html
-          # Same trim as the Dockerfile: plaintext and json are the only Monaco languages used.
-          rm -f build/_app/immutable/workers/ts.worker-*.js* \
-                build/_app/immutable/workers/css.worker-*.js* \
-                build/_app/immutable/workers/html.worker-*.js*
 
       # Rust cache for the VM: the workspace is rsynced into the VM and back, so
       # target/ and the registry restored here are what cargo finds inside it.
@@ -301,7 +292,7 @@ jobs:
             apps/api/target
             apps/.cargo-home/registry
             apps/.cargo-home/git
-          key: freebsd-rust-${{ hashFiles('apps/api/Cargo.lock') }}
+          key: freebsd-rust-14.3-${{ hashFiles('apps/api/Cargo.lock') }}
           restore-keys: freebsd-rust-
 
       - name: Build API on FreeBSD
@@ -333,7 +324,14 @@ jobs:
             apps/.cargo-home/git
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.warm != 'true'
+        with:
+          name: ui
+          path: apps/ui/build
+
       - name: Package
+        if: needs.prepare.outputs.warm != 'true'
         run: |
           name="litepod-${VERSION}-x86_64-unknown-freebsd.tar.gz"
           staging="${RUNNER_TEMP}/freebsd"
@@ -346,6 +344,7 @@ jobs:
           (cd "${RUNNER_TEMP}" && sha256sum "${name}" > "${name}.sha256")
 
       - uses: actions/upload-artifact@v4
+        if: needs.prepare.outputs.warm != 'true'
         with:
           name: freebsd
           path: ${{ runner.temp }}/litepod-*-x86_64-unknown-freebsd.tar.gz*
@@ -356,7 +355,6 @@ jobs:
   # archive is built for one release and named after it.
   build-openbsd:
     needs: prepare
-    if: needs.prepare.outputs.warm != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -364,21 +362,6 @@ jobs:
       OPENBSD_RELEASE: "8.0"
     steps:
       - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Build UI
-        working-directory: apps/ui
-        env:
-          VITE_API_URL: ""
-          VITE_TURNSTILE_SITE_KEY: "0x4AAAAAAEJF4ZVxaxz5WzUH"
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-          test -f build/404.html
-          rm -f build/_app/immutable/workers/ts.worker-*.js* \
-                build/_app/immutable/workers/css.worker-*.js* \
-                build/_app/immutable/workers/html.worker-*.js*
 
       # Rust cache for the VM: the workspace is rsynced into the VM and back, so
       # target/ and the registry restored here are what cargo finds inside it.
@@ -392,7 +375,7 @@ jobs:
             apps/api/target
             apps/.cargo-home/registry
             apps/.cargo-home/git
-          key: openbsd-rust-${{ hashFiles('apps/api/Cargo.lock') }}
+          key: openbsd-rust-${{ env.OPENBSD_RELEASE }}-${{ hashFiles('apps/api/Cargo.lock') }}
           restore-keys: openbsd-rust-
 
       - name: Build API on OpenBSD
@@ -434,7 +417,14 @@ jobs:
             apps/.cargo-home/git
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.warm != 'true'
+        with:
+          name: ui
+          path: apps/ui/build
+
       - name: Package
+        if: needs.prepare.outputs.warm != 'true'
         run: |
           name="litepod-${VERSION}-x86_64-unknown-openbsd${OPENBSD_RELEASE}.tar.gz"
           staging="${RUNNER_TEMP}/openbsd"
@@ -448,13 +438,14 @@ jobs:
           (cd "${RUNNER_TEMP}" && sha256sum "${name}" > "${name}.sha256")
 
       - uses: actions/upload-artifact@v4
+        if: needs.prepare.outputs.warm != 'true'
         with:
           name: openbsd
           path: ${{ runner.temp }}/litepod-*-x86_64-unknown-openbsd*.tar.gz*
           retention-days: 1
 
   publish:
-    needs: [prepare, build, build-freebsd, build-openbsd]
+    needs: [prepare, build]
     if: needs.prepare.outputs.warm != 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
@@ -566,32 +557,6 @@ jobs:
           fi
           gh release create "${VERSION}" --notes-file "${RUNNER_TEMP}/notes.md" --title "${VERSION}" "${flags[@]}"
 
-      - uses: actions/download-artifact@v4
-        if: env.DRY_RUN != 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && env.CHANNEL == 'next'))
-        with:
-          name: freebsd
-          path: ${{ runner.temp }}/freebsd
-
-      # Separate from the step above, which stops early when the release exists: a
-      # re-run must still attach the FreeBSD archive that install-freebsd.sh downloads.
-      - name: Attach FreeBSD build
-        if: env.DRY_RUN != 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && env.CHANNEL == 'next'))
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${VERSION}" "${RUNNER_TEMP}"/freebsd/* --clobber
-
-      - uses: actions/download-artifact@v4
-        if: env.DRY_RUN != 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && env.CHANNEL == 'next'))
-        with:
-          name: openbsd
-          path: ${{ runner.temp }}/openbsd
-
-      - name: Attach OpenBSD build
-        if: env.DRY_RUN != 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && env.CHANNEL == 'next'))
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${VERSION}" "${RUNNER_TEMP}"/openbsd/* --clobber
-
       - name: Summary
         run: |
           {
@@ -607,6 +572,42 @@ jobs:
       - name: Remove credentials
         if: always()
         run: podman logout docker.io || true
+
+  attach-freebsd:
+    needs: [prepare, publish, build-freebsd]
+    if: needs.prepare.outputs.dry_run != 'true' && (github.ref_type == 'tag' || needs.prepare.outputs.channel == 'next')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: freebsd
+          path: ${{ runner.temp }}/freebsd
+      - name: Attach freebsd package and checksum
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: gh release upload "${VERSION}" "${RUNNER_TEMP}"/freebsd/* --repo "${GITHUB_REPOSITORY}" --clobber
+
+  attach-openbsd:
+    needs: [prepare, publish, build-openbsd]
+    if: needs.prepare.outputs.dry_run != 'true' && (github.ref_type == 'tag' || needs.prepare.outputs.channel == 'next')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: openbsd
+          path: ${{ runner.temp }}/openbsd
+      - name: Attach openbsd package and checksum
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: gh release upload "${VERSION}" "${RUNNER_TEMP}"/openbsd/* --repo "${GITHUB_REPOSITORY}" --clobber
 
   # The repo has a 10 GB cache quota. Keep the 2 newest caches of each kind
   # (same key minus its hashes) and drop every cache a tag run saved, since

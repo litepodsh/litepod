@@ -338,7 +338,8 @@ pub async fn run(state: &SharedState, application_id: &str, run_id: &str) -> Res
                 OsString::from("--publish"),
                 OsString::from(format!("127.0.0.1:{}:80", endpoint.host_port)),
                 OsString::from("--volume"),
-                OsString::from(format!("{remote_root}:/srv:ro")),
+                // `z` relabels for SELinux (Fedora/RHEL); without it Caddy cannot read /srv and answers 403.
+                OsString::from(format!("{remote_root}:/srv:ro,z")),
                 OsString::from("docker.io/library/caddy:latest"),
                 OsString::from("caddy"),
                 OsString::from("file-server"),

@@ -111,15 +111,17 @@ pub struct RequireEnv<P>(pub EnvScope, pub PhantomData<P>);
 pub struct RequireApp<P>(pub AppScope, pub PhantomData<P>);
 
 /// Read-only `/servers/local/...` routes a self-hosted non-SysAdmin may still
-/// reach: the server card, the caller's own applications and ports on it, and
-/// host-level metrics. Each handler filters to the caller's organization or
+/// reach: the server card, the caller's own applications, traffic and ports,
+/// and host-level metrics. Each handler filters to the caller's organization or
 /// returns host-wide numbers only; nothing here can reach a container, volume
 /// or Caddy route. Deny by default: a new local route stays SysAdmin-only until
 /// it is listed here.
 fn shared_local_read(parts: &Parts) -> bool {
-    const SUFFIXES: [&str; 4] = [
+    const SUFFIXES: [&str; 6] = [
         "/servers/local",
         "/servers/local/applications",
+        "/servers/local/analytics",
+        "/servers/local/analytics/path",
         "/servers/local/ports",
         "/servers/local/podman/metrics/history",
     ];

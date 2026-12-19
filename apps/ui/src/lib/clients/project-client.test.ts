@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { domainDnsValidationPath, getMaintenance, updateMaintenance } from './project-client';
+import {
+	deployApplication,
+	domainDnsValidationPath,
+	getMaintenance,
+	setCleanBuild,
+	updateMaintenance,
+} from './project-client';
 
 describe('domain DNS validation client', () => {
 	it('scopes and encodes the validation endpoint', () => {
@@ -44,5 +50,24 @@ describe('maintenance client', () => {
 		expect(String(url)).toMatch(new RegExp(`${APP}$`));
 		expect(init.method).toBe('PUT');
 		expect(JSON.parse(init.body)).toEqual({ enabled: false });
+	});
+});
+
+describe('Railpack clean build', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('saves the preference and leaves it intact on subsequent deploys', async () => {
+		const fetchMock = vi.fn().mockImplementation(async () =>
+			new Response(JSON.stringify({ data: { clean_build: true }, error: null })),
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		await setCleanBuild('org', 'project', 'env', 'app', true);
+		await deployApplication('org', 'project', 'env', 'app');
+		expect(fetchMock.mock.calls[0][0]).toContain('/source/clean-build');
+		expect(fetchMock.mock.calls[0][1]).toMatchObject({
+			method: 'PATCH',
+			body: JSON.stringify({ clean_build: true }),
+		});
+		expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', body: '{}' });
 	});
 });

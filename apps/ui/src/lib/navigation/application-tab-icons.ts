@@ -4,7 +4,7 @@ import DatabaseBackupIcon from '@lucide/svelte/icons/database-backup';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 import GlobeIcon from '@lucide/svelte/icons/globe';
 import RocketIcon from '@lucide/svelte/icons/rocket';
-import NetworkIcon from '@lucide/svelte/icons/network';
+import ContainerIcon from '@lucide/svelte/icons/container';
 import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
@@ -18,7 +18,7 @@ export const APPLICATION_TAB_ICONS: Record<string, Component> = {
 	environment: KeyRoundIcon,
 	domains: GlobeIcon,
 	deployment: RocketIcon,
-	containers: NetworkIcon,
+	containers: ContainerIcon,
 	terminal: SquareTerminalIcon,
 	logs: ScrollTextIcon,
 	analytics: ChartColumnIcon,

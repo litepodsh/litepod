@@ -193,6 +193,8 @@ pub struct DeploymentRunDto {
     pub started_at: i64,
     pub finished_at: Option<i64>,
     pub duration_ms: Option<i64>,
+    pub queue_ms: Option<i64>,
+    pub execution_started_at: Option<i64>,
     pub last_error: Option<String>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
@@ -201,6 +203,7 @@ pub struct DeploymentRunDto {
     pub triggered_by: Option<String>,
     /// The MCP client that started this run, when one did.
     pub mcp_client: Option<String>,
+    pub from_cli: bool,
     /// Which known agent that client is, for its icon.
     pub mcp_agent: Option<String>,
     pub branch: Option<String>,

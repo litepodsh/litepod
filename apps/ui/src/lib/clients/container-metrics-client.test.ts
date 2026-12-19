@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	formatCpu,
 	formatMemory,
+	historyGrid,
 	metricContainerIds,
 	metricIndex,
 	streamApplicationContainerMetrics,
@@ -43,6 +44,28 @@ describe('container metrics client', () => {
 			'/organizations/org%201/projects/project%2F1/environments/environment/applications/app/containers/metrics/stream',
 		);
 		expect(stream.withCredentials).toBe(true);
+	});
+
+	it('keeps missing samples distinct from measured zeros', () => {
+		const grid = historyGrid({
+			range: '1h',
+			from: 0,
+			to: 60_000,
+			bucket_seconds: 30,
+			host: [],
+			containers: [
+				{
+					server_id: 's',
+					container_name: 'web',
+					points: [
+						{ ts: 0, cpu_avg: null, cpu_max: null, mem_avg: 0, mem_limit: null },
+						{ ts: 30_000, cpu_avg: 0, cpu_max: 0, mem_avg: null, mem_limit: null },
+					],
+				},
+			],
+		});
+		expect(grid.cpu).toEqual([null, 0]);
+		expect(grid.mem).toEqual([0, null]);
 	});
 
 	it('formats CPU and RAM values for compact status chips', () => {

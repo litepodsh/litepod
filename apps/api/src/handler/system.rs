@@ -217,51 +217,29 @@ fn validate_apply_request(
     Ok(())
 }
 
-/// POST /api/v1/system/update/apply
-/// Manually install a previously-detected update: pulls the tracked image
-/// and recreates this container. Requires `update_available` to already be
-/// true (run a check first). The actual pull+recreate happens in the
-/// background.
-#[utoipa::path(
-    post,
-    path = "/api/v1/system/update/apply",
-    request_body = UpdateApplyRequest,
-    responses(
-        (status = 202, description = "Install scheduled", body = UpdateApplyResponse),
-        (status = 409, description = "No update pending", body = UpdateApplyResponse),
-        (status = 503, description = "Updater disabled", body = UpdateApplyResponse),
-    ),
-    tag = "system"
-)]
-pub async fn post_apply_update_handler(
-    State(state): State<SharedState>,
-    Extension(user): Extension<AuthUser>,
-    Json(request): Json<UpdateApplyRequest>,
-) -> impl IntoResponse {
-    if !user.is_sysadmin {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(ApiResponse::<UpdateApplyResponse> {
-                error: Some("sysadmin required".into()),
-                data: None,
-            }),
-        )
-            .into_response();
-    }
+/// Why [`start_update`] did not start anything.
+pub(crate) enum StartUpdateError {
+    /// `LITEPOD_UPDATE_INTERVAL=0`.
+    Disabled(String),
+    /// Nothing pending, or not the target the caller confirmed.
+    Conflict(String),
+    /// Backup before update is on and could not start.
+    Backup(String),
+}
+
+/// Starts installing `request`, which must match the last check exactly: the
+/// backup first when it is on, then the pull and recreate, both in the
+/// background. Shared by the System info button and the MCP `update_instance`
+/// action; the caller has already checked the user is a sysadmin.
+pub(crate) async fn start_update(
+    state: &SharedState,
+    user: &AuthUser,
+    request: UpdateApplyRequest,
+) -> Result<UpdateApplyResponse, StartUpdateError> {
     if state.update_interval_secs == 0 {
-        let note = "updater disabled (LITEPOD_UPDATE_INTERVAL=0)".to_string();
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(ApiResponse {
-                error: Some(note.clone()),
-                data: Some(UpdateApplyResponse {
-                    triggered: false,
-                    note,
-                    backup_started: false,
-                }),
-            }),
-        )
-            .into_response();
+        return Err(StartUpdateError::Disabled(
+            "updater disabled (LITEPOD_UPDATE_INTERVAL=0)".into(),
+        ));
     }
 
     // Take availability, channel and target from one lock snapshot, then carry
@@ -274,41 +252,22 @@ pub async fn post_apply_update_handler(
             ApplyValidationError::SnapshotChanged => {
                 "update status changed — refresh and confirm the newly shown target"
             }
-        }
-        .to_string();
-        return (
-            StatusCode::CONFLICT,
-            Json(ApiResponse {
-                error: Some(note.clone()),
-                data: Some(UpdateApplyResponse {
-                    triggered: false,
-                    note,
-                    backup_started: false,
-                }),
-            }),
-        )
-            .into_response();
+        };
+        return Err(StartUpdateError::Conflict(note.into()));
     }
 
     // The backup is started here, not in the task below, so a missing S3 target or a backup
     // already running refuses the request instead of failing silently after "install started".
-    let backup = if crate::backup::config::backup_before_update(&state)
+    let backup = if crate::backup::config::backup_before_update(state)
         .await
         .unwrap_or(false)
     {
-        match crate::backup::run::start(&state, "manual", Some(user.user_id.clone())).await {
+        match crate::backup::run::start(state, "manual", Some(user.user_id.clone())).await {
             Ok(record) => Some(record.id),
             Err(error) => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(ApiResponse::<UpdateApplyResponse> {
-                        error: Some(format!(
-                            "update not started: backup before update failed to start: {error}"
-                        )),
-                        data: None,
-                    }),
-                )
-                    .into_response();
+                return Err(StartUpdateError::Backup(format!(
+                    "update not started: backup before update failed to start: {error}"
+                )));
             }
         }
     } else {
@@ -326,9 +285,9 @@ pub async fn post_apply_update_handler(
     let update_target = format!("{target} ({})", channel.as_str());
     crate::users::presence::on_audit(&user.user_id, "system.update_applied", Some(&update_target));
     let _ = crate::security::security_events::record(
-        &state,
+        state,
         None,
-        &user,
+        user,
         "system.update_applied",
         Some(&update_target),
     )
@@ -361,23 +320,83 @@ pub async fn post_apply_update_handler(
             }
         }
     });
-    (
-        StatusCode::ACCEPTED,
-        Json(ApiResponse {
-            error: None,
-            data: Some(UpdateApplyResponse {
-                triggered: true,
-                backup_started,
-                note: if backup_started {
-                    "backup started; install follows when it finishes"
-                } else {
-                    "install started"
-                }
-                .into(),
+    Ok(UpdateApplyResponse {
+        triggered: true,
+        backup_started,
+        note: if backup_started {
+            "backup started; install follows when it finishes"
+        } else {
+            "install started"
+        }
+        .into(),
+    })
+}
+
+/// POST /api/v1/system/update/apply
+/// Manually install a previously-detected update: pulls the tracked image
+/// and recreates this container. Requires `update_available` to already be
+/// true (run a check first). The actual pull+recreate happens in the
+/// background.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/update/apply",
+    request_body = UpdateApplyRequest,
+    responses(
+        (status = 202, description = "Install scheduled", body = UpdateApplyResponse),
+        (status = 409, description = "No update pending", body = UpdateApplyResponse),
+        (status = 503, description = "Updater disabled", body = UpdateApplyResponse),
+    ),
+    tag = "system"
+)]
+pub async fn post_apply_update_handler(
+    State(state): State<SharedState>,
+    Extension(user): Extension<AuthUser>,
+    Json(request): Json<UpdateApplyRequest>,
+) -> impl IntoResponse {
+    if !user.is_sysadmin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<UpdateApplyResponse> {
+                error: Some("sysadmin required".into()),
+                data: None,
             }),
-        }),
-    )
-        .into_response()
+        )
+            .into_response();
+    }
+    let not_started = |status: StatusCode, note: String| {
+        (
+            status,
+            Json(ApiResponse {
+                error: Some(note.clone()),
+                data: Some(UpdateApplyResponse {
+                    triggered: false,
+                    note,
+                    backup_started: false,
+                }),
+            }),
+        )
+            .into_response()
+    };
+    match start_update(&state, &user, request).await {
+        Ok(started) => (
+            StatusCode::ACCEPTED,
+            Json(ApiResponse {
+                error: None,
+                data: Some(started),
+            }),
+        )
+            .into_response(),
+        Err(StartUpdateError::Disabled(note)) => not_started(StatusCode::SERVICE_UNAVAILABLE, note),
+        Err(StartUpdateError::Conflict(note)) => not_started(StatusCode::CONFLICT, note),
+        Err(StartUpdateError::Backup(note)) => (
+            StatusCode::CONFLICT,
+            Json(ApiResponse::<UpdateApplyResponse> {
+                error: Some(note),
+                data: None,
+            }),
+        )
+            .into_response(),
+    }
 }
 
 #[cfg(test)]

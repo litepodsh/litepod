@@ -9,6 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     sync::LazyLock,
+    time::Instant,
 };
 
 use chrono::Utc;
@@ -146,17 +147,7 @@ async fn ensure_relay(
     relay_port: u16,
     remote_port: u16,
 ) -> Result<(), AppError> {
-    let target = SshTarget::parse(
-        server.ssh_host.as_deref().ok_or_else(|| {
-            AppError::InternalError("Private-relay server has no SSH host".into())
-        })?,
-        server.ssh_port.ok_or_else(|| {
-            AppError::InternalError("Private-relay server has no SSH port".into())
-        })?,
-        server.ssh_user.as_deref().ok_or_else(|| {
-            AppError::InternalError("Private-relay server has no SSH user".into())
-        })?,
-    )?;
+    let target = setup::target(server)?;
     let credentials = (
         server.private_key_encrypted.clone().ok_or_else(|| {
             AppError::InternalError("Private-relay SSH credential is unavailable".into())
@@ -827,42 +818,87 @@ async fn running_relay_domains(
     .map_err(|error| AppError::DatabaseError(error.to_string()))
 }
 
+// Boot and the supervisor share the first failed attempt, even across retries.
+static RELAY_FAILURES: LazyLock<std::sync::Mutex<HashMap<String, Instant>>> =
+    LazyLock::new(Default::default);
+
 async fn reconcile_private_relays(
     state: &SharedState,
     server_id: Option<&str>,
 ) -> Result<(usize, usize), AppError> {
     let domain_ids = running_relay_domains(state, server_id).await?;
+    if server_id.is_none() {
+        let active: HashSet<_> = domain_ids.iter().collect();
+        RELAY_FAILURES
+            .lock()
+            .unwrap()
+            .retain(|id, _| active.contains(id));
+    }
     let mut reconciled = 0;
     let mut failed = 0;
     for domain_id in domain_ids {
         let _guard = lock_reconciliation().await;
+        let started = Instant::now();
+        let mut http_status = None;
+        let mut http_checked_at = None;
         let outcome = async {
             // Recheck after waiting for a deployment promotion, stop, or delete.
-            let running: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM application_domains domains \
-                 JOIN application_deployments d ON d.application_id = domains.application_id \
-                 WHERE domains.id = ?1 AND d.status = 'running')",
+            let running = sqlx::query_as::<_, (Option<String>, Option<i64>)>(
+                "SELECT h.last_status, h.last_checked_at FROM application_domains domains
+                 JOIN application_deployments d ON d.application_id = domains.application_id
+                 LEFT JOIN application_health_checks h ON h.application_id = d.application_id
+                   AND h.enabled = 1 AND h.protocol = 'http'
+                 WHERE domains.id = ?1 AND d.status = 'running'",
             )
             .bind(&domain_id)
-            .fetch_one(&state.db)
+            .fetch_optional(&state.db)
             .await
             .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-            if !running {
+            let Some((status, checked_at)) = running else {
                 return Ok(false);
-            }
+            };
+            http_status = status;
+            http_checked_at = checked_at;
             let domain = domains::get_by_id(state, &domain_id).await?;
             sync_domain(state, &domain).await?;
             Ok::<_, AppError>(true)
         }
         .await;
+        let mut failures = RELAY_FAILURES.lock().unwrap();
         match outcome {
-            Ok(true) => reconciled += 1,
-            Ok(false) => (),
+            Ok(running) => {
+                reconciled += usize::from(running);
+                if let Some(since) = failures.remove(&domain_id)
+                    && running
+                {
+                    let elapsed = since.elapsed();
+                    metrics::histogram!("litepod_relay_recovery_seconds")
+                        .record(elapsed.as_secs_f64());
+                    tracing::info!(
+                        domain_id,
+                        recovery_ms = elapsed.as_millis(),
+                        http_status,
+                        http_checked_at,
+                        "Private relay reconciliation recovered"
+                    );
+                }
+            }
             Err(error) => {
                 failed += 1;
-                tracing::warn!(domain_id, error = %error, "could not restore private relay");
+                let elapsed = failures
+                    .entry(domain_id.clone())
+                    .or_insert(started)
+                    .elapsed();
+                if elapsed.as_secs() >= 60 {
+                    tracing::error!(domain_id, failed_ms = elapsed.as_millis(), http_status, http_checked_at, %error, "Private relay reconciliation still failing");
+                } else {
+                    tracing::warn!(domain_id, failed_ms = elapsed.as_millis(), http_status, http_checked_at, %error, "could not restore private relay");
+                }
             }
         }
+    }
+    if server_id.is_none() {
+        metrics::gauge!("litepod_relay_failures").set(failed as f64);
     }
     Ok((reconciled, failed))
 }
@@ -998,6 +1034,12 @@ mod tests {
             super::reconcile_private_relays(&state, None).await.unwrap(),
             (0, 2)
         );
+        assert!(
+            super::RELAY_FAILURES
+                .lock()
+                .unwrap()
+                .contains_key("domain-a")
+        );
         for status in ["stopped", "deploying", "not_deployed", "failed"] {
             sqlx::query("UPDATE application_deployments SET status = ?1")
                 .bind(status)
@@ -1015,6 +1057,12 @@ mod tests {
                 (0, 0)
             );
         }
+        assert!(
+            !super::RELAY_FAILURES
+                .lock()
+                .unwrap()
+                .contains_key("domain-a")
+        );
         state.db.close().await;
         let _ = std::fs::remove_file(path);
     }

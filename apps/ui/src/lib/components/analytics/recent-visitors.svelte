@@ -10,10 +10,13 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
-	import { compactNumber, type VisitorEntry } from '#lib/clients/analytics-client.js';
+	import {
+		compactNumber,
+		type VisitorEntry,
+		type AnalyticsApp,
+	} from '#lib/clients/analytics-client.js';
 	import { formatBytes } from '#lib/clients/container-metrics-client.js';
 	import { clientLabel } from './client-label';
-	import type { OrganizationApp } from '#lib/utils/organization-apps.js';
 	import { countryName, flag } from '#lib/utils/countries.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';
 	import { toast } from '#lib/utils/toast.js';
@@ -30,7 +33,7 @@
 	}: {
 		visitors: VisitorEntry[];
 		/** Organization view: adds an App column. */
-		apps?: OrganizationApp[];
+		apps?: AnalyticsApp[];
 		/** Alpha-2 picked on the map. */
 		country?: string | null;
 		/** Defaults to the "recent visitors" wording. */
@@ -98,11 +101,11 @@
 	}
 </script>
 
-<section class="lp-raised flex min-w-0 flex-col rounded-2xl border bg-card">
+<section class="@container flex min-w-0 flex-col rounded-xl border bg-card">
 	<header
-		class="lp-groove-b flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+		class="flex flex-col gap-3 border-b px-4 py-3 @3xl:flex-row @3xl:items-center @3xl:justify-between">
 		<div class="min-w-0">
-			<h2 class="text-[15px] font-semibold tracking-tight">
+			<h2 class="text-sm font-semibold tracking-tight">
 				{title ?? t('analytics.visitors.title')}
 			</h2>
 			<p class="mt-0.5 text-xs text-muted-foreground">
@@ -110,7 +113,7 @@
 			</p>
 		</div>
 		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-			<label class="relative block w-full sm:w-56">
+			<label class="relative block w-full @xl:w-64">
 				<span class="sr-only">{t('analytics.visitors.search')}</span>
 				<SearchIcon
 					class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -149,7 +152,7 @@
 			{visitors.length ? t('analytics.visitors.no_match') : t('analytics.panel.no_rows')}
 		</p>
 	{:else}
-		<div class="max-h-[34rem] overflow-auto">
+		<div class="visitor-list max-h-[28rem] overflow-auto">
 			<table class="w-full min-w-[720px] text-sm">
 				<thead class="sticky top-0 z-[1] bg-card text-left text-xs text-muted-foreground">
 					<tr
@@ -173,7 +176,7 @@
 									<span class="font-mono text-[13px]">{visitor.ip}</span>
 									<button
 										type="button"
-										class="grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+										class="grid size-6 place-items-center rounded-md text-muted-foreground pointer-fine:opacity-0 transition-opacity pointer-fine:group-hover:opacity-100 hover:bg-muted hover:text-foreground pointer-fine:focus-visible:opacity-100"
 										onclick={() => copy(visitor.ip)}
 										aria-label={t('analytics.visitors.copy_ip')}>
 										{#if copied === visitor.ip}
@@ -186,7 +189,7 @@
 										href="https://ipinfo.io/{encodeURIComponent(visitor.ip)}"
 										target="_blank"
 										rel="noopener noreferrer"
-										class="grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+										class="grid size-6 place-items-center rounded-md text-muted-foreground pointer-fine:opacity-0 transition-opacity pointer-fine:group-hover:opacity-100 hover:bg-muted hover:text-foreground pointer-fine:focus-visible:opacity-100"
 										aria-label={t('analytics.visitors.lookup_ip')}
 										title={t('analytics.visitors.lookup_ip')}>
 										<ExternalLinkIcon class="size-3.5" />
@@ -283,3 +286,50 @@
 		</div>
 	{/if}
 </section>
+
+<style>
+	@container (max-width: 46rem) {
+		.visitor-list table {
+			display: block;
+			min-width: 0;
+		}
+		tbody {
+			display: block;
+		}
+		thead {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		tbody tr {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 0.5rem;
+			padding: 0.875rem 1rem;
+		}
+		.visitor-list tbody tr td {
+			padding: 0;
+			max-width: 100%;
+			min-width: 0;
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+		td:first-child {
+			grid-column: 1/-1;
+		}
+		td:nth-last-child(2) {
+			grid-column: 2;
+			grid-row: 2;
+		}
+		td:last-child {
+			grid-column: 2;
+			grid-row: 3;
+		}
+		td:nth-child(3) {
+			grid-column: 1;
+			grid-row: 3;
+		}
+	}
+</style>

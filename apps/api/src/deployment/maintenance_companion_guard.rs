@@ -16,6 +16,11 @@ use std::path::{Path, PathBuf};
 /// `(file, text found in the statement, why companions are meant to be seen)`.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "handler/maintenance.rs",
+        "FROM applications a WHERE a.server_id = 'local' OR a.build_server_id = 'local'",
+        "the maintenance page also owns a Railpack cache, protected while it builds",
+    ),
+    (
         "deployment/compose/store.rs",
         "SELECT id FROM applications",
         "host-port reservation must see every live application, companions included",
@@ -54,6 +59,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "servers/ingress.rs",
         "FROM application_deployments d",
         "only collects server ids to reconcile; a companion adds none its parent's server lacks",
+    ),
+    (
+        "deployment/queue.rs",
+        "FROM deployment_jobs j JOIN applications a ON a.id = j.application_id",
+        "maintenance pages use the same Railpack queue and need a memory reservation to run",
     ),
     (
         "deployment/queue.rs",

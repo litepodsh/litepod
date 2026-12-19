@@ -5,9 +5,10 @@
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import type { DateRange } from 'bits-ui';
-	import CellChart from '#lib/components/custom/cell-chart.svelte';
+	import LinePanel from '#lib/components/analytics/line-panel.svelte';
 	import CapsuleTabs from '#lib/components/custom/capsule-tabs.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -15,6 +16,7 @@
 		HISTORY_RANGES,
 		formatBytes,
 		historyGrid,
+		type ContainerHistory,
 		type MetricsHistory,
 		type MetricsRange,
 		type MetricsWindow,
@@ -26,12 +28,18 @@
 	let {
 		load,
 		host = false,
+		replicaServers,
+		containerName = '',
+		onContainerChange,
 		memoryFallback = null,
 		initialRange = '24h',
 	}: {
 		load: (window: MetricsWindow) => Promise<MetricsHistory>;
 		/** A server: shows disk and reads RAM against the host's capacity. */
 		host?: boolean;
+		replicaServers?: { id: string; name: string }[];
+		containerName?: string;
+		onContainerChange?: (name: string) => void;
 		/** RAM capacity to scale against when no host sample says otherwise. */
 		memoryFallback?: number | null;
 		initialRange?: MetricsRange;
@@ -51,6 +59,8 @@
 		const selected = active;
 		let cancelled = false;
 		error = false;
+		history = null;
+		hovered = null;
 		load(selected).then(
 			(result) => {
 				if (!cancelled) history = result;
@@ -62,29 +72,28 @@
 		return () => (cancelled = true);
 	});
 
-	const grid = $derived(history ? historyGrid(history) : null);
-	const cols = $derived(grid?.starts.length ?? 0);
-
-	let hovered = $state<number | null>(null);
-	let dragFrom = $state<number | null>(null);
-	const selection = $derived<[number, number] | null>(
-		dragFrom !== null && hovered !== null
-			? [Math.min(dragFrom, hovered), Math.max(dragFrom, hovered)]
-			: null,
-	);
-
-	function startDrag(event: PointerEvent) {
-		if (event.button !== 0 || hovered === null) return;
-		dragFrom = hovered;
-		globalThis.addEventListener('pointerup', endDrag, { once: true });
+	let selectedName = $derived(containerName);
+	const keyFor = (c: ContainerHistory) =>
+		replicaServers && c.server_id ? `${c.server_id}/${c.container_name}` : c.container_name;
+	const names = $derived(new Set(history?.containers.map(keyFor)));
+	function containerLabel(key: string) {
+		if (!replicaServers || !key.includes('/')) return key;
+		const [serverId, name] = key.split('/');
+		const server = replicaServers.find((s) => s.id === serverId);
+		return `${name} · ${server?.name ?? serverId}`;
 	}
-
-	function endDrag() {
-		const picked = selection;
-		dragFrom = null;
-		if (!picked || !grid || picked[0] === picked[1]) return;
-		const from = grid.starts[picked[0]];
-		const to = grid.starts[picked[1]] + grid.bucketMs;
+	const grid = $derived.by(() => {
+		if (!history) return null;
+		if (!selectedName) return historyGrid(history);
+		const containers = history.containers.filter((c) => keyFor(c) === selectedName);
+		return historyGrid({ ...history, containers });
+	});
+	let hovered = $state<number | null>(null);
+	function zoom(first: number, last: number) {
+		if (!grid || !history) return;
+		const from = grid.starts[first];
+		const to = Math.min(history.to, grid.starts[last] + grid.bucketMs);
+		if (from === history.from && to === history.to) return;
 		// Below a few minutes a bucket is a single sample; nothing more to see.
 		if (to - from < 5 * 60_000) return;
 		zooms = [...zooms, { from, to }];
@@ -120,7 +129,7 @@
 	function columnLabel(i: number): string {
 		if (!grid) return '';
 		const from = grid.starts[i];
-		const to = from + grid.bucketMs;
+		const to = Math.min(history!.to, from + grid.bucketMs);
 		if (grid.bucketMs >= DAY) return `${stamp(from, false, true)} – ${stamp(to, false, true)}`;
 		const withDate = span > DAY;
 		return `${stamp(from, true, withDate)} – ${stamp(to, true, false)}`;
@@ -136,26 +145,12 @@
 		const list = known(values);
 		return list.length ? Math.max(...list) : null;
 	};
-	const latest = (values: (number | null)[]) => known(values).at(-1) ?? null;
-	const filled = (values: (number | null)[]) => values.map((v) => v ?? 0);
 
-	const memCaps = $derived(grid && host && grid.hostMemory ? grid.memCap : null);
-	const memMax = $derived.by(() => {
-		if (!grid) return 1;
-		const cap = memCaps ? peak(memCaps) : host ? memoryFallback : null;
-		return Math.max(cap ?? 0, peak(grid.mem) ?? 0, 1) * (cap ? 1 : 1.08);
-	});
-	const diskMax = $derived(grid ? Math.max(peak(grid.diskCap) ?? 0, peak(grid.disk) ?? 0, 1) : 1);
+	const memCaps = $derived(
+		grid && host ? (grid.hostMemory ? grid.memCap : grid.starts.map(() => memoryFallback)) : null,
+	);
 	const hasDisk = $derived(host && !!grid && grid.disk.some((v) => v !== null));
-
-	function bytesOf(value: number | null, cap: number | null): string {
-		if (value === null) return t('servers.card.no_data');
-		if (!cap) return formatBytes(value);
-		return `${formatBytes(value)} / ${formatBytes(cap)} · ${Math.round((value / cap) * 100)}%`;
-	}
-	const cpuText = (v: number | null) =>
-		v === null ? t('servers.card.no_data') : `${v.toFixed(1)}%`;
-
+	const cpuText = (v: number) => `${v.toFixed(1)}%`;
 	const rangeItems = $derived(
 		HISTORY_RANGES.map((value) => ({ value, label: t(`common.metrics_history.range_${value}`) })),
 	);
@@ -164,38 +159,80 @@
 {#snippet chart(
 	title: string,
 	values: (number | null)[],
-	summary: string,
-	at: (i: number) => string,
-	max: number | undefined,
-	caps: (number | null)[] | null,
-	tone: 'primary' | 'success' | 'warning',
+	format: (v: number) => string,
+	caps: (number | null)[] | null = null,
 )}
-	<div class="flex min-w-0 flex-col gap-1.5">
-		<div class="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
-			<span class="font-medium text-foreground">{title}</span>
-			<b class="truncate font-mono text-[12.5px] font-medium text-foreground tabular-nums">
-				{hovered !== null ? at(hovered) : summary}
-			</b>
-		</div>
-		<!-- svelte-ignore a11y_no_static_element_interactions (drag-to-zoom is a pointer shortcut; presets and the calendar cover keyboards) -->
-		<div class="cursor-crosshair touch-none select-none" onpointerdown={startDrag}>
-			<CellChart
-				values={filled(values)}
-				{cols}
-				rows={8}
-				{max}
-				caps={caps ?? undefined}
-				{selection}
-				{tone}
-				onhover={(i) => (hovered = i)}
-				ariaLabel={title} />
-		</div>
-	</div>
+	{@const index = hovered ?? values.findLastIndex((v) => v !== null)}
+	{@const value = values[index]}
+	{@const cap = caps?.[index]}
+	{@const high = peak(values)}
+	{@const capacity = caps && peak(caps)}
+	{@const warning = cap && value != null && value / cap >= 0.85}
+	<LinePanel
+		{title}
+		ts={grid?.starts ?? []}
+		{format}
+		max={capacity ? Math.max(capacity, high ?? 0) : undefined}
+		series={[
+			{ label: title, values, color: warning ? 'text-warning' : 'text-primary' },
+			...(capacity && caps
+				? [
+						{
+							label: t('analytics.dashboard.capacity'),
+							values: caps,
+							color: 'text-muted-foreground',
+							dashed: true,
+						},
+					]
+				: []),
+		]}
+		bind:hover={hovered}
+		onzoom={zoom}>
+		{#snippet summary()}
+			<div
+				class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+				<span
+					>{hovered === null
+						? t('analytics.dashboard.last')
+						: stamp(grid!.starts[index], true, false)}
+					<strong class="ml-1 text-lg font-semibold tracking-tight text-foreground"
+						>{value == null ? '—' : format(value)}</strong>
+				</span>
+				{#if cap}
+					<span
+						><i class="mr-1 inline-block w-4 align-middle border-t border-dashed border-current"></i
+						>{t('analytics.dashboard.capacity')}
+						{format(cap)}{value != null ? ` · ${Math.round((value / cap) * 100)}%` : ''}</span>
+				{/if}
+				{#if high !== null}<span>{t('common.metrics_history.peak', { value: format(high) })}</span
+					>{/if}
+			</div>
+		{/snippet}
+	</LinePanel>
 {/snippet}
 
-<div class="flex flex-col gap-4" data-testid="metrics-history-explorer">
-	<div class="flex flex-wrap items-center gap-2">
+<div class="flex min-w-0 flex-col gap-3" data-testid="metrics-history-explorer">
+	{#if !host}
+		<header class="flex flex-wrap items-center justify-between gap-3">
+			<h2 class="text-base font-semibold">{t('projects.application_metrics.history')}</h2>
+			<NativeSelect.Root
+				class="max-w-full sm:max-w-sm"
+				aria-label={t('projects.dialogs_common.select_container')}
+				bind:value={selectedName}
+				onchange={(event) => onContainerChange?.(event.currentTarget.value)}>
+				<option value="">{t('projects.application_metrics.all_containers')}</option>
+				{#if selectedName && !names.has(selectedName)}
+					<option value={selectedName}>{containerLabel(selectedName)}</option>
+				{/if}
+				{#each names as name (name)}
+					<option value={name}>{containerLabel(name)}</option>
+				{/each}
+			</NativeSelect.Root>
+		</header>
+	{/if}
+	<div class="flex min-w-0 flex-wrap items-center gap-2">
 		<CapsuleTabs
+			class="max-sm:[&_button]:h-10! max-sm:[&_button]:px-1.5!"
 			items={rangeItems}
 			bind:value={range}
 			onchange={pickRange}
@@ -246,47 +283,26 @@
 			{t('common.metrics_history.error')}
 		</p>
 	{:else if !grid}
-		<div class="flex flex-col gap-4">
-			<Skeleton class="h-20 rounded-md" />
-			<Skeleton class="h-20 rounded-md" />
+		<div class="grid min-w-0 gap-4 {host ? '' : 'lg:grid-cols-2'}">
+			<Skeleton class="h-56 rounded-xl" />
+			<Skeleton class="h-56 rounded-xl" />
 		</div>
 	{:else if !grid.cpu.some((v) => v !== null) && !grid.mem.some((v) => v !== null) && !hasDisk}
 		<p class="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
 			{t('common.metrics_history.empty')}
 		</p>
 	{:else}
-		<div class="flex flex-col gap-5">
-			{@render chart(
-				t('common.metrics_history.cpu'),
-				grid.cpu,
-				t('common.metrics_history.peak', { value: cpuText(peak(grid.cpu)) }),
-				(i) => cpuText(grid.cpu[i]),
-				Math.max(100, peak(grid.cpu) ?? 0),
-				null,
-				'primary',
-			)}
+		<div class="grid min-w-0 gap-4 {host ? '' : 'lg:grid-cols-2'}">
+			{@render chart(t('common.metrics_history.cpu'), grid.cpu, cpuText)}
 			{@render chart(
 				t(host && grid.hostMemory ? 'common.metrics_history.ram' : 'common.metrics_history.memory'),
 				grid.mem,
-				bytesOf(latest(grid.mem), memCaps ? latest(memCaps) : host ? memoryFallback : null),
-				(i) => bytesOf(grid.mem[i], memCaps ? memCaps[i] : host ? memoryFallback : null),
-				memMax,
+				formatBytes,
 				memCaps,
-				'success',
 			)}
-			{#if hasDisk}
-				{@render chart(
-					t('common.metrics_history.disk'),
-					grid.disk,
-					bytesOf(latest(grid.disk), latest(grid.diskCap)),
-					(i) => bytesOf(grid.disk[i], grid.diskCap[i]),
-					diskMax,
-					grid.diskCap,
-					(latest(grid.disk) ?? 0) / (latest(grid.diskCap) ?? Infinity) >= 0.85
-						? 'warning'
-						: 'primary',
-				)}
-			{/if}
 		</div>
+		{#if hasDisk}
+			{@render chart(t('common.metrics_history.disk'), grid.disk, formatBytes, grid.diskCap)}
+		{/if}
 	{/if}
 </div>

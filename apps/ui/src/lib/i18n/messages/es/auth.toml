@@ -1,3 +1,14 @@
+[cli]
+access = "La CLI podrá consultar tu perfil, organizaciones, proyectos, aplicaciones, métricas, despliegues y logs donde tengas permiso. Los logs pueden contener datos sensibles. El acceso es de lectura y vence a los 90 días aunque lo uses a diario. Puedes revocarlo antes en los tokens de tu cuenta."
+approve = "Autorizar"
+approved = "Acceso autorizado. Vuelve a tu terminal."
+code = "Código de la terminal"
+denied = "Acceso rechazado. Puedes cerrar esta pestaña."
+deny = "Rechazar"
+error = "No se pudo verificar la solicitud. Revisa la sesión y el código o empieza de nuevo en la terminal."
+title = "Conectar Litepod CLI"
+warning = "Usa únicamente un código que acabas de solicitar en tu propia terminal. Si alguien te envió el código, rechaza la solicitud."
+
 [forgot_password]
 back_to_sign_in = "Volver a iniciar sesión"
 check_email = "Revisa tu correo"

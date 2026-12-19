@@ -324,6 +324,8 @@ export type DeploymentRunDto = {
 	started_at: number;
 	finished_at: number | null;
 	duration_ms: number | null;
+	queue_ms?: number | null;
+	execution_started_at?: number | null;
 	last_error: string | null;
 	commit_sha: string | null;
 	commit_message: string | null;
@@ -332,6 +334,7 @@ export type DeploymentRunDto = {
 	triggered_by: string | null;
 	mcp_client: string | null;
 	mcp_agent: string | null;
+	from_cli?: boolean;
 	branch: string | null;
 	job_id: string | null;
 	actor: DeploymentRunActorDto | null;
@@ -381,6 +384,7 @@ export type DeploymentRunDetailDto = DeploymentRunDto & {
 	truncated: boolean;
 };
 export type DeploymentJobDto = {
+	waiting_for_memory?: boolean;
 	id: string;
 	application_id: string;
 	application_name: string;
@@ -409,6 +413,7 @@ export type DeploymentJobDto = {
 	triggered_by: string | null;
 	mcp_client: string | null;
 	mcp_agent: string | null;
+	from_cli?: boolean;
 	actor: DeploymentRunActorDto | null;
 };
 export type DeploymentQueueEvent = {

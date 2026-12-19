@@ -12,16 +12,28 @@ RAILPACK_FRONTEND="${RAILPACK_FRONTEND:-ghcr.io/railwayapp/railpack-frontend}"
 BUILDKIT_ADDR="unix:///tmp/buildkit-runtime/buildkitd.sock"
 BUILDKIT_LOG="$OUT_DIR/buildkitd.log"
 
-# A rootless daemon per build keeps BuildKit's workers in this temporary
-# container's cgroup. Podman has already placed this container in a rootless
-# user namespace, so BuildKit runs as that mapped root rather than host root.
-# The API applies the application's CPU/RAM limits to that cgroup. The native
-# snapshotter avoids granting /dev/fuse to the build.
+# Decide before exporting application variables. A clean builder has no cache mount.
+ENV_FILE="$PLAN_DIR/build-env"
+set --
+if [ "${RAILPACK_CLEAN_BUILD:-true}" = false ] && [ -d /litepod-cache ]; then
+    # BuildKit does not invalidate cached steps when secret values change.
+    scope=$(printf '%s\n' "$RAILPACK_CACHE_SCOPE" "$(uname -m)" | cat - "$ENV_FILE" | sha256sum)
+    if [ "$(cat /litepod-cache/scope 2>/dev/null || true)" != "$scope" ]; then
+        rm -rf /litepod-cache/state
+        printf '%s\n' "$scope" > /litepod-cache/scope
+    fi
+    root=/litepod-cache/state
+    echo "==> Persistent application cache enabled"
+else
+    root=/tmp/buildkit
+    set -- "$@" --no-cache
+    echo "==> Clean build: no cache read or written"
+fi
+
 export XDG_RUNTIME_DIR=/tmp/buildkit-runtime
 mkdir -p "$XDG_RUNTIME_DIR"
-buildkitd --rootless --addr "$BUILDKIT_ADDR" \
-    --root /tmp/buildkit \
-    --oci-worker-snapshotter=native >"$BUILDKIT_LOG" 2>&1 &
+buildkitd --rootless --addr "$BUILDKIT_ADDR" --root "$root" \
+    --oci-worker-snapshotter=auto --oci-worker-gc >"$BUILDKIT_LOG" 2>&1 &
 BUILDKIT_PID=$!
 cleanup_buildkit() {
     kill "$BUILDKIT_PID" 2>/dev/null || true
@@ -29,17 +41,21 @@ cleanup_buildkit() {
 }
 trap cleanup_buildkit EXIT INT TERM
 
-while [ ! -S /tmp/buildkit-runtime/buildkitd.sock ]; do
-    if ! kill -0 "$BUILDKIT_PID" 2>/dev/null; then
+attempt=0
+until buildctl --addr "$BUILDKIT_ADDR" debug workers -v >"$OUT_DIR/workers" 2>/dev/null; do
+    attempt=$((attempt + 1))
+    if ! kill -0 "$BUILDKIT_PID" 2>/dev/null || [ "$attempt" -ge 300 ]; then
+        echo "BuildKit failed to become ready" >&2
         cat "$BUILDKIT_LOG" >&2 || true
         exit 1
     fi
     sleep 0.1
 done
 
+awk '/worker.snapshotter:/ { print "==> BuildKit snapshotter: " $NF }' "$OUT_DIR/workers"
+
 # Build-time environment. The API writes one KEY=VALUE per line so values never
 # appear in argv (visible to anything that can read the process table).
-ENV_FILE="$PLAN_DIR/build-env"
 KEYS=""
 if [ -f "$ENV_FILE" ]; then
     KEYS=$(cut -d= -f1 < "$ENV_FILE" | grep -v '^$' || true)
@@ -55,10 +71,6 @@ fi
 # one of them has to be handed to buildctl as a secret or the build aborts with
 # "secret NAME: not found". Only the names go through argv; buildctl reads the
 # values from the environment exported above.
-set --
-if [ "${RAILPACK_CLEAN_BUILD:-true}" = "true" ]; then
-    set -- "$@" --no-cache
-fi
 for key in $KEYS; do
     set -- "$@" --secret "id=$key,env=$key"
 done
@@ -74,4 +86,8 @@ buildctl --addr "$BUILDKIT_ADDR" build \
     "$@" \
     --output "type=docker,name=$IMAGE_TAG,dest=$OUT_DIR/image.tar"
 
+if [ "$root" = /litepod-cache/state ]; then
+    buildctl --addr "$BUILDKIT_ADDR" prune --keep-storage 4096 >/dev/null ||
+        echo "Warning: could not trim the build cache" >&2
+fi
 echo "==> Build finished"

@@ -464,9 +464,10 @@
 	}
 </script>
 
-<div class="grid gap-4 max-w-full">
-	<div class="flex flex-wrap items-center gap-2">
+<section class="min-w-0 overflow-hidden rounded-xl border bg-card">
+	<div class="flex flex-wrap items-center gap-2 border-b p-3">
 		<SearchableDropdown
+			triggerClass="min-w-0 max-w-full sm:max-w-xs"
 			items={targetItems}
 			selectedValue={selectedContainer}
 			label={loadingTargets
@@ -491,6 +492,17 @@
 			<RefreshCwIcon class="h-4 w-4" />
 			{t('projects.application_logs_tab.fetch')}
 		</Button>
+		<div role="status" class="ml-auto flex items-center gap-1.5">
+			<span
+				class="inline-block h-2 w-2 rounded-full"
+				class:bg-success={status === 'connected'}
+				class:bg-warning={status === 'paused'}
+				class:bg-destructive={status === 'error'}
+				class:bg-muted-foreground={status === 'disconnected'}></span>
+			<span class="text-xs text-muted-foreground capitalize">{status}</span>
+		</div>
+	</div>
+	<div class="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
 		{#if onAskAssistant}
 			<Button
 				variant="outline"
@@ -503,11 +515,15 @@
 				{t('projects.dialogs_common.ask_ai')}
 			</Button>
 		{/if}
-		<Button variant="outline" size="sm" onclick={copyLogs}>
+		<Button variant="ghost" size="sm" onclick={copyLogs}>
 			<CopyIcon class="h-4 w-4" />
 			{t('projects.application_compose.copy')}
 		</Button>
-		<Button variant={colorEnabled ? 'default' : 'outline'} size="sm" onclick={toggleColor}>
+		<Button
+			aria-pressed={colorEnabled}
+			variant={colorEnabled ? 'secondary' : 'ghost'}
+			size="sm"
+			onclick={toggleColor}>
 			<PaletteIcon class="h-4 w-4" />
 			{colorEnabled
 				? t('projects.application_logs_tab.color_on')
@@ -538,17 +554,8 @@
 			onchange={onTailChange}
 			aria-label={t('projects.application_logs_tab.lines_aria')} />
 		<span class="text-xs text-muted-foreground">{t('projects.application_logs_tab.lines')}</span>
-		<div class="ml-auto flex items-center gap-1.5">
-			<span
-				class="inline-block h-2 w-2 rounded-full"
-				class:bg-success={status === 'connected'}
-				class:bg-warning={status === 'paused'}
-				class:bg-destructive={status === 'error'}
-				class:bg-muted-foreground={status === 'disconnected'}></span>
-			<span class="text-xs text-muted-foreground capitalize">{status}</span>
-		</div>
 	</div>
-	<div class="relative min-h-96 overflow-hidden rounded-lg border bg-white dark:bg-[#1e1e1e]">
+	<div class="relative h-[55dvh] min-h-80 overflow-hidden bg-white dark:bg-[#1e1e1e]">
 		<div bind:this={editorHost} class="absolute inset-0"></div>
 		{#if loadingTargets || !selectedTarget}
 			<div
@@ -559,4 +566,4 @@
 			</div>
 		{/if}
 	</div>
-</div>
+</section>

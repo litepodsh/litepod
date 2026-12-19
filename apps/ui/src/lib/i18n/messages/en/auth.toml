@@ -1,3 +1,14 @@
+[cli]
+access = "The CLI can view your profile, organizations, projects, applications, metrics, deployments and logs where you have permission. Logs may contain sensitive data. Read-only access expires after 90 days, even with regular use. You can revoke it earlier in your account tokens."
+approve = "Authorize"
+approved = "Access granted. Return to your terminal."
+code = "Terminal code"
+denied = "Access denied. You can close this tab."
+deny = "Deny"
+error = "Could not verify the request. Check your session and code or start again in the terminal."
+title = "Connect Litepod CLI"
+warning = "Only use a code you just requested in your own terminal. If someone sent you the code, deny the request."
+
 [forgot_password]
 back_to_sign_in = "Back to sign in"
 check_email = "Check your email"

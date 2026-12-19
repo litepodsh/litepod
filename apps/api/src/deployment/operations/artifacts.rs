@@ -161,7 +161,7 @@ pub async fn save_artifact(
 
 /// Deletes every artifact this application no longer needs: not the one
 /// currently deployed, and not referenced by any of its retained deployment
-/// runs (`history::start` already caps that history at 10). Best-effort - a
+/// runs (`history::finish` retains ten completed runs). Best-effort - a
 /// failed delete here must never fail the upload that just succeeded, and
 /// the next upload gets another chance at the same rows.
 pub(super) async fn prune_unreferenced_artifacts(state: &SharedState, application_id: &str) {

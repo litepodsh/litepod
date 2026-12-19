@@ -55,6 +55,10 @@ pub const DEPLOY_REPOSITORY: &str = "deploy_repository";
 
 pub const LINK_DATABASE: &str = "link_database";
 
+pub const SET_BUILD_SERVER: &str = "set_build_server";
+
+pub const MOVE_APPLICATION: &str = "move_application";
+
 /// Litepod's own database templates. Anything else is a catalog template id.
 pub const INTERNAL_TEMPLATES: &[&str] = &[
     "postgres",
@@ -116,6 +120,35 @@ pub struct LinkDatabase {
     pub variable: String,
     #[serde(default = "runtime_scope")]
     pub scope: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Validated arguments for [`SET_BUILD_SERVER`]: the build server is resolved
+/// to its id at proposal time; `None` clears it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetBuildServer {
+    #[serde(default)]
+    pub build_server_id: Option<String>,
+    #[serde(default)]
+    pub build_server_name: Option<String>,
+    /// `transfer` or `registry`.
+    pub delivery: String,
+    #[serde(default)]
+    pub image_repository: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Validated arguments for [`MOVE_APPLICATION`]: the target server is resolved
+/// to its id at proposal time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoveApplication {
+    pub server_id: String,
+    pub server_name: String,
+    pub application_name: String,
+    #[serde(default)]
+    pub copy_volumes: bool,
     #[serde(default)]
     pub reason: Option<String>,
 }
@@ -367,6 +400,14 @@ pub struct SourceApp {
     /// An application of that name the source goes into instead of a new one.
     #[serde(default)]
     pub application_id: Option<String>,
+    /// A build-role server of the organization that builds the image instead.
+    #[serde(default)]
+    pub build_server_id: Option<String>,
+    /// `transfer` (default) or `registry`, with `build_image_repository`.
+    #[serde(default)]
+    pub build_delivery: Option<String>,
+    #[serde(default)]
+    pub build_image_repository: Option<String>,
 }
 
 /// Validated arguments for [`CREATE_FROM_TEMPLATE`]: a project (existing or

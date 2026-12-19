@@ -298,6 +298,10 @@ impl Move {
                 let volumes =
                     volume_names(state, &self.application_id, &source, &containers).await?;
                 if running && !containers.is_empty() {
+                    if !volumes.is_empty() {
+                        source.prepare_volume_transfer().await?;
+                        target.prepare_volume_transfer().await?;
+                    }
                     podman(&source, &["stop", "--time", "30"], &containers).await?;
                     stopped.clone_from(&containers);
                 }
@@ -571,7 +575,7 @@ fn mounted_volumes(inspect_json: &str) -> Result<Vec<String>, AppError> {
         .collect())
 }
 
-/// `volume export` on the source, spooled to local disk, `volume import` on the target.
+/// Spool the source archive before replacing the volume on the target.
 async fn copy_volume(
     source: &ServerRuntime,
     target: &ServerRuntime,
@@ -586,9 +590,7 @@ async fn copy_volume(
     let spool = std::env::temp_dir().join(format!("litepod-move-{move_id}-{name}.tar"));
     let copied = async {
         let mut file = tokio::fs::File::create(&spool).await.map_err(spool_error)?;
-        let export = source
-            .podman_stream(&["volume".into(), "export".into(), name.into()])
-            .await?;
+        let export = source.export_volume(name).await?;
         stdout_to(export, &mut file, TRANSFER_BUDGET, "Volume export").await?;
         file.flush().await.map_err(spool_error)?;
         // A copy left on the target by an earlier move must not mix with this one.
@@ -605,9 +607,7 @@ async fn copy_volume(
             .podman(&["volume".into(), "create".into(), name.into()])
             .await?;
         let mut file = tokio::fs::File::open(&spool).await.map_err(spool_error)?;
-        let import = target
-            .podman_stream_with_stdin(&["volume".into(), "import".into(), name.into(), "-".into()])
-            .await?;
+        let import = target.import_volume(name).await?;
         feed_stdin(import, &mut file, TRANSFER_BUDGET, "Volume import").await
     }
     .await;

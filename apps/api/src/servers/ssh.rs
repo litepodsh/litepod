@@ -51,6 +51,8 @@ pub struct SshRun {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
+    pub kex: Option<String>,
+    offered_key: bool,
 }
 
 /// Raw SSH command output for the small set of callers that transfer a tar
@@ -310,14 +312,50 @@ fn shell_quote(value: &OsStr) -> OsString {
     OsString::from(quoted)
 }
 
-pub fn build_ssh_argv(
+pub fn post_quantum_kex(name: &str) -> bool {
+    matches!(
+        name,
+        "mlkem768x25519-sha256"
+            | "mlkem768nistp256-sha256"
+            | "sntrup761x25519-sha512"
+            | "sntrup761x25519-sha512@openssh.com"
+    )
+}
+
+fn required_kex(config: &str) -> Result<String, AppError> {
+    let algorithms = config
+        .lines()
+        .find_map(|line| line.strip_prefix("kexalgorithms "))
+        .unwrap_or_default()
+        .split(',')
+        .filter(|name| post_quantum_kex(name))
+        .collect::<Vec<_>>();
+    if algorithms.is_empty() {
+        return Err(AppError::ValidationError(
+            "No post-quantum KEX enabled in Litepod's OpenSSH client for this host".into(),
+        ));
+    }
+    Ok(format!("KexAlgorithms={}", algorithms.join(",")))
+}
+
+async fn connection_args(
+    program: &str,
     target: &SshTarget,
     identity: &Path,
     known_hosts: &Path,
-    command: &[OsString],
-) -> Vec<OsString> {
-    let mut args = vec![
-        OsString::from("ssh"),
+) -> Result<Vec<OsString>, AppError> {
+    let mut args = vec![OsString::from(program)];
+    if program == "scp" {
+        args.push("-q".into());
+    }
+    let mut control = ssh_control_path();
+    if target.require_pq_kex {
+        args.push("-o".into());
+        args.push(required_kex(&SshExecutor::client_config(target).await?)?.into());
+        // OpenSSH's %C does not include the KEX policy. Never reuse a permissive master.
+        control.set_file_name("pq-%C");
+    }
+    args.extend([
         OsString::from("-o"),
         OsString::from("BatchMode=yes"),
         OsString::from("-o"),
@@ -329,13 +367,15 @@ pub fn build_ssh_argv(
         OsString::from("-o"),
         OsString::from("StrictHostKeyChecking=yes"),
         OsString::from("-o"),
+        OsString::from("GlobalKnownHostsFile=/dev/null"),
+        OsString::from("-o"),
         OsString::from(format!("UserKnownHostsFile={}", known_hosts.display())),
         OsString::from("-o"),
         OsString::from("ConnectTimeout=10"),
         OsString::from("-o"),
         OsString::from("ControlMaster=auto"),
         OsString::from("-o"),
-        OsString::from(format!("ControlPath={}", ssh_control_path().display())),
+        OsString::from(format!("ControlPath={}", control.display())),
         OsString::from("-o"),
         OsString::from("ControlPersist=120"),
         // Detects a dead transport (network drop, sleeping remote host) in
@@ -347,12 +387,22 @@ pub fn build_ssh_argv(
         OsString::from("ServerAliveCountMax=3"),
         OsString::from("-i"),
         identity.as_os_str().to_owned(),
-        OsString::from("-p"),
+        OsString::from(if program == "scp" { "-P" } else { "-p" }),
         OsString::from(target.port.to_string()),
-        OsString::from(format!("{}@{}", target.user, target.host)),
-    ];
+    ]);
+    Ok(args)
+}
+
+async fn build_ssh_argv(
+    target: &SshTarget,
+    identity: &Path,
+    known_hosts: &Path,
+    command: &[OsString],
+) -> Result<Vec<OsString>, AppError> {
+    let mut args = connection_args("ssh", target, identity, known_hosts).await?;
+    args.push(format!("{}@{}", target.user, target.host).into());
     args.extend(command.iter().map(|arg| shell_quote(arg.as_os_str())));
-    args
+    Ok(args)
 }
 
 /// A mode-0700 directory prevents other local users from attaching to a
@@ -376,47 +426,17 @@ fn ensure_ssh_control_dir() -> Result<(), AppError> {
     Ok(())
 }
 
-fn build_scp_argv(
+async fn build_scp_argv(
     target: &SshTarget,
     identity: &Path,
     known_hosts: &Path,
     local: &Path,
     remote_path: &str,
-) -> Vec<OsString> {
-    vec![
-        OsString::from("scp"),
-        OsString::from("-q"),
-        OsString::from("-o"),
-        OsString::from("BatchMode=yes"),
-        OsString::from("-o"),
-        OsString::from("PasswordAuthentication=no"),
-        OsString::from("-o"),
-        OsString::from("KbdInteractiveAuthentication=no"),
-        OsString::from("-o"),
-        OsString::from("IdentitiesOnly=yes"),
-        OsString::from("-o"),
-        OsString::from("StrictHostKeyChecking=yes"),
-        OsString::from("-o"),
-        OsString::from(format!("UserKnownHostsFile={}", known_hosts.display())),
-        OsString::from("-o"),
-        OsString::from("ConnectTimeout=10"),
-        OsString::from("-o"),
-        OsString::from("ControlMaster=auto"),
-        OsString::from("-o"),
-        OsString::from(format!("ControlPath={}", ssh_control_path().display())),
-        OsString::from("-o"),
-        OsString::from("ControlPersist=120"),
-        OsString::from("-o"),
-        OsString::from("ServerAliveInterval=15"),
-        OsString::from("-o"),
-        OsString::from("ServerAliveCountMax=3"),
-        OsString::from("-i"),
-        identity.as_os_str().to_owned(),
-        OsString::from("-P"),
-        OsString::from(target.port.to_string()),
-        local.as_os_str().to_owned(),
-        OsString::from(format!("{}@{}:{}", target.user, target.host, remote_path)),
-    ]
+) -> Result<Vec<OsString>, AppError> {
+    let mut args = connection_args("scp", target, identity, known_hosts).await?;
+    args.push(local.as_os_str().to_owned());
+    args.push(format!("{}@{}:{}", target.user, target.host, remote_path).into());
+    Ok(args)
 }
 
 pub struct SshExecutor;
@@ -510,7 +530,8 @@ impl SshExecutor {
             identity.path(),
             known_hosts.path(),
             &shell_command.iter().map(OsString::from).collect::<Vec<_>>(),
-        );
+        )
+        .await?;
         let destination = argv.len() - 3;
         argv.insert(destination, "-tt".into());
         Ok((argv, identity, known_hosts))
@@ -534,11 +555,7 @@ impl SshExecutor {
             .collect())
     }
 
-    pub async fn generate_key(
-        target: &SshTarget,
-        kind: SshKeyType,
-    ) -> Result<GeneratedKey, AppError> {
-        let algorithm = kind.algorithm();
+    async fn client_config(target: &SshTarget) -> Result<String, AppError> {
         // -G evaluates the destination's client policy without opening a connection.
         let config = Command::new("ssh")
             .args(["-G", "-p", &target.port.to_string(), "--"])
@@ -551,7 +568,40 @@ impl SshExecutor {
                 "Could not read the OpenSSH client configuration".into(),
             ));
         }
-        if !allows_key(&String::from_utf8_lossy(&config.stdout), algorithm) {
+        Ok(String::from_utf8_lossy(&config.stdout).into_owned())
+    }
+
+    pub async fn generate_keys(
+        target: &SshTarget,
+        requested: Option<SshKeyType>,
+    ) -> Result<Vec<GeneratedKey>, AppError> {
+        use SshKeyType::*;
+        let config = Self::client_config(target).await?;
+        if let Some(kind) = requested {
+            return Ok(vec![Self::generate_key(&config, kind).await?]);
+        }
+        let mut keys = Vec::new();
+        for kind in [Mldsa44Ed25519, Mldsa87P384, Ed25519, Ecdsa] {
+            if !allows_key(&config, kind.algorithm()) {
+                continue;
+            }
+            match Self::generate_key(&config, kind).await {
+                Ok(key) => keys.push(key),
+                Err(AppError::ValidationError(message)) => warn!("{message}"),
+                Err(error) => return Err(error),
+            }
+        }
+        if keys.is_empty() {
+            return Err(AppError::ValidationError(
+                "OpenSSH could not generate any compatible management key".into(),
+            ));
+        }
+        Ok(keys)
+    }
+
+    async fn generate_key(config: &str, kind: SshKeyType) -> Result<GeneratedKey, AppError> {
+        let algorithm = kind.algorithm();
+        if !allows_key(config, algorithm) {
             return Err(AppError::ValidationError(format!(
                 "Litepod's OpenSSH client does not allow {algorithm} for this server. Choose another key type or check PubkeyAcceptedAlgorithms."
             )));
@@ -629,13 +679,62 @@ impl SshExecutor {
         Ok(public_key)
     }
 
-    /// Discover an ED25519 host key without opening an SSH session. The caller must show this
+    pub async fn public_keys(server: &super::repository::ServerRecord) -> Result<String, AppError> {
+        let mut keys = Vec::new();
+        for encrypted in server.management_keys()? {
+            let key = Self::public_key_from_encrypted(encrypted).await?;
+            if key.contains(['\n', '\r', '\'']) {
+                return Err(AppError::ValidationError("Invalid SSH public key".into()));
+            }
+            keys.push(key);
+        }
+        Ok(keys.join("\n"))
+    }
+
+    pub async fn select_key<'a>(
+        server: &'a super::repository::ServerRecord,
+        target: &SshTarget,
+        pinned: &HostFingerprint,
+    ) -> Result<&'a str, AppError> {
+        for key in server.management_keys()? {
+            if server.ssh_fallback_keys.is_empty() {
+                return Ok(key);
+            }
+            let run = Self::run_fresh_login(
+                target,
+                key,
+                &pinned.value,
+                Some(pinned.known_hosts_line()),
+                &["true".into()],
+                Duration::from_secs(20),
+            )
+            .await?;
+            if run.exit_code == 0 {
+                return Ok(key);
+            }
+            // Some SSH implementations close the connection on an unknown key format.
+            let rejected = run.stderr.contains("Permission denied")
+                || run.stderr.contains("no mutual signature")
+                || (run.offered_key && run.stderr.contains("Connection closed by"));
+            if run.exit_code != 255 || !rejected {
+                return Err(AppError::ValidationError(format!(
+                    "SSH login failed: {}",
+                    clamp_tail(&run.stderr, 500)
+                )));
+            }
+        }
+        Err(AppError::ValidationError(
+            "No management key was accepted. Check the SSH user and authorized_keys.".into(),
+        ))
+    }
+
+    /// Discover a preferred Ed25519 or fallback ECDSA host key without opening an SSH session. The caller must show this
     /// fingerprint to a sysadmin and require an explicit confirmation before storing it.
     pub async fn discover_host_key(target: &SshTarget) -> Result<HostFingerprint, AppError> {
         let scan = tokio::time::timeout(
             Duration::from_secs(15),
             Command::new("ssh-keyscan")
-                .args(["-T", "10", "-t", "ed25519", "-p"])
+                .args(["-T", "10", "-t", "ed25519,ecdsa", "-p"])
                 .arg(target.port.to_string())
                 .arg(&target.host)
                 .output(),
@@ -649,9 +748,10 @@ impl SshExecutor {
         let known_hosts_line = String::from_utf8(scan.stdout)
             .map_err(|_| AppError::ValidationError("SSH host-key scan returned invalid text".into()))?
             .lines()
-            .find(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .min_by_key(|line| line.split_whitespace().nth(1) != Some("ssh-ed25519"))
             .map(str::to_owned)
-            .ok_or_else(|| AppError::ValidationError("No ED25519 SSH host key was found; make sure the server is directly reachable and SSH is running".into()))?;
+            .ok_or_else(|| AppError::ValidationError("No Ed25519 or ECDSA SSH host key was found; make sure the server is directly reachable and SSH is running".into()))?;
         let key_file = SecretFile::write(&known_hosts_line)?;
         let output = Command::new("ssh-keygen")
             .args(["-lf"])
@@ -663,7 +763,7 @@ impl SshExecutor {
             })?;
         if !output.status.success() {
             return Err(AppError::ValidationError(
-                "The SSH host returned an invalid ED25519 host key".into(),
+                "The SSH host returned an invalid host key".into(),
             ));
         }
         let description = String::from_utf8_lossy(&output.stdout);
@@ -791,8 +891,16 @@ impl SshExecutor {
         let identity = Self::decrypt_key(encrypted_private_key)?;
         let known_hosts =
             Self::trusted_known_hosts(target, expected_fingerprint, known_hosts_line).await?;
-        let mut argv = build_ssh_argv(target, identity.path(), known_hosts.path(), command);
+        let mut argv = build_ssh_argv(target, identity.path(), known_hosts.path(), command).await?;
+        let mut debug_log = None;
         if fresh_login {
+            // Keep local negotiation diagnostics separate from the remote command's stderr.
+            let log = SecretFile::write("")?;
+            argv.splice(
+                1..1,
+                ["-v".into(), "-E".into(), log.path().as_os_str().to_owned()],
+            );
+            debug_log = Some(log);
             // A multiplexed master opened before the change would succeed even if sshd now
             // refuses logins. ControlPath=none must precede build_ssh_argv's own (first wins).
             argv.splice(
@@ -802,6 +910,8 @@ impl SshExecutor {
                     "ControlPath=none",
                     "-o",
                     "PreferredAuthentications=publickey",
+                    "-o",
+                    "IdentityAgent=none",
                 ]
                 .map(OsString::from),
             );
@@ -820,9 +930,42 @@ impl SshExecutor {
         .await
         .map_err(|_| AppError::ValidationError("SSH command timed out".into()))?
         .map_err(|error| AppError::InternalError(format!("Could not start SSH: {error}")))?;
+        let mut stderr = redact(&String::from_utf8_lossy(&output.stderr));
+        let mut kex = None;
+        let mut offered_key = false;
+        if let Some(log) = debug_log {
+            let diagnostics = std::fs::read_to_string(log.path())
+                .map_err(|e| AppError::InternalError(e.to_string()))?;
+            // IdentityFile directives in a user's config are additive even with IdentitiesOnly.
+            let offered = diagnostics
+                .lines()
+                .rev()
+                .find_map(|line| line.strip_prefix("debug1: Offering public key: "));
+            offered_key = offered
+                .is_some_and(|value| value.starts_with(identity.path().to_string_lossy().as_ref()));
+            if output.status.success() && offered.is_some() && !offered_key {
+                return Err(AppError::ValidationError(
+                    "SSH used a different identity than the server management key".into(),
+                ));
+            }
+            kex = diagnostics
+                .lines()
+                .find_map(|line| line.strip_prefix("debug1: kex: algorithm: "))
+                .map(str::to_owned);
+            if !output.status.success() {
+                let errors = diagnostics
+                    .lines()
+                    .filter(|l| !l.starts_with("debug1:"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                stderr.push_str(&redact(&errors));
+            }
+        }
         Ok(SshRun {
+            kex,
+            offered_key,
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: redact(&String::from_utf8_lossy(&output.stderr)),
+            stderr,
             // A remote command killed by a signal reports no code; -1 keeps that distinct
             // from success without inventing an exit status the remote never produced.
             exit_code: output.status.code().unwrap_or(-1),
@@ -845,7 +988,7 @@ impl SshExecutor {
         let identity = Self::decrypt_key(encrypted_private_key)?;
         let known_hosts =
             Self::trusted_known_hosts(target, expected_fingerprint, known_hosts_line).await?;
-        let argv = build_ssh_argv(target, identity.path(), known_hosts.path(), command);
+        let argv = build_ssh_argv(target, identity.path(), known_hosts.path(), command).await?;
         let output = tokio::time::timeout(
             budget,
             Command::new(&argv[0])
@@ -907,7 +1050,7 @@ impl SshExecutor {
         let identity = Self::decrypt_key(encrypted_private_key)?;
         let known_hosts =
             Self::trusted_known_hosts(target, expected_fingerprint, known_hosts_line).await?;
-        let argv = build_ssh_argv(target, identity.path(), known_hosts.path(), command);
+        let argv = build_ssh_argv(target, identity.path(), known_hosts.path(), command).await?;
         let child = Command::new(&argv[0])
             .args(&argv[1..])
             .stdin(stdin_mode(with_stdin))
@@ -947,7 +1090,7 @@ impl SshExecutor {
         let identity = Self::decrypt_key(encrypted_private_key)?;
         let known_hosts =
             Self::trusted_known_hosts(target, expected_fingerprint, known_hosts_line).await?;
-        let mut argv = build_ssh_argv(target, identity.path(), known_hosts.path(), &[]);
+        let mut argv = build_ssh_argv(target, identity.path(), known_hosts.path(), &[]).await?;
         // ControlPath=none opts this connection out of the shared-master
         // default from build_ssh_argv: this child must own the forward for
         // its whole life (we track it and kill_on_drop it). ControlMaster=no
@@ -1069,7 +1212,11 @@ impl SshExecutor {
                     return Err(error);
                 }
             };
-        let mut argv = build_ssh_argv(target, identity.path(), known_hosts.path(), &[]);
+        let mut argv = build_ssh_argv(target, identity.path(), known_hosts.path(), &[])
+            .await
+            .inspect_err(|_| {
+                let _ = std::fs::remove_dir(&socket_dir);
+            })?;
         // ControlPath=none: see start_local_forward for why this tunnel
         // can't share the multiplexed master (ControlMaster=no alone does
         // NOT disable sharing — it's the attach-to-existing-master value).
@@ -1167,7 +1314,8 @@ impl SshExecutor {
             known_hosts.path(),
             local,
             remote_path,
-        );
+        )
+        .await?;
         let output = tokio::time::timeout(
             Duration::from_secs(120),
             Command::new(&argv[0])
@@ -1267,6 +1415,188 @@ mod tests {
     }
 
     #[test]
+    fn strict_kex_keeps_only_enabled_hybrids() {
+        let config = "kexalgorithms curve25519-sha256,mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com";
+        assert_eq!(
+            super::required_kex(config).unwrap(),
+            "KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com"
+        );
+        assert!(super::required_kex("kexalgorithms curve25519-sha256,mlkem-unknown").is_err());
+        assert!(super::required_kex("").is_err());
+    }
+
+    #[tokio::test]
+    async fn auto_enrollment_keeps_only_the_accepted_identity() {
+        use crate::servers::{
+            model::{IngressMode, PodmanMode},
+            repository,
+        };
+        use russh::{
+            keys::{Algorithm, PrivateKey},
+            server::{self, Auth, Session, VerifiedPublicKey},
+        };
+        use std::{sync::Arc, time::Duration};
+
+        struct EcdsaOnly;
+        impl server::Handler for EcdsaOnly {
+            type Error = russh::Error;
+            async fn auth_publickey(
+                &mut self,
+                _: &str,
+                key: VerifiedPublicKey<'_>,
+            ) -> Result<Auth, Self::Error> {
+                Ok(
+                    if matches!(key.public_key.algorithm(), Algorithm::Ecdsa { .. }) {
+                        Auth::Accept
+                    } else {
+                        Auth::reject()
+                    },
+                )
+            }
+            async fn channel_open_session(
+                &mut self,
+                _: russh::Channel<server::Msg>,
+                reply: server::ChannelOpenHandle,
+                _: &mut Session,
+            ) -> Result<(), Self::Error> {
+                reply.accept().await;
+                Ok(())
+            }
+            async fn exec_request(
+                &mut self,
+                id: russh::ChannelId,
+                _: &[u8],
+                session: &mut Session,
+            ) -> Result<(), Self::Error> {
+                session.channel_success(id)?;
+                session.exit_status_request(id, 0)?;
+                session.eof(id)?;
+                session.close(id)
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let mut target =
+            SshTarget::parse("127.0.0.1", listener.local_addr().unwrap().port(), "test").unwrap();
+        let config = Arc::new(server::Config {
+            keys: vec![
+                PrivateKey::random(
+                    &mut rand::rng(),
+                    Algorithm::Ecdsa {
+                        curve: russh::keys::EcdsaCurve::NistP256,
+                    },
+                )
+                .unwrap(),
+            ],
+            auth_rejection_time: Duration::ZERO,
+            ..Default::default()
+        });
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let classical_only = Arc::new(AtomicBool::new(false));
+        let classical = classical_only.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let config = if classical.load(Ordering::Relaxed) {
+                    let mut old = server::Config {
+                        keys: config.keys.clone(),
+                        ..Default::default()
+                    };
+                    old.preferred.kex = std::borrow::Cow::Owned(vec![russh::kex::CURVE25519]);
+                    Arc::new(old)
+                } else {
+                    config.clone()
+                };
+                tokio::spawn(async move {
+                    if let Ok(session) = server::run_stream(config, socket, EcdsaOnly).await {
+                        let _ = session.await;
+                    }
+                });
+            }
+        });
+        let (state, path) = crate::testing::test_state().await;
+        let keys = SshExecutor::generate_keys(&target, None).await.unwrap();
+        let fallback: Vec<_> = keys
+            .iter()
+            .skip(1)
+            .map(|k| k.private_key_encrypted.clone())
+            .collect();
+        let policy = SshExecutor::client_config(&target).await.unwrap();
+        target.require_pq_kex =
+            super::required_kex(&policy).is_ok_and(|s| s.contains("mlkem768x25519-sha256"));
+        let pending = repository::insert_pending(
+            &state,
+            "test-ssh",
+            "organization-a",
+            "test",
+            &target,
+            &fallback,
+            &keys[0].private_key_encrypted,
+            IngressMode::PrivateOnly,
+            PodmanMode::Rootless,
+            None,
+            "deploy",
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(pending.require_pq_kex, target.require_pq_kex);
+        let public = SshExecutor::public_keys(&pending).await.unwrap();
+        assert!(public.find("ssh-ed25519 ").unwrap() < public.find("ecdsa-sha2-").unwrap());
+        let pinned = SshExecutor::discover_host_key(&target).await.unwrap();
+        let selected = SshExecutor::select_key(&pending, &target, &pinned)
+            .await
+            .unwrap();
+        assert_eq!(selected, fallback.last().unwrap());
+        let server = repository::confirm_host_key(
+            &state,
+            &pending.id,
+            &pinned.value,
+            pinned.known_hosts_line(),
+            selected,
+        )
+        .await
+        .unwrap();
+        assert!(server.ssh_fallback_keys.is_empty());
+        assert_eq!(
+            SshExecutor::public_keys(&server).await.unwrap(),
+            public.lines().last().unwrap()
+        );
+        let login = SshExecutor::run_fresh_login(
+            &target,
+            selected,
+            &pinned.value,
+            Some(pinned.known_hosts_line()),
+            &["true".into()],
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        assert_eq!(login.exit_code, 0, "{}", login.stderr);
+        let kex = login.kex.unwrap();
+        if target.require_pq_kex {
+            assert_eq!(kex, "mlkem768x25519-sha256");
+            classical_only.store(true, Ordering::Relaxed);
+            let denied = SshExecutor::run_fresh_login(
+                &target,
+                selected,
+                &pinned.value,
+                Some(pinned.known_hosts_line()),
+                &["true".into()],
+                Duration::from_secs(10),
+            )
+            .await
+            .unwrap();
+            assert_eq!(denied.exit_code, 255);
+            assert!(!denied.offered_key);
+        }
+        task.abort();
+        drop(state);
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[test]
     fn key_policy_requires_an_exact_enabled_algorithm() {
         let policy = "pubkeyacceptedalgorithms ssh-ed25519,ssh-mldsa44-ed25519@openssh.com,ssh-mldsa87-p384-cert";
         assert!(super::allows_key(policy, "ssh-ed25519"));
@@ -1285,9 +1615,12 @@ mod tests {
         assert!(types.contains(&SshKeyType::Ed25519));
         assert!(types.contains(&SshKeyType::Ecdsa));
         for kind in types {
-            let generated = SshExecutor::generate_key(&target, kind)
-                .await
-                .expect("ssh-keygen must be installed");
+            let generated = SshExecutor::generate_key(
+                &SshExecutor::client_config(&target).await.unwrap(),
+                kind,
+            )
+            .await
+            .expect("ssh-keygen must be installed");
             let derived = SshExecutor::public_key_from_encrypted(&generated.private_key_encrypted)
                 .await
                 .unwrap();
@@ -1304,14 +1637,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn argv_is_key_only_and_strict() {
+    #[tokio::test]
+    async fn argv_is_key_only_and_strict() {
         let args = build_ssh_argv(
             &SshTarget::parse("ops.example.com", 22, "litepod").unwrap(),
             Path::new("/tmp/key"),
             Path::new("/tmp/known-hosts"),
             &[OsString::from("podman"), OsString::from("info")],
-        );
+        )
+        .await
+        .unwrap();
         assert_eq!(args[0], "ssh");
         assert!(args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"));
         assert!(args.iter().any(|arg| arg == "PasswordAuthentication=no"));
@@ -1395,8 +1730,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ssh_argv_quotes_each_remote_command_element() {
+    #[tokio::test]
+    async fn ssh_argv_quotes_each_remote_command_element() {
         let args = build_ssh_argv(
             &SshTarget::parse("ops.example.com", 22, "litepod").unwrap(),
             Path::new("/tmp/key"),
@@ -1408,7 +1743,9 @@ mod tests {
                 OsString::from("-c"),
                 OsString::from("echo \"Hello World\""),
             ],
-        );
+        )
+        .await
+        .unwrap();
         // ssh's own flags stay unquoted; only the remote command is quoted.
         assert!(args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"));
         let command = args
@@ -1473,15 +1810,17 @@ mod tests {
         assert!(!redact("before\n-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n-----END OPENSSH PRIVATE KEY-----\nafter").contains("secret"));
     }
 
-    #[test]
-    fn scp_is_key_only_and_strict() {
+    #[tokio::test]
+    async fn scp_is_key_only_and_strict() {
         let args = build_scp_argv(
             &SshTarget::parse("ops.example.com", 2222, "litepod").unwrap(),
             Path::new("/tmp/key"),
             Path::new("/tmp/known-hosts"),
             Path::new("/tmp/source"),
             ".local/share/litepod/apps/a/compose.yml",
-        );
+        )
+        .await
+        .unwrap();
         assert_eq!(args[0], "scp");
         assert!(args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"));
         assert!(args.iter().any(|arg| arg == "ControlMaster=auto"));

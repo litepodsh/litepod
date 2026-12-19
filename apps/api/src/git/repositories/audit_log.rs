@@ -179,6 +179,7 @@ fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> AuditLogDto {
         created_at: row.try_get(16).unwrap(),
         mcp_client: None,
         mcp_agent: None,
+        from_cli: request_context::is_litepod_cli(row.get::<Option<&str>, _>(12)),
     };
     entry.mcp_client = mcp_client(&entry);
     entry.mcp_agent = entry
