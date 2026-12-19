@@ -1,19 +1,9 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { cn } from '#lib/utils.js';
-	import { i18n } from '#lib/i18n/index.svelte.js';
+	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
-	/**
-	 * A Grafana-style time series panel: gridlines, axis labels, one or more lines
-	 * with a soft area fill, a hover crosshair and an optional Last/Min/Max legend.
-	 * Plain SVG; text stays HTML so it never stretches with the plot.
-	 */
-	type Series = {
-		label: string;
-		/** Text colour class, e.g. `text-primary`; the line uses currentColor. */
-		color: string;
-		values: (number | null)[];
-	};
-
+	type Series = { label: string; color: string; values: (number | null)[]; dashed?: boolean };
 	let {
 		title,
 		ts,
@@ -21,214 +11,258 @@
 		format,
 		legend = false,
 		max,
-		labels,
 		class: className,
+		summary,
+		detail,
+		hover = $bindable(null),
+		onzoom,
 	}: {
 		title: string;
-		/** Bucket starts, epoch ms; same length as every series. */
 		ts: number[];
 		series: Series[];
 		format: (value: number) => string;
-		/** Last / Min / Max table beside the plot (stacks under it on phones). */
 		legend?: boolean;
-		/** Fixed top of the y axis (100 for percentages). */
 		max?: number;
-		/** `{ last, min, max }` column headings. */
-		labels: { name: string; last: string; min: string; max: string };
 		class?: string;
+		summary?: Snippet;
+		detail?: Snippet<[number]>;
+		hover?: number | null;
+		onzoom?: (first: number, last: number) => void;
 	} = $props();
 
-	const uid = $props.id();
-	const W = 1000;
-	const H = 300;
-
+	const W = 1000,
+		H = 300;
 	function nice(value: number) {
 		if (value <= 0) return 1;
 		const magnitude = 10 ** Math.floor(Math.log10(value));
-		const step = [1, 2, 2.5, 5, 10].find((s) => s * magnitude >= value) ?? 10;
-		return step * magnitude;
+		return (
+			([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => s * magnitude >= value) ?? 10) * magnitude
+		);
 	}
-
 	let top = $derived(
 		max ?? nice(Math.max(0, ...series.flatMap((s) => s.values.filter((v) => v !== null)))),
 	);
 	let n = $derived(ts.length);
-	const x = (i: number) => (n <= 1 ? 0 : (i / (n - 1)) * W);
+	const x = (i: number) => (n <= 1 ? W / 2 : (i / (n - 1)) * W);
 	const y = (v: number) => H - (Math.min(v, top) / top) * H;
 
+	// Keep gaps between samples. A round line cap makes a lone observation visible.
 	function path(values: (number | null)[], area: boolean) {
 		let d = '';
-		let start = -1;
-		let last = -1;
+		let start = 0;
 		values.forEach((v, i) => {
 			if (v === null) return;
-			d += `${start < 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
-			if (start < 0) start = i;
-			last = i;
+			const point = `${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+			if (values[i - 1] == null) {
+				start = i;
+				d += 'M' + point;
+			} else d += 'L' + point;
+			if (values[i + 1] == null) {
+				if (area) d += `L${x(i)},${H}L${x(start)},${H}Z`;
+				else if (i === start) d += 'h0';
+			}
 		});
-		if (!area || start < 0) return d;
-		return `${d}L${x(last).toFixed(1)},${H}L${x(start).toFixed(1)},${H}Z`;
+		return d;
 	}
-
-	let ticks = $derived([1, 0.75, 0.5, 0.25, 0].map((f) => top * f));
-	let xTicks = $derived(n < 2 ? [] : [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => Math.round(f * (n - 1))));
+	let ticks = $derived(
+		[1, 0.75, 0.5, 0.25, 0]
+			.map((f) => top * f)
+			.filter((v, i, all) => !all.slice(i + 1).some((w) => format(v) === format(w))),
+	);
+	let xTicks = $derived(
+		n < 2
+			? []
+			: Array.from({ length: Math.min(n, 5) }, (_, i) =>
+					Math.round((i * (n - 1)) / Math.min(n - 1, 4)),
+				),
+	);
 	let spanMs = $derived(n > 1 ? ts[n - 1] - ts[0] : 0);
-	function timeLabel(ms: number) {
-		const options: Intl.DateTimeFormatOptions =
-			spanMs > 2 * 86_400_000
-				? { month: 'short', day: 'numeric' }
-				: { hour: '2-digit', minute: '2-digit' };
-		return new Date(ms).toLocaleString(i18n.locale, options);
+	function timeLabel(ms: number, full = false) {
+		return new Date(ms).toLocaleString(i18n.locale, {
+			...(full || spanMs > 2 * 86400000 ? { month: 'short', day: 'numeric' } : {}),
+			...(full || spanMs <= 2 * 86400000
+				? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+				: {}),
+		});
 	}
-
 	function stats(values: (number | null)[]) {
-		const known = values.filter((v): v is number => v !== null);
-		return {
-			last: known.at(-1) ?? null,
-			min: known.length ? Math.min(...known) : null,
-			max: known.length ? Math.max(...known) : null,
-		};
+		const known = values.filter((v) => v !== null);
+		return known.length
+			? [known.at(-1)!, Math.min(...known), Math.max(...known)]
+			: [null, null, null];
 	}
 
-	let hover = $state<number | null>(null);
-	function onmove(event: PointerEvent) {
+	let drag = $state<number | null>(null);
+	function track(event: PointerEvent) {
 		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
 		const f = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
-		hover = n > 1 ? Math.round(f * (n - 1)) : null;
+		hover = n ? Math.round(f * (n - 1)) : null;
+	}
+	function start(event: PointerEvent) {
+		if (event.button !== 0 || !event.isPrimary) return;
+		track(event);
+		if (!onzoom) return;
+		drag = hover;
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+	}
+	function finish(event: PointerEvent) {
+		if (drag === null || !event.isPrimary) return;
+		track(event);
+		if (hover !== null && hover !== drag) onzoom?.(Math.min(drag, hover), Math.max(drag, hover));
+		drag = null;
 	}
 </script>
 
-<section class={cn('panel flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3', className)}>
-	<h3 class="text-[13px] font-medium">{title}</h3>
-	<div class={cn('flex min-w-0 gap-4', legend && 'max-md:flex-col')}>
-		<div class="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] gap-x-2">
-			<div
-				class="flex h-44 flex-col justify-between text-right text-[10.5px] text-muted-foreground tabular-nums">
-				{#each ticks as tick, index (index)}
-					<span class="-my-1.5">{format(tick)}</span>
-				{/each}
-			</div>
-			<div
-				class="relative h-44 min-w-0"
+<section class={cn('panel flex min-w-0 flex-col rounded-xl border bg-card p-4', className)}>
+	<header class="mb-5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+		<h3 class="text-sm font-semibold">{title}</h3>
+		{@render summary?.()}
+	</header>
+	<div
+		class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-xs text-muted-foreground tabular-nums">
+		<div class="relative text-right" class:w-16={!!onzoom} class:compact={!!onzoom}>
+			{#each ticks as tick}
+				<span
+					class="absolute right-0 -translate-y-1/2 whitespace-nowrap"
+					style:top="{(y(tick) / H) * 100}%">{format(tick)}</span>
+				<span class="invisible block whitespace-nowrap" aria-hidden="true">{format(tick)}</span>
+			{/each}
+		</div>
+		<!-- svelte-ignore a11y_no_static_element_interactions (zoom also available through date controls) -->
+		<div
+			class="plot relative h-40 min-w-0 cursor-crosshair touch-pan-y select-none"
+			class:compact={!!onzoom}
+			onpointermove={track}
+			onpointerdown={start}
+			onpointerup={finish}
+			onpointercancel={() => {
+				drag = null;
+				hover = null;
+			}}
+			onpointerleave={() => {
+				if (drag === null) hover = null;
+			}}>
+			<svg
+				viewBox="0 0 {W} {H}"
 				role="img"
 				aria-label={title}
-				onpointermove={onmove}
-				onpointerleave={() => (hover = null)}>
-				<svg
-					viewBox="0 0 {W} {H}"
-					preserveAspectRatio="none"
-					class="absolute inset-0 size-full overflow-visible">
-					{#each ticks as tick, index (index)}
-						<line
-							x1="0"
-							x2={W}
-							y1={y(tick)}
-							y2={y(tick)}
-							class="stroke-border"
+				preserveAspectRatio="none"
+				class="absolute inset-0 size-full overflow-visible">
+				{#each ticks as tick}
+					<line
+						x1="0"
+						x2={W}
+						y1={y(tick)}
+						y2={y(tick)}
+						class="stroke-border"
+						stroke-dasharray={tick ? '3 4' : undefined}
+						vector-effect="non-scaling-stroke" />
+				{/each}
+				{#each series as s, index (s.label)}
+					<g class={s.color}>
+						{#if index === 0}
+							<path d={path(s.values, true)} fill="currentColor" fill-opacity=".09" />
+						{/if}
+						<path
+							d={path(s.values, false)}
+							fill="none"
+							stroke="currentColor"
+							stroke-width={s.dashed ? 1.2 : 2}
+							stroke-dasharray={s.dashed ? '5 4' : undefined}
+							stroke-linejoin="round"
+							stroke-linecap="round"
 							vector-effect="non-scaling-stroke" />
-					{/each}
-					{#each xTicks as index (index)}
-						<line
-							x1={x(index)}
-							x2={x(index)}
-							y1="0"
-							y2={H}
-							class="stroke-border"
-							stroke-dasharray="2 4"
-							vector-effect="non-scaling-stroke" />
-					{/each}
-					{#each series as s, index (s.label)}
-						<g class={s.color}>
-							<defs>
-								<linearGradient id="{uid}-{index}" x1="0" x2="0" y1="0" y2="1">
-									<stop offset="0" stop-color="currentColor" stop-opacity="0.32" />
-									<stop offset="1" stop-color="currentColor" stop-opacity="0.02" />
-								</linearGradient>
-							</defs>
-							<path d={path(s.values, true)} fill="url(#{uid}-{index})" />
-							<path
-								d={path(s.values, false)}
-								fill="none"
-								stroke="currentColor"
-								stroke-width="1.75"
-								stroke-linejoin="round"
-								vector-effect="non-scaling-stroke" />
-						</g>
-					{/each}
-					{#if hover !== null}
-						<line
-							x1={x(hover)}
-							x2={x(hover)}
-							y1="0"
-							y2={H}
-							class="stroke-muted-foreground"
-							vector-effect="non-scaling-stroke" />
-					{/if}
-				</svg>
+					</g>
+				{/each}
 				{#if hover !== null}
-					<div
-						class="pointer-events-none absolute top-1 z-10 rounded-lg border bg-popover px-2.5 py-1.5 text-[11.5px] shadow-md"
-						style={hover > n / 2
-							? `right: ${100 - (hover / (n - 1)) * 100 + 2}%`
-							: `left: ${(hover / (n - 1)) * 100 + 2}%`}>
-						<p class="mb-1 text-muted-foreground">{timeLabel(ts[hover])}</p>
+					{#if drag !== null}
+						<rect
+							x={x(Math.min(drag, hover))}
+							width={Math.abs(x(hover) - x(drag))}
+							height={H}
+							class="fill-primary/15" />
+					{/if}
+					<line
+						x1={x(hover)}
+						x2={x(hover)}
+						y1="0"
+						y2={H}
+						class="stroke-foreground"
+						vector-effect="non-scaling-stroke" />
+				{/if}
+			</svg>
+			{#if hover !== null && hover < n && !onzoom}
+				<div
+					role="tooltip"
+					class="pointer-events-none absolute top-1 z-10 w-max max-w-full rounded-lg border bg-popover px-3 py-2 text-popover-foreground shadow-md"
+					style:left={hover < n / 2
+						? `min(${(x(hover) / W) * 100}% + .5rem, 100% - min(100%, 13rem))`
+						: undefined}
+					style:right={hover >= n / 2
+						? `min(${100 - (x(hover) / W) * 100}% + .5rem, 100% - min(100%, 13rem))`
+						: undefined}
+					style:width="min(100%,13rem)">
+					{#if detail}
+						{@render detail(hover)}
+					{:else}
+						<p class="mb-1 text-muted-foreground">{timeLabel(ts[hover], true)}</p>
 						{#each series as s (s.label)}
 							{@const v = s.values[hover]}
-							<p class="flex items-center gap-2 whitespace-nowrap">
+							<p class="flex items-center gap-2">
 								<i class="h-0.5 w-3 rounded-full bg-current {s.color}"></i>
-								<span class="text-muted-foreground">{s.label}</span>
-								<b class="ml-auto font-medium tabular-nums">{v === null ? '-' : format(v)}</b>
+								<span>{s.label}</span><b class="ml-auto font-medium"
+									>{v === null ? '—' : format(v)}</b>
 							</p>
 						{/each}
-					</div>
-				{/if}
-			</div>
-			<span></span>
-			<div class="relative mt-1 h-4 text-[10.5px] text-muted-foreground">
-				{#each xTicks as index, position (index)}
-					<!-- Every other label on narrow panels so times never overlap. -->
-					<span
-						class={cn(
-							'absolute -translate-x-1/2 whitespace-nowrap',
-							position % 2 === 1 && 'narrow-hide',
-						)}
-						style="left: {(index / (n - 1)) * 100}%">{timeLabel(ts[index])}</span>
-				{/each}
-			</div>
+					{/if}
+				</div>
+			{/if}
 		</div>
-		{#if legend}
-			<table class="h-fit shrink-0 text-[11.5px] tabular-nums md:w-64">
-				<thead>
-					<tr class="text-primary">
-						<th class="pb-1 text-left font-medium">{labels.name}</th>
-						<th class="pb-1 text-right font-medium">{labels.last}</th>
-						<th class="pb-1 text-right font-medium">{labels.min}</th>
-						<th class="pb-1 text-right font-medium">{labels.max}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each series as s (s.label)}
-						{@const st = stats(s.values)}
-						<tr class="border-t">
-							<td class="py-1 pr-2">
-								<span class="flex items-center gap-1.5 whitespace-nowrap">
-									<i class="h-1 w-3 rounded-full bg-current {s.color}"></i>{s.label}
-								</span>
-							</td>
-							<td class="py-1 pl-2 text-right">{st.last === null ? '-' : format(st.last)}</td>
-							<td class="py-1 pl-2 text-right">{st.min === null ? '-' : format(st.min)}</td>
-							<td class="py-1 pl-2 text-right">{st.max === null ? '-' : format(st.max)}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		{/if}
+		<div class="col-start-2 mt-2 flex justify-between whitespace-nowrap text-[11px]">
+			{#each xTicks as index, position}
+				<span
+					class:narrow-hide={xTicks.length > 3 &&
+						position % 2 === 1 &&
+						position !== xTicks.length - 1}>{timeLabel(ts[index])}</span>
+			{/each}
+		</div>
 	</div>
+	{#if legend}
+		<table class="mt-3 w-full text-xs tabular-nums">
+			<thead>
+				<tr class="text-muted-foreground">
+					<th class="pb-1 text-left font-medium">{t('analytics.dashboard.name')}</th>
+					<th class="pb-1 text-right font-medium">{t('analytics.dashboard.last')}</th>
+					<th class="pb-1 text-right font-medium">{t('analytics.dashboard.min')}</th>
+					<th class="pb-1 text-right font-medium">{t('analytics.dashboard.max')}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each series as s (s.label)}
+					<tr class="border-t">
+						<td class="py-1.5 pr-2"
+							><span class="flex items-center gap-1.5"
+								><i class="h-0.5 w-3 bg-current {s.color}"></i>{s.label}</span
+							></td>
+						{#each stats(s.values) as v}
+							<td class="py-1 pl-1 text-right">{v === null ? '—' : format(v)}</td>
+						{/each}
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	{/if}
 </section>
 
 <style>
 	.panel {
 		container-type: inline-size;
+	}
+	.traffic .plot {
+		height: 13rem;
+	}
+	.compact {
+		height: 7.5rem;
 	}
 	@container (max-width: 440px) {
 		.narrow-hide {

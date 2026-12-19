@@ -353,6 +353,8 @@ pub async fn confirm(
         UPDATE_APPLICATION => apply_update_application(state, &stored).await,
         SET_SOURCE => apply_source(state, &stored).await,
         LINK_DATABASE => apply_link_database(state, &stored).await,
+        SET_BUILD_SERVER => apply_build_server(state, &stored).await,
+        MOVE_APPLICATION => apply_move_application(state, actor, &stored).await,
         CREATE_APPLICATION => apply_create_application(state, &stored).await,
         CREATE_PROJECT => apply_create_project(state, &stored).await,
         UPDATE_PROJECT => apply_update_project(state, &stored).await,

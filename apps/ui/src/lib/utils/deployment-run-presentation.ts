@@ -1,15 +1,19 @@
+import { t } from '#lib/i18n/index.svelte.js';
 import type { DeploymentRunActorDto } from '#lib/clients/project-client.js';
+
+export const isActiveDeployment = (status: string) =>
+	['queued', 'building', 'deploying', 'cancel_requested'].includes(status);
 
 export function deploymentActionLabel(triggeredBy: string | null): string {
 	switch (triggeredBy) {
 		case 'manual_start':
-			return 'Start';
+			return t('projects.environment.start');
 		case 'manual_stop':
-			return 'Stop';
+			return t('projects.environment.stop');
 		case 'manual_remove':
-			return 'Remove';
+			return t('projects.domain_form.remove');
 		default:
-			return 'Deploy';
+			return t('organizations.queue.deploy');
 	}
 }
 

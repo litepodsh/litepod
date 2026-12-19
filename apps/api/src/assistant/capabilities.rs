@@ -30,6 +30,8 @@ pub const RESOURCES: &[&str] = &[
     "compose",
     "templates",
     "template",
+    "instance_update",
+    "registries",
 ];
 
 /// The `exec` actions the assistant may propose.
@@ -59,6 +61,9 @@ pub const ACTIONS: &[&str] = &[
     "deploy_zip",
     "deploy_repository",
     "link_database",
+    "set_build_server",
+    "move_application",
+    "update_instance",
 ];
 
 pub fn resource_allowed(resource: &str) -> bool {
@@ -72,9 +77,12 @@ pub fn action_allowed(action: &str) -> bool {
 /// The `exec` actions the MCP endpoint runs on the spot instead of storing.
 ///
 /// Only there, never in the in-app chat: an MCP client asks its human before a
-/// destructive tool call, and both of these undo each other. Everything else an
-/// agent asks for over MCP is still a proposal a person confirms in Litepod.
-pub const MCP_DIRECT: &[&str] = &["start", "stop"];
+/// destructive tool call, and `start` and `stop` undo each other.
+/// `update_instance` is instance-wide, not an organization's: it has no
+/// proposal to store, only a sysadmin can run it, and it goes through the same
+/// checks as the System info button. Everything else is proposed and then
+/// confirmed by the MCP endpoint itself (`mcp_auto_confirm`).
+pub const MCP_DIRECT: &[&str] = &["start", "stop", "update_instance"];
 
 pub fn mcp_direct(action: &str) -> bool {
     MCP_DIRECT.contains(&action)
@@ -108,7 +116,7 @@ mod tests {
         }
         assert_eq!(
             MCP_DIRECT,
-            &["start", "stop"],
+            &["start", "stop", "update_instance"],
             "widening this is a security decision"
         );
         assert!(!mcp_direct("redeploy"));

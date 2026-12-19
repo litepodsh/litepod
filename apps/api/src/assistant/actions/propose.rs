@@ -1953,6 +1953,37 @@ pub async fn propose_source_app(
         deployment::domains::validate(state, host, arguments.container_port, https)?;
     }
     let existing = existing_source_target(state, target, &name).await?;
+    // `build_server` arrives as a name or id; stored resolved, like every other target.
+    let builder = match arguments.build_server_id.as_deref().map(str::trim) {
+        Some(wanted) if !wanted.is_empty() => {
+            Some(resolve_build_server(state, &target.organization_id, wanted).await?)
+        }
+        _ => None,
+    };
+    let build_delivery = arguments
+        .build_delivery
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "transfer".into());
+    let build_image_repository = arguments
+        .build_image_repository
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    if builder.is_some() {
+        if !matches!(build_delivery.as_str(), "transfer" | "registry") {
+            return Err(AppError::ValidationError(
+                "`delivery` must be `transfer` or `registry`".into(),
+            ));
+        }
+        if build_delivery == "registry" && build_image_repository.is_none() {
+            return Err(AppError::ValidationError(
+                "`registry` delivery needs `image_repository`, e.g. `ghcr.io/team/app`".into(),
+            ));
+        }
+    }
 
     let token = if zip {
         format!(
@@ -1982,6 +2013,9 @@ pub async fn propose_source_app(
             "builds it with {build_method} on port {}",
             arguments.container_port
         ));
+        if let Some(builder) = &builder {
+            steps.push(format!("on the build server {}", builder.name));
+        }
         if let Some(host) = &host {
             let scheme = if https == Some(true) { "https" } else { "http" };
             steps.push(format!("serves it on {scheme}://{host}"));
@@ -2007,6 +2041,10 @@ pub async fn propose_source_app(
             String::new()
         },
         application_id: existing,
+        build_server_id: builder.as_ref().map(|server| server.id.clone()),
+        build_delivery: builder.as_ref().map(|_| build_delivery.clone()),
+        build_image_repository: build_image_repository
+            .filter(|_| builder.is_some() && build_delivery == "registry"),
         ..arguments
     })
     .map_err(|error| AppError::InternalError(error.to_string()))?;
@@ -2158,4 +2196,205 @@ pub async fn propose_link_database(
         added: Some(format!("{variable}=••••")),
         ..stored
     })
+}
+
+/// Stores "build this application on that build server" (or "build it where it
+/// runs" when `build_server` is blank). The full checks - a Git source, the
+/// builder's CPU against the deploy servers' - run again when it is applied.
+#[allow(clippy::too_many_arguments)]
+pub async fn propose_build_server(
+    state: &SharedState,
+    conversation_id: &str,
+    actor: &AuthUser,
+    target: &ActionTarget,
+    build_server: Option<String>,
+    delivery: Option<String>,
+    image_repository: Option<String>,
+    reason: Option<String>,
+) -> Result<ActionDto, AppError> {
+    let delivery = delivery
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "transfer".into());
+    if !matches!(delivery.as_str(), "transfer" | "registry") {
+        return Err(AppError::ValidationError(
+            "`delivery` must be `transfer` or `registry`".into(),
+        ));
+    }
+    let image_repository = image_repository
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let wanted = build_server
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let builder = match &wanted {
+        None => None,
+        Some(wanted) => Some(resolve_build_server(state, &target.organization_id, wanted).await?),
+    };
+    if builder.is_some() {
+        if deployment::source::get(state, &target.application_id)
+            .await?
+            .deploy_type
+            != "git"
+        {
+            return Err(AppError::ValidationError(
+                "Build servers build Git and ZIP applications; this one only pulls a ready-made image"
+                    .into(),
+            ));
+        }
+        if delivery == "registry" && image_repository.is_none() {
+            return Err(AppError::ValidationError(
+                "`registry` delivery needs `image_repository`, e.g. `ghcr.io/team/app`".into(),
+            ));
+        }
+    }
+    let arguments = SetBuildServer {
+        build_server_id: builder.as_ref().map(|server| server.id.clone()),
+        build_server_name: builder.as_ref().map(|server| server.name.clone()),
+        delivery: delivery.clone(),
+        image_repository: image_repository.filter(|_| delivery == "registry"),
+        reason: reason.clone(),
+    };
+    let encoded = serde_json::to_string(&arguments)
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    let (title, default_summary) = match &arguments.build_server_name {
+        Some(name) => (
+            format!("Build {} on {name}", target.application_name),
+            format!(
+                "The next deploys of {} build on {name} and reach their server by {}.",
+                target.application_name,
+                if delivery == "registry" {
+                    "registry"
+                } else {
+                    "direct transfer"
+                }
+            ),
+        ),
+        None => (
+            format!("Build {} where it runs", target.application_name),
+            format!(
+                "{} stops using a build server and builds on the server that runs it.",
+                target.application_name
+            ),
+        ),
+    };
+    store_action(
+        state,
+        conversation_id,
+        actor,
+        target,
+        SET_BUILD_SERVER,
+        &encoded,
+        title,
+        reason.unwrap_or(default_summary),
+    )
+    .await
+}
+
+/// A ready build-role server of the organization, by name or id.
+pub(super) async fn resolve_build_server(
+    state: &SharedState,
+    organization_id: &str,
+    wanted: &str,
+) -> Result<crate::servers::repository::ServerRecord, AppError> {
+    let builders: Vec<_> =
+        crate::servers::repository::list_for_organization(state, organization_id, false)
+            .await?
+            .into_iter()
+            .filter(|server| server.role == "build")
+            .collect();
+    let found = builders
+        .iter()
+        .find(|server| server.name.eq_ignore_ascii_case(wanted) || server.id == wanted);
+    match found {
+        Some(server) if server.state == crate::servers::model::ServerState::Ready => {
+            Ok(server.clone())
+        }
+        Some(server) => Err(AppError::ValidationError(format!(
+            "The build server {} is not ready yet",
+            server.name
+        ))),
+        None => Err(AppError::ValidationError(format!(
+            "No build server called `{wanted}`. Build servers: {}",
+            if builders.is_empty() {
+                "none - connect a server with the build role first".into()
+            } else {
+                builders
+                    .iter()
+                    .map(|server| server.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        ))),
+    }
+}
+
+/// Stores "move this application to that server". The move itself validates
+/// again when applied and runs in the background; the source keeps serving
+/// until the target is up.
+#[allow(clippy::too_many_arguments)]
+pub async fn propose_move_application(
+    state: &SharedState,
+    conversation_id: &str,
+    actor: &AuthUser,
+    target: &ActionTarget,
+    server_id: &str,
+    server_name: &str,
+    copy_volumes: bool,
+    reason: Option<String>,
+) -> Result<ActionDto, AppError> {
+    let placement: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT server_id, server_group_id FROM applications WHERE id = ?1")
+            .bind(&target.application_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    match placement.ok_or(AppError::ApplicationNotFound)? {
+        (None, _) => {
+            return Err(AppError::ValidationError(
+                "This application runs on every server of a group; change the group's members instead"
+                    .into(),
+            ));
+        }
+        (Some(current), _) if current == server_id => {
+            return Err(AppError::ValidationError(format!(
+                "{} already runs on {server_name}",
+                target.application_name
+            )));
+        }
+        _ => {}
+    }
+    let arguments = MoveApplication {
+        server_id: server_id.to_owned(),
+        server_name: server_name.to_owned(),
+        application_name: target.application_name.clone(),
+        copy_volumes,
+        reason: reason.clone(),
+    };
+    let encoded = serde_json::to_string(&arguments)
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    let summary = reason.unwrap_or_else(|| {
+        if copy_volumes {
+            format!(
+                "Stops {}, copies its volumes to {server_name}, deploys it there and retires the old copy.",
+                target.application_name
+            )
+        } else {
+            format!(
+                "Deploys {} on {server_name} without its volume data and retires the old copy once it is up.",
+                target.application_name
+            )
+        }
+    });
+    store_action(
+        state,
+        conversation_id,
+        actor,
+        target,
+        MOVE_APPLICATION,
+        &encoded,
+        format!("Move {} to {server_name}", target.application_name),
+        summary,
+    )
+    .await
 }

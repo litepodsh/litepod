@@ -129,6 +129,13 @@ fn dto_with_count(
             .map(|(code, message)| ServerErrorDto { code, message }),
         assigned_application_count,
         reverse_ssh: server.reverse_ssh,
+        require_pq_kex: server.require_pq_kex,
+        ssh_kex_post_quantum: facts
+            .ssh_kex
+            .as_deref()
+            .map(crate::servers::ssh::post_quantum_kex),
+        ssh_kex: facts.ssh_kex,
+        ssh_key_algorithm: facts.ssh_key_algorithm,
         ssh_host: if server.reverse_ssh {
             None
         } else {
@@ -246,18 +253,10 @@ pub async fn public_key_handler(
             "The local server has no SSH key".into(),
         ));
     }
-    let encrypted = server
-        .private_key_encrypted
-        .ok_or(AppError::ResourceNotFound)?;
-    let public_key = SshExecutor::public_key_from_encrypted(&encrypted).await?;
-    if public_key.contains('\'') || public_key.contains('\n') {
-        return Err(AppError::InternalError(
-            "The derived SSH public key is malformed".into(),
-        ));
-    }
+    let public_key = SshExecutor::public_keys(&server).await?;
     Ok(ok(ServerPublicKeyDto {
         authorized_keys_command: format!(
-            "mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '{public_key}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+            "mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '\\n%s\\n' '{public_key}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
         ),
         public_key,
     }))
@@ -751,11 +750,12 @@ pub async fn create_handler(
             "Server name must be between 1 and 100 characters".into(),
         ));
     }
-    let target = if request.reverse_ssh {
+    let mut target = if request.reverse_ssh {
         crate::servers::reverse_ssh::target(&state, &request).await?
     } else {
         SshTarget::parse(&request.host, request.port.unwrap_or(22), &request.user)?
     };
+    target.require_pq_kex = request.require_pq_kex;
     let role = request.role.as_deref().unwrap_or("deploy");
     match role {
         // A build server serves no traffic, so it needs no Caddy or public address.
@@ -784,12 +784,10 @@ pub async fn create_handler(
     if matches!(request.podman_mode, PodmanMode::Rootless) && target.user == "root" {
         return Err(AppError::ValidationError("Rootless Podman needs a non-root SSH user. Use an unprivileged user, or choose rootful.".into()));
     }
+    use crate::dtos::server::ServerCredentialInput;
+    let mut fallback_keys = Vec::new();
     let (private_key_encrypted, generated_public_key) = match request.credential {
-        crate::dtos::server::ServerCredentialInput::Generate { key_type } => {
-            let key = SshExecutor::generate_key(&target, key_type).await?;
-            (key.private_key_encrypted, Some(key.public_key))
-        }
-        crate::dtos::server::ServerCredentialInput::Import { private_key } => {
+        ServerCredentialInput::Import { private_key } => {
             validate_imported_private_key(&private_key)?;
             (
                 encrypt_data(&private_key, &get_encryption_key())
@@ -797,15 +795,32 @@ pub async fn create_handler(
                 None,
             )
         }
+        credential => {
+            let kind = match credential {
+                ServerCredentialInput::Generate { key_type } => Some(key_type),
+                _ => None,
+            };
+            let keys = SshExecutor::generate_keys(&target, kind).await?;
+            let public = keys
+                .iter()
+                .map(|key| key.public_key.trim())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut encrypted = keys.into_iter().map(|key| key.private_key_encrypted);
+            let first = encrypted
+                .next()
+                .ok_or_else(|| AppError::InternalError("No SSH key generated".into()))?;
+            fallback_keys.extend(encrypted);
+            (first, Some(public))
+        }
     };
     let record = repository::insert_pending(
         &state,
         &Uuid::now_v7().to_string(),
         &organization_id,
         request.name.trim(),
-        &target.host,
-        target.port,
-        &target.user,
+        &target,
+        &fallback_keys,
         &private_key_encrypted,
         request.ingress_mode,
         request.podman_mode,
@@ -851,11 +866,7 @@ pub async fn preflight_handler(
         ));
     }
     if server.host_key_fingerprint.is_none() {
-        let target = SshTarget::parse(
-            server.ssh_host.as_deref().unwrap_or_default(),
-            server.ssh_port.unwrap_or_default(),
-            server.ssh_user.as_deref().unwrap_or_default(),
-        )?;
+        let target = setup::target(&server)?;
         let observed = match SshExecutor::discover_host_key(&target).await {
             Ok(observed) => observed,
             Err(error) => {
@@ -935,21 +946,18 @@ pub async fn confirm_host_key_handler(
             "This server is not waiting for host-key verification".into(),
         ));
     }
-    let target = SshTarget::parse(
-        server.ssh_host.as_deref().unwrap_or_default(),
-        server.ssh_port.unwrap_or_default(),
-        server.ssh_user.as_deref().unwrap_or_default(),
-    )?;
+    let target = setup::target(&server)?;
     let observed = SshExecutor::discover_host_key(&target).await?;
     if request.fingerprint.trim() != observed.value {
         return Err(AppError::ValidationError("The submitted fingerprint does not match the SSH host currently reachable at this address".into()));
     }
+    let selected = SshExecutor::select_key(&server, &target, &observed).await?;
     let confirmed = repository::confirm_host_key(
         &state,
         &server.id,
         &observed.value,
         observed.known_hosts_line(),
-        ServerState::NeedsSetup,
+        selected,
     )
     .await?;
     record_connection_event(

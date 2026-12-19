@@ -9,7 +9,7 @@ vi.mock('#lib/clients/server-client.js', () => ({
 	getSshKeyTypes: async () => ['ed25519', 'ecdsa', 'mldsa44-ed25519'],
 	getServerPublicKey: async () => ({
 		public_key: 'test key',
-		authorized_keys_command: 'test command',
+		authorized_keys_command: "printf '%s' 'key one\nkey two'",
 	}),
 	getTunnelCommand: async () => 'test setup script',
 	confirmHostKey: async () => ({ host_key_fingerprint: 'SHA256:test', state: 'needs_setup' }),
@@ -24,6 +24,8 @@ vi.mock('#lib/clients/server-client.js', () => ({
 			server: {
 				state: 'needs_setup',
 				host_key_fingerprint: 'SHA256:test',
+				ssh_kex: 'mlkem768x25519-sha256',
+				ssh_kex_post_quantum: true,
 				facts: { capacity: {} },
 			},
 			observed_host_key_fingerprint: null,
@@ -60,6 +62,7 @@ it('registers a reverse server without an address or an inbound SSH rule', async
 	await fireEvent.click(screen.getByRole('tab', { name: /Reverse SSH/ }));
 	expect(screen.queryByPlaceholderText('203.0.113.10')).toBeNull();
 	expect(screen.queryByText(/ufw allow/)).toBeNull();
+	await fireEvent.click(screen.getByRole('checkbox', { name: /Require post-quantum/ }));
 	await fireEvent.input(screen.getByPlaceholderText('web-01'), { target: { value: 'home' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Register and continue' }));
 	expect(await screen.findByText('test setup script')).toBeTruthy();
@@ -68,7 +71,8 @@ it('registers a reverse server without an address or an inbound SSH rule', async
 		expect.objectContaining({
 			reverse_ssh: true,
 			ingress_mode: 'private_relay',
-			credential: { kind: 'generate', key_type: 'ed25519' },
+			require_pq_kex: true,
+			credential: { kind: 'auto' },
 		}),
 	);
 });
@@ -89,7 +93,7 @@ it('offers only supported management keys for direct SSH and submits the selecti
 	});
 	await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 	const trigger = screen.getByLabelText('SSH management key type');
-	expect(trigger.textContent).toContain('Ed25519');
+	expect(trigger.textContent).toContain('Automatic');
 	await fireEvent.keyDown(trigger, { key: 'Enter' });
 	const unsupported = await screen.findByRole('option', { name: /ML-DSA-87/ });
 	expect(unsupported.hasAttribute('data-disabled')).toBe(true);
@@ -102,10 +106,13 @@ it('offers only supported management keys for direct SSH and submits the selecti
 			credential: { kind: 'generate', key_type: 'mldsa44-ed25519' },
 		}),
 	);
+	const asRoot = await screen.findByText(/sudo -u litepod bash -lc/);
+	expect(asRoot.textContent).toContain("key one\nkey two");
 	await fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
 	await fireEvent.click(await screen.findByRole('button', { name: 'Trust this fingerprint' }));
 	expect(await screen.findByText('Permission denied (publickey).')).toBeTruthy();
 	expect(screen.queryByRole('button', { name: 'Install and configure' })).toBeNull();
 	await fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }));
 	expect(await screen.findByRole('button', { name: 'Install and configure' })).toBeTruthy();
+	expect(screen.getByText('mlkem768x25519-sha256')).toBeTruthy();
 });

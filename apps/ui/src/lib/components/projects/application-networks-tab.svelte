@@ -133,10 +133,9 @@
 			detaching = null;
 		}
 	}
-
 </script>
 
-<Card.Root>
+<Card.Root class="min-w-0 shadow-none">
 	<Card.Header>
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div>
@@ -147,19 +146,23 @@
 			</div>
 			<div class="flex flex-wrap gap-2">
 				{#if isCompose && onMakePrivateNetworkExplicit}
-					<Button variant="outline" onclick={onMakePrivateNetworkExplicit}>
+					<Button size="sm" variant="outline" onclick={onMakePrivateNetworkExplicit}>
 						<PencilIcon />{t('projects.application_networks.make_private_editable')}
 					</Button>
 				{/if}
 				{#if onProbe}
-					<Button variant="outline" disabled={probing || loading} onclick={() => void runProbe()}>
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={probing || loading}
+						onclick={() => void runProbe()}>
 						<PlugZapIcon class={probing ? 'animate-pulse' : ''} />
 						{probing
 							? t('projects.application_map.probing')
 							: t('projects.application_map.test_reachability')}
 					</Button>
 				{/if}
-				<Button variant="outline" disabled={loading} onclick={() => void refresh()}>
+				<Button size="sm" variant="ghost" disabled={loading} onclick={() => void refresh()}>
 					<RefreshCwIcon class={loading ? 'animate-spin' : ''} />{t(
 						'projects.application_general.refresh',
 					)}

@@ -158,34 +158,36 @@
 	}
 </script>
 
-<section class="lp-raised min-w-0 overflow-hidden rounded-2xl border bg-card">
-	<div class="lp-groove-b flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+<section class="grid min-w-0 gap-4">
+	<header class="flex flex-wrap items-center justify-between gap-3">
 		<div class="min-w-0">
-			<h2 class="text-[15px] font-semibold tracking-tight">{t('organizations.tasks.title')}</h2>
-			<p class="text-[12.5px] text-muted-foreground">
+			<h2 class="text-base font-semibold tracking-tight">{t('organizations.tasks.title')}</h2>
+			<p class="text-sm text-muted-foreground">
 				{t('organizations.task_ui.app_tasks_sub', { count: tasks.length })}
 			</p>
 		</div>
-		<Button size="sm" variant="outline" onclick={openCreate}
+		<Button size="sm" onclick={openCreate}
 			><PlusIcon />{t('organizations.task_ui.new_in_app')}</Button>
+	</header>
+	<div class="min-w-0 overflow-x-auto rounded-xl border bg-card">
+		{#if loading}
+			<div class="p-4">
+				<SkeletonRows rows={3} height="h-12" label={t('organizations.tasks.loading')} />
+			</div>
+		{:else}
+			<TaskTable
+				{tasks}
+				{executions}
+				{target}
+				{now}
+				emptyText={t('organizations.task_ui.app_tasks_empty')}
+				onOpen={(task) => openSheet(task)}
+				onRun={(task) => openSheet(task, true)}
+				onEdit={(task) => void openEdit(task)}
+				onDelete={(task) => (deleteTask = task)}
+				onToggle={(task) => void toggle(task)} />
+		{/if}
 	</div>
-	{#if loading}
-		<div class="p-4">
-			<SkeletonRows rows={3} height="h-12" label={t('organizations.tasks.loading')} />
-		</div>
-	{:else}
-		<TaskTable
-			{tasks}
-			{executions}
-			{target}
-			{now}
-			emptyText={t('organizations.task_ui.app_tasks_empty')}
-			onOpen={(task) => openSheet(task)}
-			onRun={(task) => openSheet(task, true)}
-			onEdit={(task) => void openEdit(task)}
-			onDelete={(task) => (deleteTask = task)}
-			onToggle={(task) => void toggle(task)} />
-	{/if}
 </section>
 
 <TaskDialog

@@ -9,6 +9,7 @@
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { formatAuditAction, type AuditLogDto } from '#lib/clients/audit-log-client.js';
 	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
+	import TerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import AuditMetadataNode from './audit-metadata-node.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -137,6 +138,11 @@
 								</Avatar.Fallback>
 							</Avatar.Root>
 							<div class="min-w-0 flex-1">
+								{#if entry.from_cli}
+									<p class="text-muted-foreground flex items-center gap-1 text-xs">
+										<TerminalIcon class="size-3.5" /> Litepod CLI
+									</p>
+								{/if}
 								<p class="truncate text-sm font-medium">
 									{entry.actor_name ??
 										entry.actor_email ??

@@ -4,11 +4,11 @@ use std::{
     sync::mpsc::Sender,
 };
 
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 use chrono::Utc;
 use futures_util::StreamExt;
-use podman_api::{Podman, opts::ImageBuildOpts};
+use podman_api::Podman;
 
 use crate::{dtos::response::AppError, git::git_providers, state::state::SharedState};
 
@@ -19,6 +19,7 @@ use super::{
 
 pub mod build_server;
 pub mod compose;
+mod containerfile;
 pub mod railpack;
 
 fn now_ms() -> i64 {
@@ -718,6 +719,8 @@ async fn remote_docker_build(
     .await;
     let mut build = vec![
         OsString::from("build"),
+        OsString::from("--layers"),
+        OsString::from("--force-rm"),
         OsString::from("--file"),
         OsString::from(remote_dockerfile),
         OsString::from("--tag"),
@@ -882,10 +885,11 @@ async fn remote_railpack_build(
             OsString::from("--rm"),
             OsString::from("--name"),
             OsString::from(&planner_name),
+            // `z` relabels for SELinux; the privileged builder below runs unconfined.
             OsString::from("--volume"),
-            OsString::from(format!("{remote_repo}:/workspace/source:ro")),
+            OsString::from(format!("{remote_repo}:/workspace/source:ro,z")),
             OsString::from("--volume"),
-            OsString::from(format!("{railpack_root}:/railpack")),
+            OsString::from(format!("{railpack_root}:/railpack:z")),
             OsString::from("--env"),
             OsString::from(format!("CONTEXT_DIR={context}")),
             OsString::from("--env"),
@@ -932,6 +936,20 @@ async fn remote_railpack_build(
         OsString::from("--env"),
         OsString::from(format!("RAILPACK_CLEAN_BUILD={}", source.clean_build)),
     ];
+    if !source.clean_build {
+        builder_run.extend([
+            OsString::from("--volume"),
+            OsString::from(format!(
+                "{}:/litepod-cache:nocopy",
+                railpack::cache_name(application_id)
+            )),
+            OsString::from("--env"),
+            OsString::from(format!(
+                "RAILPACK_CACHE_SCOPE={}",
+                railpack::cache_scope(source)
+            )),
+        ]);
+    }
     // Unlike the plain-Docker remote build above, this previously applied no
     // resource limits at all — an unbounded remote Railpack build could
     // saturate the shared server's CPU/RAM.
@@ -996,29 +1014,11 @@ async fn default_build_memory_for(
     if source.build_cpu_cores.is_some() || source.build_memory_mib.is_some() {
         return None;
     }
-    let meminfo = match remote {
-        Some(runtime) if runtime.is_freebsd() => {
-            let output = runtime
-                .remote_command(&[
-                    OsString::from("sh"),
-                    OsString::from("-c"),
-                    OsString::from(crate::servers::freebsd::MEMINFO_SCRIPT),
-                ])
-                .await
-                .ok()?
-                .stdout;
-            crate::servers::freebsd::meminfo_from_sysctl(&output)?
-        }
-        Some(runtime) => {
-            runtime
-                .remote_command(&[OsString::from("cat"), OsString::from("/proc/meminfo")])
-                .await
-                .ok()?
-                .stdout
-        }
-        None => crate::servers::freebsd::local_meminfo().await?,
+    let reserved = state.queue_runtime.memory.lock().unwrap().limits(run_id);
+    let (memory, memswap) = match reserved {
+        Some(limits) => limits,
+        None => default_build_memory(&super::queue::memory::read(remote).await?)?,
     };
-    let (memory, memswap) = default_build_memory(&meminfo)?;
     let line = default_build_memory_log_line(memory, memswap);
     let _ = super::history::append(state, run_id, "info", &line).await;
     Some((memory, memswap))
@@ -1043,43 +1043,24 @@ async fn stream_podman_step(
         .podman_stream(args)
         .await
         .map_err(|error| format!("{failure_label}: {error}"))?;
-    let stdout = stream.take_stdout();
-    let stderr = stream.take_stderr();
-    let stderr_tail: Vec<String> =
-        match (stdout, stderr) {
-            (Some(stdout), Some(stderr)) => {
-                let stdout_state = state.clone();
-                let stdout_run = run_id.to_owned();
-                let stderr_state = state.clone();
-                let stderr_run = run_id.to_owned();
-                let stdout_handle = tokio::spawn(async move {
-                    stream_step_output(stdout, stdout_state, stdout_run).await
-                });
-                let stderr_handle = tokio::spawn(async move {
-                    stream_step_output(stderr, stderr_state, stderr_run).await
-                });
-                let (stdout_result, stderr_result) = tokio::join!(stdout_handle, stderr_handle);
-                let _ = stdout_result;
-                stderr_result.unwrap_or_default()
-            }
-            _ => Vec::new(),
-        };
-    // Same budget the buffered path used, enforced here instead since
-    // `podman_stream` itself doesn't time out a follow-mode child.
-    let status = match tokio::time::timeout(budget, stream.wait()).await {
-        Ok(result) => Some(result.map_err(|error| format!("{failure_label}: {error}"))?),
-        Err(_) => {
-            stream.kill().await;
-            let _ = stream.wait().await;
-            None
-        }
+    let stdout = stream.take_stdout().ok_or("Missing Podman stdout")?;
+    let stderr = stream.take_stderr().ok_or("Missing Podman stderr")?;
+    // A stuck builder keeps both pipes open. Bound output draining and exit together.
+    let step = async {
+        tokio::join!(
+            stream_step_output(stdout, state, run_id, false),
+            stream_step_output(stderr, state, run_id, true),
+            stream.wait(),
+        )
     };
-    let Some(status) = status else {
+    let Ok((_, stderr_tail, status)) = tokio::time::timeout(budget, step).await else {
+        stream.kill().await;
         return Err(format!(
             "{failure_label}: timed out after {} minutes",
             budget.as_secs() / 60
         ));
     };
+    let status = status.map_err(|error| format!("{failure_label}: {error}"))?;
     if !status.success() {
         let detail = if stderr_tail.is_empty() {
             format!("exit code {}", status.code().unwrap_or(-1))
@@ -1091,33 +1072,40 @@ async fn stream_podman_step(
     Ok(())
 }
 
-/// Reads `reader` line by line, appending each non-empty line to the run's
-/// history as it arrives, and keeps the last 40 lines to use as the error
-/// detail if the step turns out to have failed.
-async fn stream_step_output<R>(reader: R, state: SharedState, run_id: String) -> Vec<String>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
+async fn stream_step_output<R: tokio::io::AsyncRead + Unpin>(
+    reader: R,
+    state: &SharedState,
+    run_id: &str,
+    keep_tail: bool,
+) -> Vec<String> {
     let mut reader = BufReader::new(reader);
-    let mut line = String::new();
+    let mut line = Vec::new();
     let mut tail = Vec::new();
+    let mut skipping = false;
     loop {
         line.clear();
-        let read = match reader.read_line(&mut line).await {
-            Ok(value) => value,
-            Err(_) => return tail,
-        };
-        if read == 0 {
-            return tail;
+        // Limit allocations even if the build never prints a newline.
+        let mut chunk = (&mut reader).take(super::log_filter::MAX_LOG_LINE_BYTES as u64 + 1);
+        match chunk.read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => return tail,
+            Ok(_) => {}
         }
-        let message = line.trim_end_matches(['\r', '\n']).to_owned();
+        let skip = skipping;
+        skipping = !line.ends_with(b"\n");
+        if skip {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&line);
+        let message = text.trim_end_matches(['\r', '\n']);
         if message.is_empty() {
             continue;
         }
-        let _ = super::history::append(&state, &run_id, "info", &message).await;
-        tail.push(message);
-        if tail.len() > 40 {
-            tail.remove(0);
+        let _ = super::history::append(state, run_id, "info", message).await;
+        if keep_tail {
+            tail.push(super::log_filter::truncate_line(message));
+            if tail.len() > 40 {
+                tail.remove(0);
+            }
         }
     }
 }
@@ -1405,10 +1393,12 @@ async fn pipeline(state: &SharedState, application_id: &str, run_id: &str) -> Re
     let build_args = decrypted_environment(state, application_id, "build")
         .await
         .map_err(|e| e.to_string())?;
-    let mut options = ImageBuildOpts::builder(repo.to_string_lossy().to_string())
-        .dockerfile(dockerfile_path.as_str())
-        .tag(image_tag(application_id))
-        .build_args(build_args);
+    let mut options = containerfile::options(
+        &repo,
+        &dockerfile_path,
+        image_tag(application_id),
+        build_args,
+    );
     if let Some(limits) = resource_limits(&source)? {
         options = options
             .cpu_period(BUILD_CPU_PERIOD_US)
@@ -1423,30 +1413,21 @@ async fn pipeline(state: &SharedState, application_id: &str, run_id: &str) -> Re
         options = options.memory(memory).memswap(memswap);
     }
     let options = options.build();
-    let images = podman.images();
-    let mut build = images
-        .build(&options)
-        .map_err(|e| format!("Could not start image build: {e}"))?;
-    let mut log_tail: Vec<String> = Vec::new();
-    // Remote/compose builds are already capped at 30 minutes; the local build
-    // stream had no equivalent, so a runaway build could hang the job forever
-    // instead of surfacing an error.
+    let mut last_line = String::new();
     let stream_result = tokio::time::timeout(std::time::Duration::from_secs(30 * 60), async {
+        let mut build = containerfile::build(&state.podman_socket, &options)
+            .await
+            .map_err(|e| format!("Could not start image build: {e}"))?;
         while let Some(chunk) = build.next().await {
-            let chunk = chunk.map_err(|e| {
-                format!(
-                    "Image build failed: {}: {e}",
-                    log_tail.last().cloned().unwrap_or_default()
-                )
-            })?;
-            for line in chunk.stream.lines() {
-                tracing::info!("[build {application_id}] {line}");
-                let _ = super::history::append(state, run_id, "info", line).await;
-                log_tail.push(line.to_string());
-                if log_tail.len() > 40 {
-                    log_tail.remove(0);
-                }
+            let chunk = chunk.map_err(|e| format!("Image build failed: {last_line}: {e}"))?;
+            for line in chunk.lines().filter(|line| !line.is_empty()) {
+                last_line = super::log_filter::truncate_line(line);
+                tracing::info!("[build {application_id}] {last_line}");
+                let _ = super::history::append(state, run_id, "info", &last_line).await;
             }
+        }
+        if last_line.is_empty() {
+            return Err("Podman returned no build output".into());
         }
         Ok::<(), String>(())
     })
@@ -1456,18 +1437,13 @@ async fn pipeline(state: &SharedState, application_id: &str, run_id: &str) -> Re
         Err(_) => return Err("Image build timed out after 30 minutes".to_string()),
     }
 
-    // Verify the image exists — a silently empty stream means the build produced nothing.
+    // Verify the tag before starting the candidate.
     podman
         .images()
         .get(&image_tag(application_id))
         .inspect()
         .await
-        .map_err(|e| {
-            format!(
-                "Image build failed: {}: {e}",
-                log_tail.last().cloned().unwrap_or_default()
-            )
-        })?;
+        .map_err(|e| format!("Image build failed: {last_line}: {e}"))?;
 
     let _ = super::history::set_status(state, run_id, "deploying").await;
 
@@ -1559,5 +1535,18 @@ mod tests {
         );
         assert!(railpack_container_context("../outside").is_err());
         assert!(railpack_container_context("/etc").is_err());
+    }
+
+    #[tokio::test]
+    async fn oversized_build_line_is_bounded_and_the_next_error_survives() {
+        let (state, db) = crate::testing::test_state().await;
+        let input = format!("{}\nactual error\n", "x".repeat(1024 * 1024));
+        let tail = super::stream_step_output(input.as_bytes(), &state, "test", true).await;
+        state.queue_runtime.log_buffers.close("test").await;
+        state.db.close().await;
+        std::fs::remove_file(db).unwrap();
+        assert_eq!(tail.len(), 2);
+        assert!(tail[0].ends_with("[log line truncated]"));
+        assert_eq!(tail[1], "actual error");
     }
 }

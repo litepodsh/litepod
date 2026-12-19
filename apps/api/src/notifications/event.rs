@@ -394,6 +394,7 @@ pub fn volume_backup(
     event
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct CleanupSummary {
     pub containers_freed: i64,
     pub containers_space: i64,
@@ -401,16 +402,32 @@ pub struct CleanupSummary {
     pub images_space: i64,
     pub volumes_freed: i64,
     pub volumes_space: i64,
+    pub railpack_cache_freed: i64,
+    pub railpack_cache_space: i64,
+    pub railpack_cache_skipped: i64,
 }
 
 pub fn docker_cleanup(summary: CleanupSummary, actor: Option<&str>) -> Event {
-    let reclaimed = summary.containers_space + summary.images_space + summary.volumes_space;
+    let reclaimed = summary.containers_space
+        + summary.images_space
+        + summary.volumes_space
+        + summary.railpack_cache_space;
     let mut fields = vec![
         Field::new("Containers", summary.containers_freed.to_string()),
         Field::new("Images", summary.images_freed.to_string()),
         Field::new("Volumes", summary.volumes_freed.to_string()),
         Field::new("Reclaimed", human_bytes(reclaimed)),
     ];
+    if summary.railpack_cache_freed + summary.railpack_cache_skipped > 0 {
+        fields.push(Field::new(
+            "Railpack caches removed",
+            summary.railpack_cache_freed.to_string(),
+        ));
+        fields.push(Field::new(
+            "Railpack caches skipped",
+            summary.railpack_cache_skipped.to_string(),
+        ));
+    }
     if let Some(actor) = actor {
         fields.push(Field::new("Run by", actor));
     }

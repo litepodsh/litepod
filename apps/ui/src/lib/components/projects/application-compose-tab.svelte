@@ -635,7 +635,7 @@
 	<div
 		class:cursor-not-allowed={!editing}
 		class:opacity-60={!editing}
-		class="relative min-h-[36rem] w-full min-w-0 overflow-hidden rounded-lg border bg-white transition-opacity dark:bg-[#1e1e1e]"
+		class="relative h-[52dvh] min-h-80 w-full min-w-0 overflow-hidden rounded-lg border bg-white transition-opacity dark:bg-[#1e1e1e]"
 		aria-disabled={!editing}>
 		<div bind:this={editorContainer} class:pointer-events-none={!editing} class="absolute inset-0">
 		</div>
@@ -681,7 +681,7 @@
 	{/if}
 
 	{#if showPortMappings}
-		<section class="rounded-xl border p-5">
+		<section class="border-t pt-4">
 			<div class="mb-4 rounded-lg border border-info/30 bg-info/5 p-3 text-sm">
 				<p class="font-medium text-info">{t('projects.application_compose.caddy_title')}</p>
 				<p class="mt-1 text-muted-foreground">
@@ -711,8 +711,8 @@
 			{:else}
 				<div class="mt-3 grid gap-2">
 					{#each portMappings as mapping, i}
-						<div class="flex items-end gap-2">
-							<div class="grid flex-1 gap-1.5">
+						<div class="flex flex-wrap items-end gap-2">
+							<div class="grid min-w-36 flex-1 gap-1.5">
 								<Label for="service-{i}">{t('projects.application_compose.service')}</Label>
 								<SearchableDropdown
 									items={serviceItems}

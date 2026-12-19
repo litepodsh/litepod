@@ -196,6 +196,10 @@ pub struct ServerDto {
     pub last_error: Option<ServerErrorDto>,
     pub assigned_application_count: u64,
     pub reverse_ssh: bool,
+    pub require_pq_kex: bool,
+    pub ssh_kex: Option<String>,
+    pub ssh_kex_post_quantum: Option<bool>,
+    pub ssh_key_algorithm: Option<String>,
     pub ssh_host: Option<String>,
     pub ssh_port: Option<u16>,
     pub ssh_user: Option<String>,
@@ -239,6 +243,8 @@ pub struct CreateServerRequest {
     #[serde(default)]
     pub reverse_ssh: bool,
     #[serde(default)]
+    pub require_pq_kex: bool,
+    #[serde(default)]
     pub host: String,
     pub port: Option<u16>,
     pub user: String,
@@ -262,6 +268,7 @@ pub struct RenameServerRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ServerCredentialInput {
+    Auto,
     Generate {
         #[serde(default)]
         key_type: SshKeyType,

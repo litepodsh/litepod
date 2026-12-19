@@ -111,15 +111,17 @@ pub struct RequireEnv<P>(pub EnvScope, pub PhantomData<P>);
 pub struct RequireApp<P>(pub AppScope, pub PhantomData<P>);
 
 /// Read-only `/servers/local/...` routes a self-hosted non-SysAdmin may still
-/// reach: the server card, the caller's own applications and ports on it, and
-/// host-level metrics. Each handler filters to the caller's organization or
+/// reach: the server card, the caller's own applications, traffic and ports,
+/// and host-level metrics. Each handler filters to the caller's organization or
 /// returns host-wide numbers only; nothing here can reach a container, volume
 /// or Caddy route. Deny by default: a new local route stays SysAdmin-only until
 /// it is listed here.
 fn shared_local_read(parts: &Parts) -> bool {
-    const SUFFIXES: [&str; 4] = [
+    const SUFFIXES: [&str; 6] = [
         "/servers/local",
         "/servers/local/applications",
+        "/servers/local/analytics",
+        "/servers/local/analytics/path",
         "/servers/local/ports",
         "/servers/local/podman/metrics/history",
     ];
@@ -508,6 +510,26 @@ mod tests {
         let (status, body) = status_of(router, "/api/v1/organizations/organization-a/probe").await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(body.contains("Not a member of this organization"), "{body}");
+        cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn cli_shell_requires_the_users_own_exec_permission() {
+        let (state, path) = test_state().await;
+        let (p, e, a) = seed_application(&state, "organization-a").await;
+        let uri = app_uri("organization-a", &p, &e, &a);
+        let check = || {
+            probe_with(
+                state.clone(),
+                auth_user("editor"),
+                Some(&["cli.app.exec"]),
+                APP_PATH,
+                exec_probe,
+            )
+        };
+        assert_eq!(status_of(check(), &uri).await.0, StatusCode::FORBIDDEN);
+        assign(&state, "organization-a", "editor", 1, "project", &p).await;
+        assert_eq!(status_of(check(), &uri).await.0, StatusCode::OK);
         cleanup_database(&path);
     }
 

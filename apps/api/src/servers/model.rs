@@ -194,6 +194,7 @@ pub struct SshTarget {
     pub host: String,
     pub port: u16,
     pub user: String,
+    pub require_pq_kex: bool,
 }
 
 impl SshTarget {
@@ -237,6 +238,7 @@ impl SshTarget {
             host: host.to_string(),
             port,
             user: user.to_string(),
+            require_pq_kex: false,
         })
     }
 }

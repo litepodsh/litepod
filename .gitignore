@@ -5,7 +5,8 @@
 
 
 /apps/.bun-tmp
-# Rust (api)
+# Rust
+apps/cli/target/
 api/target/
 api/data/
 

@@ -34,7 +34,8 @@
 				description={t('analytics.panel.description')}
 				{apps}
 				load={(range) => getOrganizationAnalytics(organizationId, range)}
-				loadPath={(path, range) => getOrganizationPathAnalytics(organizationId, path, range)} />
+				loadPath={(path, range, appId) =>
+					getOrganizationPathAnalytics(organizationId, path, range, undefined, appId)} />
 		{/key}
 	{:else}
 		<p class="text-sm text-muted-foreground">{t('analytics.panel.no_access')}</p>

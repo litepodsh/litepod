@@ -1605,7 +1605,7 @@ pub(super) async fn apply_source_app(
             )));
         }
         let previous = deployment::source::get(state, application_id).await?;
-        let url = match publish_source_app(state, actor, application_id, &app, zip).await {
+        let url = match publish_source_app(state, actor, organization_id, application_id, &app, zip).await {
             Ok(url) => url,
             Err(error) => {
                 if !previous.source_upload {
@@ -1653,7 +1653,7 @@ pub(super) async fn apply_source_app(
             IconChange::Keep,
         )
         .await;
-        match publish_source_app(state, actor, &application.id, &app, zip).await {
+        match publish_source_app(state, actor, organization_id, &application.id, &app, zip).await {
             Ok(url) => Ok((application, url)),
             Err(error) => {
                 let _ = crate::cqrs::commands::project::delete_application(
@@ -1700,6 +1700,7 @@ pub(super) async fn apply_source_app(
 async fn publish_source_app(
     state: &SharedState,
     actor: &AuthUser,
+    organization_id: &str,
     application_id: &str,
     app: &SourceApp,
     zip: Option<Vec<u8>>,
@@ -1735,6 +1736,20 @@ async fn publish_source_app(
         },
     )
     .await?;
+    // Before the first deploy is queued, so even that one builds on the build server.
+    if app.build_server_id.is_some() {
+        crate::deployment::git::build_server::save(
+            state,
+            organization_id,
+            application_id,
+            crate::dtos::deployment::UpdateBuildServerRequest {
+                build_server_id: app.build_server_id.clone(),
+                delivery: app.build_delivery.clone(),
+                image_repository: app.build_image_repository.clone(),
+            },
+        )
+        .await?;
+    }
     let url = ensure_primary_domain(
         state,
         application_id,
@@ -1781,6 +1796,71 @@ pub(super) async fn apply_link_database(
     Ok(Applied {
         audit_action: "network.attached",
         added: Some(format!("{}={}", arguments.variable, mask(&connection))),
+        removed: None,
+    })
+}
+
+pub(super) async fn apply_build_server(
+    state: &SharedState,
+    stored: &StoredAction,
+) -> Result<Applied, AppError> {
+    let arguments: SetBuildServer = serde_json::from_str(&stored.arguments)
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    crate::deployment::git::build_server::save(
+        state,
+        &stored.organization_id,
+        &stored.application_id,
+        crate::dtos::deployment::UpdateBuildServerRequest {
+            build_server_id: arguments.build_server_id.clone(),
+            delivery: Some(arguments.delivery.clone()),
+            image_repository: arguments.image_repository.clone(),
+        },
+    )
+    .await?;
+    Ok(Applied {
+        audit_action: "application.updated",
+        added: arguments
+            .build_server_name
+            .map(|name| format!("build server {name} ({})", arguments.delivery)),
+        removed: None,
+    })
+}
+
+pub(super) async fn apply_move_application(
+    state: &SharedState,
+    actor: &AuthUser,
+    stored: &StoredAction,
+) -> Result<Applied, AppError> {
+    let arguments: MoveApplication = serde_json::from_str(&stored.arguments)
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    // The move audits itself (`application.move_*`) with this scope's user.
+    let scope = crate::security::middleware::org_scope::AppScope {
+        organization_id: stored.organization_id.clone(),
+        project_id: stored.project_id.clone(),
+        environment_id: stored.environment_id.clone(),
+        application_id: stored.application_id.clone(),
+        application_name: arguments.application_name.clone(),
+        user: actor.clone(),
+        role_id: 0,
+        permissions: Default::default(),
+    };
+    let started = crate::deployment::relocation::start(
+        state,
+        &scope,
+        &crate::deployment::relocation::MoveApplicationRequest {
+            server_id: arguments.server_id.clone(),
+            copy_volumes: arguments.copy_volumes,
+        },
+    )
+    .await?;
+    crate::handler::dashboard::invalidate_organization_dashboard(state, &stored.organization_id)
+        .await;
+    Ok(Applied {
+        audit_action: "application.move_started",
+        added: Some(format!(
+            "moving to {} ({})",
+            arguments.server_name, started.status
+        )),
         removed: None,
     })
 }

@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::json;
 
+pub mod instance;
 mod repositories;
 pub mod wrappers;
 
@@ -155,9 +156,22 @@ const RESOURCE_HELP: &[(&str, &str)] = &[
     ),
     (
         "servers",
-        "`servers` (the ready servers a new application can be placed on, with each one's address, OS and \
-        whether it is `local`, the host Litepod itself runs on, and the `default` one a new application goes to; plus the server groups and their members. \
+        "`servers` (the ready servers a new application can be placed on, with each one's address, OS, distribution, \
+        CPU `arch` and whether it is `local`, the host Litepod itself runs on, and the `default` one a new application goes to. \
+        `connection` says how Litepod reaches it: `local`, `ssh`, or `reverse_ssh` (the server dials Litepod; its address is \
+        unknown and it never takes inbound connections). `ingress` says where its traffic enters: `central` (Litepod's own \
+        Caddy), `public_edge` (DNS points at the server itself, Caddy runs there), `private_relay` (DNS points at Litepod, \
+        traffic is relayed over SSH) or `private_only` - `public_domains: false`: no `host` can be given to an application \
+        there. Plus the server groups and their members, and `build_servers`: servers that only build images for \
+        `set_build_server` (or `build_server` on `deploy_repository` / `deploy_zip`) and never run an application, with \
+        their `arch`, cores and memory - an image built for one `arch` only runs on servers of the same `arch`. \
         `applications` says where each one runs: one `server`, or a `server_group` that fans out to all its servers)",
+    ),
+    (
+        "registries",
+        "`registries` (the container registry hosts this organization saved a login for, e.g. `ghcr.io`, never the \
+        credentials. A build server with `delivery: registry` pushes to an `image_repository` on one of these hosts, and \
+        the deploy servers pull from it; with no saved login for the host, tell the user to add it in Litepod first)",
     ),
     (
         "usage",
@@ -185,6 +199,12 @@ const RESOURCE_HELP: &[(&str, &str)] = &[
         ask the user which one they want instead of choosing one)",
     ),
     (
+        "instance_update",
+        "`instance_update` (sysadmins only: checks right now whether a newer Litepod release is published for this \
+        instance's channel. Returns `current_version`, `latest_version`, `update_available`, `can_install`, the check's \
+        `note` and whether a backup runs before updating. Install it with `exec` `update_instance`)",
+    ),
+    (
         "template",
         "`template` (one template's ports and variables; needs `template`. Each variable is \
         `generated` (a secret Litepod creates), `default` (has a value) or `empty`, with the \
@@ -208,6 +228,22 @@ const ACTION_HELP: &[(&str, &str)] = &[
         "`link_database` (needs `application` and `database`, the name or id of an internal database in the same environment; \
         joins the application to the database's private network and sets `name` (default DATABASE_URL) to its connection string, \
         without showing you the password. Redeploy the application afterwards)",
+    ),
+    (
+        "set_build_server",
+        "`set_build_server` (where a Git or ZIP application builds: `build_server`, a name from `build_servers` in \
+        `get servers`, or blank to build on the server that runs it again; `delivery` `transfer` (default: the image is \
+        copied straight to the server that runs it) or `registry` with an `image_repository` such as `ghcr.io/team/app` \
+        on a host from `get registries`. The build server's `arch` must match the servers the application runs on. \
+        Applies from the next deploy: `redeploy` afterwards if the user wants it built there now)",
+    ),
+    (
+        "move_application",
+        "`move_application` (moves a single-server application to another `server` from `get servers`, keeping its \
+        id, variables, domains and history. `copy_volumes: true` stops it, copies its named volumes and deploys it on the \
+        target; without it the target starts with empty volumes - ask the user which they want when the application \
+        keeps data. It runs in the background: read `get applications` until it runs on the new server. A `server_group` \
+        application cannot be moved)",
     ),
     ("redeploy", "`redeploy` (nothing else)"),
     (
@@ -270,6 +306,13 @@ const ACTION_HELP: &[(&str, &str)] = &[
         puts the application back. Optionally `page_html`: the whole HTML document to show, kept for next \
         time, or a blank value to go back to the default page. Not available for applications on a \
         public-edge server)",
+    ),
+    (
+        "update_instance",
+        "`update_instance` (sysadmins only, only over an MCP connection: installs the Litepod update \
+        `get instance_update` found; needs `version`, its `latest_version`. Read `get instance_update` first, tell \
+        the user the version it goes to and have them agree before the call. When backup before update is on, the \
+        backup runs first. The panel restarts while it installs; takes no `application`)",
     ),
     (
         "create_project",
@@ -345,7 +388,8 @@ const ACTION_HELP: &[(&str, &str)] = &[
         without node_modules or build output); its reply says whether it is applied. When the upload URL cannot be \
         reached, send it in the call instead: `files` (path to text content) or `zip_base64`. A `name` that \
         was never deployed, or is already built from a ZIP, gets this project; any other existing `name` is \
-        refused. Once confirmed it builds and deploys; read `get deployments` and `get applications` until \
+        refused. Optionally `build_server` (with `delivery` and `image_repository`, as in `set_build_server`) to build it on a \
+        build server. Once confirmed it builds and deploys; read `get deployments` and `get applications` until \
         its `status` is `running` and tell the user)",
     ),
     (
@@ -357,8 +401,10 @@ const ACTION_HELP: &[(&str, &str)] = &[
         whose account can see it (`get repositories` lists what that provider sees) - never put credentials in \
         the URL. ASK the user, never guess: the `container_port` the app listens on and which folder of the \
         repository holds the project (`railpack_project_path`, `.` for the root). It builds with Railpack, or \
-        with `build_method: docker` and a `dockerfile_path`. Once confirmed it clones, builds and deploys; \
-        read `get deployments` and `get applications` until its `status` is `running` and tell the user)",
+        with `build_method: docker` and a `dockerfile_path`. Optionally `build_server` (with `delivery` and \
+        `image_repository`, as in `set_build_server`) to build it on a build server instead of where it runs. \
+        Once confirmed it clones, builds and deploys; read `get deployments` and `get applications` until its \
+        `status` is `running` and tell the user)",
     ),
 ];
 
@@ -485,7 +531,7 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                     When the project the user names does not exist, create it instead of stopping: `create_project`, or just pass the new name as `project` to `create_from_template`, `deploy_compose`, `deploy_static_site`, `deploy_zip` or `deploy_repository`, which create it with the application. Tell the user you did. \
                     `application` is required for every action except `create_application`, `create_project`, \
                     `update_project`, `delete_project`, `deploy_static_site`, `deploy_zip`, `deploy_repository`, `create_from_template` and `deploy_compose`, which take `project` instead \
-                    (`create_project` takes neither). \
+                    (`create_project` and `update_instance` take neither). \
                     Always pass `reason`: it is the one line the user reads before deciding. {ICON_GUIDE}",
                     help_for(capabilities::ACTIONS, ACTION_HELP)
                 ),
@@ -526,6 +572,10 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                         "environment": { "type": "string", "description": "Environment name or id. Defaults to the project's production environment." },
                         "server": { "type": "string", "description": "Server name or id from `get servers`. Optional: without it the application goes to the server `get servers` marks `default`." },
                         "server_group": { "type": "string", "description": "Instead of `server`: a server group name or id from `get servers`, to run one replica on each of its servers. For `create_application`, `deploy_compose`, `deploy_static_site`, `deploy_zip` and `deploy_repository`, without `host`; templates go on one server." },
+                        "build_server": { "type": "string", "description": "`set_build_server`, `deploy_repository` or `deploy_zip`: a name from `build_servers` in `get servers`. Blank in `set_build_server` builds where the application runs." },
+                        "delivery": { "type": "string", "enum": ["transfer", "registry"], "description": "How an image built on a build server reaches the server that runs it. `transfer` when omitted." },
+                        "image_repository": { "type": "string", "description": "`registry` delivery only: the repository the build server pushes to, e.g. `ghcr.io/team/app`, on a host from `get registries`." },
+                        "copy_volumes": { "type": "boolean", "description": "`move_application` only: copy the named volumes to the target. Stops the application during the copy." },
                         "domain": { "type": "string", "description": "A host, or a domain id from `get domains`." },
                         "template": { "type": "string", "description": "A template id from `get templates`." },
                         "values": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Variable values the user wrote, by name, for `create_from_template`." },
@@ -538,6 +588,7 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                         "protocol": { "type": "string", "enum": ["http", "grpc"], "description": "`add_domain` / `update_domain`: what the application speaks behind this host. `grpc` for a gRPC server (HTTP/2 cleartext); it needs `https: true` and the user's gRPC clients connect to the host on port 443. `http` when omitted." },
                         "files": { "type": "object", "additionalProperties": { "type": "string" }, "description": "`deploy_static_site` (with an `index.html` at the root) or `deploy_zip`: the files inline, path to text content." },
                         "zip_base64": { "type": "string", "description": "`deploy_static_site` (with `index.html` at its root) or `deploy_zip`: the files inline as a base64 ZIP." },
+                        "version": { "type": "string", "description": "`update_instance` only: the `latest_version` from `get instance_update`." },
                         "reason": { "type": "string", "description": "One line on why, shown to the user on the confirmation card." }
                     },
                     "required": ["action"],
@@ -1131,6 +1182,16 @@ async fn get(
             Err(error) => ToolOutcome::failure(error.to_string()),
         },
 
+        "registries" => match crate::servers::registries::list(state, organization_id).await {
+            Ok(saved) => ToolOutcome::data(json!({
+                "registries": saved.iter().map(|registry| json!({
+                    "registry": registry.registry,
+                    "updated_at": registry.updated_at,
+                })).collect::<Vec<_>>(),
+            })),
+            Err(error) => ToolOutcome::failure(error.to_string()),
+        },
+
         "usage" => {
             usage_in(
                 state,
@@ -1304,6 +1365,7 @@ async fn get(
                     "watch_paths": source.watch_paths,
                     "source_upload": source.source_upload,
                     "source_archive_bytes": source.source_archive_bytes,
+                    "build_server": build_server_of(state, &resolved.target.application_id).await,
                 })),
             }
         }
@@ -1378,6 +1440,8 @@ async fn get(
                 "next": "Download it with `curl -fsS -o project.zip <download_url>`: the link works once, for ten minutes, while this connection stays open.",
             }))
         }
+
+        "instance_update" => instance::status(state, actor).await,
 
         "servers" => match servers_and_groups(state, organization_id).await {
             Ok(found) => ToolOutcome::data(found),
@@ -1470,7 +1534,7 @@ async fn get(
         }
 
         other => ToolOutcome::failure(format!(
-            "`{other}` is not a resource. Use organizations, projects, applications, environment, deployments, deployment_logs, containers, container_logs, source, domains, servers, usage, git_providers, compose, templates or template."
+            "`{other}` is not a resource. Use organizations, projects, applications, environment, deployments, deployment_logs, containers, container_logs, source, domains, servers, usage, git_providers, compose, templates, template or instance_update."
         )),
     }
 }
@@ -1486,6 +1550,13 @@ async fn exec(
         return ToolOutcome::failure("`action` is required");
     };
     let reason = string_of(arguments, "reason");
+
+    // The MCP endpoint runs it on the spot (`mcp::direct`); the panel has its own button.
+    if action == "update_instance" {
+        return ToolOutcome::failure(
+            "`update_instance` only runs over an MCP connection. In Litepod a sysadmin installs the update from System info.",
+        );
+    }
 
     // The project-scoped actions come first: they have no application to
     // resolve, and `create_project` does not even have a project yet.
@@ -1532,6 +1603,65 @@ async fn exec(
                 Ok(action) => ToolOutcome::proposed(
                     action,
                     "Not applied. The user has to confirm this in the panel.",
+                ),
+                Err(error) => ToolOutcome::failure(error.to_string()),
+            }
+        }
+
+        "set_build_server" => {
+            match actions::propose_build_server(
+                state,
+                conversation_id,
+                actor,
+                &resolved.target,
+                string_of(arguments, "build_server"),
+                string_of(arguments, "delivery"),
+                string_of(arguments, "image_repository"),
+                reason,
+            )
+            .await
+            {
+                Ok(action) => ToolOutcome::proposed(
+                    action,
+                    "Not changed. The user has to confirm this in the panel.",
+                ),
+                Err(error) => ToolOutcome::failure(error.to_string()),
+            }
+        }
+
+        "move_application" => {
+            let Some(wanted) = string_of(arguments, "server").filter(|value| !value.trim().is_empty())
+            else {
+                return ToolOutcome::failure("`server` is required: a name from `get servers`");
+            };
+            let server_id = match resolve_server(state, organization_id, Some(&wanted)).await {
+                Ok(server_id) => server_id,
+                Err(miss) => return ToolOutcome::miss(miss.message, miss.candidates),
+            };
+            let server_name = crate::servers::repository::get(state, &server_id)
+                .await
+                .ok()
+                .flatten()
+                .map(|server| server.name)
+                .unwrap_or(wanted);
+            match actions::propose_move_application(
+                state,
+                conversation_id,
+                actor,
+                &resolved.target,
+                &server_id,
+                &server_name,
+                arguments
+                    .get("copy_volumes")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false),
+                reason,
+            )
+            .await
+            {
+                Ok(action) => ToolOutcome::proposed(
+                    action,
+                    "Not moved. The user has to confirm this in the panel.",
                 ),
                 Err(error) => ToolOutcome::failure(error.to_string()),
             }
@@ -2530,6 +2660,9 @@ async fn source_app(
             upload_token_hash: String::new(),
             reason,
             application_id: None,
+            build_server_id: string_of(arguments, "build_server"),
+            build_delivery: string_of(arguments, "delivery"),
+            build_image_repository: string_of(arguments, "image_repository"),
         },
     )
     .await
@@ -2664,6 +2797,27 @@ async fn fill_environment(
     }
 }
 
+/// Where the application builds when it is not where it runs, for `get source`.
+async fn build_server_of(state: &SharedState, application_id: &str) -> serde_json::Value {
+    let Ok(settings) = deployment::git::build_server::get(state, application_id).await else {
+        return serde_json::Value::Null;
+    };
+    let Some(server_id) = settings.build_server_id else {
+        return serde_json::Value::Null;
+    };
+    let name = crate::servers::repository::get(state, &server_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|server| server.name);
+    json!({
+        "id": server_id,
+        "name": name,
+        "delivery": settings.delivery,
+        "image_repository": settings.image_repository,
+    })
+}
+
 /// The ready servers with what an agent needs to choose one (address, OS,
 /// whether it is the control plane's own host), plus the server groups and
 /// their members. Cloud never lists `local`: it is not the tenant's host.
@@ -2677,18 +2831,29 @@ async fn servers_and_groups(
     let servers: Vec<_> = ready
         .iter()
         .map(|server| {
-            let (os, distribution, address) = crate::dtos::server::replica_marks(server);
-            json!({
-                "id": server.id,
-                "name": server.name,
-                "local": server.kind == "local",
-                "default": Some(server.id.as_str()) == default_id,
-                "address": address,
-                "os": os,
-                "distribution": distribution,
-            })
+            let mut entry = server_marks(server);
+            entry["default"] = json!(Some(server.id.as_str()) == default_id);
+            entry
         })
         .collect();
+    let build_servers: Vec<_> =
+        crate::servers::repository::list_for_organization(state, organization_id, false)
+            .await?
+            .iter()
+            .filter(|server| {
+                server.role == "build" && server.state == crate::servers::model::ServerState::Ready
+            })
+            .map(|server| {
+                let facts = serde_json::from_str::<crate::servers::setup::ServerFacts>(
+                    &server.facts_json,
+                )
+                .unwrap_or_default();
+                let mut entry = server_marks(server);
+                entry["cpu_cores"] = json!(facts.cpu_cores);
+                entry["memory_bytes"] = json!(facts.memory_bytes);
+                entry
+            })
+            .collect();
     let mut groups = Vec::new();
     for group in crate::servers::groups::list(state, organization_id).await? {
         let members = crate::servers::groups::list_members(state, &group.id).await?;
@@ -2699,7 +2864,37 @@ async fn servers_and_groups(
             "servers": members.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(),
         }));
     }
-    Ok(json!({ "servers": servers, "server_groups": groups }))
+    Ok(json!({ "servers": servers, "server_groups": groups, "build_servers": build_servers }))
+}
+
+/// What tells one server from another when choosing where something runs or
+/// builds: how Litepod reaches it, where its traffic enters, its CPU and OS.
+fn server_marks(server: &crate::servers::repository::ServerRecord) -> serde_json::Value {
+    use crate::servers::model::IngressMode;
+    let (os, distribution, address) = crate::dtos::server::replica_marks(server);
+    let facts =
+        serde_json::from_str::<crate::servers::setup::ServerFacts>(&server.facts_json)
+            .unwrap_or_default();
+    let local = server.kind == "local";
+    let ingress = if local {
+        IngressMode::Central
+    } else {
+        server.ingress_mode
+    };
+    json!({
+        "id": server.id,
+        "name": server.name,
+        "local": local,
+        // A reverse SSH server's `ssh_host` is its tunnel on Litepod's loopback, not an address.
+        "address": if server.reverse_ssh { server.public_address.clone() } else { address },
+        "connection": if local { "local" } else if server.reverse_ssh { "reverse_ssh" } else { "ssh" },
+        "ingress": ingress.as_str(),
+        "public_domains": local || ingress.allows_public_domains(),
+        "os": os,
+        "distribution": distribution,
+        "arch": if local { Some(std::env::consts::ARCH.to_string()) } else { facts.architecture },
+        "podman_mode": (!local).then(|| server.podman_mode.as_str()),
+    })
 }
 
 /// Where a new application runs: `(server_id, None)`, or `("", Some(group_id))`
@@ -4176,6 +4371,56 @@ mod tests {
 
             crate::testing::cleanup_database(&path);
         }
+    }
+
+    #[tokio::test]
+    async fn servers_say_how_they_are_reached_and_build_servers_are_listed_apart() {
+        let (state, path) = crate::testing::test_state_for(true).await;
+        for (id, ingress, role, reverse, host) in [
+            ("edge", "public_edge", "deploy", 0, "198.51.100.1"),
+            ("tunnel", "private_only", "deploy", 1, "127.0.0.1"),
+            ("builder", "private_only", "build", 0, "198.51.100.2"),
+        ] {
+            sqlx::query(
+                "INSERT INTO servers (id, kind, name, organization_id, ingress_mode, state, ssh_host, ssh_port, ssh_user, created_at, updated_at, role, reverse_ssh, facts_json) VALUES (?1, 'ssh', ?1, 'organization-a', ?2, 'ready', ?5, 22, 'litepod', 1, 1, ?3, ?4, '{\"architecture\":\"x86_64\",\"cpu_cores\":4}')",
+            )
+            .bind(id)
+            .bind(ingress)
+            .bind(role)
+            .bind(reverse)
+            .bind(host)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        }
+
+        let listed = servers_and_groups(&state, "organization-a").await.unwrap();
+        let by_name = |list: &str, name: &str| {
+            listed[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|server| server["name"] == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("{name} not in {list}: {listed}"))
+        };
+        let edge = by_name("servers", "edge");
+        assert_eq!(edge["connection"], "ssh");
+        assert_eq!(edge["ingress"], "public_edge");
+        assert_eq!(edge["public_domains"], true);
+        assert_eq!(edge["arch"], "x86_64");
+        let tunnel = by_name("servers", "tunnel");
+        assert_eq!(tunnel["connection"], "reverse_ssh");
+        assert_eq!(tunnel["public_domains"], false);
+        assert!(tunnel["address"].is_null(), "loopback is not an address: {tunnel}");
+        let builder = by_name("build_servers", "builder");
+        assert_eq!(builder["cpu_cores"], 4.0);
+        assert!(
+            !listed["servers"].as_array().unwrap().iter().any(|server| server["name"] == "builder"),
+            "a build server never runs applications: {listed}"
+        );
+
+        crate::testing::cleanup_database(&path);
     }
 
     #[tokio::test]

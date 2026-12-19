@@ -405,8 +405,8 @@
 	});
 </script>
 
-<div class="flex max-w-full flex-col gap-4">
-	<Card.Root class="gap-0 pb-0">
+<div class="flex min-w-0 flex-col gap-4">
+	<Card.Root class="gap-0 pb-0 shadow-none">
 		<Card.Header>
 			<Card.Title>{t('projects.application_terminal.container_shells_title')}</Card.Title>
 			<Card.Description
@@ -417,10 +417,11 @@
 				{t('projects.application_terminal.no_running_containers')}
 			</p>
 		{:else}
-			<div class="flex flex-col">
+			<div class="flex max-h-[35dvh] flex-col overflow-y-auto">
 				{#each runningTargets as target (target.container_name)}
 					{@const current = selectedContainer === target.container_name && active}
 					<div
+						class:bg-muted={current}
 						class="trow grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
 						<span class="term-tile"><SquareTerminalIcon class="size-4" /></span>
 						<span class="min-w-0">
@@ -460,7 +461,9 @@
 		{/if}
 	</Card.Root>
 
-	<div class="lp-panel overflow-hidden rounded-[14px] border border-foreground/9 bg-card">
+	<div
+		class:hidden={status === 'disconnected' && !selectedContainer}
+		class="min-w-0 overflow-hidden rounded-xl border bg-card">
 		<div class="lp-groove-b flex flex-wrap items-center gap-2 bg-muted/40 px-3 py-2">
 			<span
 				class="inline-flex h-[22px] items-center gap-1.5 rounded-full corner-soft px-2 text-[11.5px] capitalize"
@@ -533,17 +536,11 @@
 					{t('projects.application_terminal.click_to_focus')}
 				</button>
 			{/if}
-			{#if runningTargets.length === 0}
-				<div
-					class="absolute inset-0 flex items-center justify-center bg-background/95 p-4 text-center text-sm text-muted-foreground">
-					{t('projects.application_terminal.no_running_containers')}
-				</div>
-			{/if}
 		</div>
 	</div>
 
 	{#if onOpenHostShell}
-		<Card.Root class="gap-0 pb-0">
+		<Card.Root class="gap-0 pb-0 shadow-none">
 			<Card.Header>
 				<Card.Title>{t('projects.application_terminal.host_title')}</Card.Title>
 			</Card.Header>
@@ -580,20 +577,10 @@
 
 <style>
 	.trow + .trow {
-		border-top: 1px solid var(--lp-emboss);
-		box-shadow: inset 0 1px 0 var(--lp-bevel);
+		border-top: 1px solid var(--border);
 	}
 	.term-tile {
-		display: grid;
-		width: 2rem;
-		height: 2rem;
-		place-items: center;
-		border-radius: 9px;
-		background: #0c0e12;
-		color: #43c983;
-		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 0.06),
-			inset 0 -1px 0 rgb(0 0 0 / 0.4);
+		color: var(--muted-foreground);
 	}
 	.status-ok {
 		background: color-mix(in oklch, var(--success) 14%, transparent);

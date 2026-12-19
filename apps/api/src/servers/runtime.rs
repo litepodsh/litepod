@@ -8,6 +8,7 @@ use tokio::process::Command;
 
 use crate::{
     dtos::response::AppError,
+    podman::containers::volume_workspace::{HELPER_IMAGE, remote_volume_mount},
     servers::{
         model::{PodmanMode, ServerState, SshTarget},
         repository::{self, ServerRecord},
@@ -179,18 +180,7 @@ impl ServerRuntime {
         }
         let server_name = server.name.clone();
         let freebsd = crate::servers::setup::is_freebsd(&server);
-        let target =
-            SshTarget::parse(
-                server.ssh_host.as_deref().ok_or_else(|| {
-                    AppError::InternalError("Remote server has no SSH host".into())
-                })?,
-                server.ssh_port.ok_or_else(|| {
-                    AppError::InternalError("Remote server has no SSH port".into())
-                })?,
-                server.ssh_user.as_deref().ok_or_else(|| {
-                    AppError::InternalError("Remote server has no SSH user".into())
-                })?,
-            )?;
+        let target = super::setup::target(&server)?;
         let host_key_fingerprint = server.host_key_fingerprint.ok_or_else(|| {
             AppError::ValidationError("Remote server SSH host key is not confirmed".into())
         })?;
@@ -442,6 +432,83 @@ impl ServerRuntime {
                 result
             }
         }
+    }
+
+    /// Pull and check the helper before stopping a running application.
+    pub async fn prepare_volume_transfer(&self) -> Result<(), AppError> {
+        if !self.is_remote() {
+            self.podman(
+                &[
+                    "run",
+                    "--rm",
+                    "--network=none",
+                    "--read-only",
+                    HELPER_IMAGE,
+                    "tar",
+                    "--help",
+                ]
+                .map(OsString::from),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    // The local CLI uses --url, where volume export/import are unavailable.
+    async fn volume_helper(&self, name: &str, writable: bool) -> Result<Vec<OsString>, AppError> {
+        let mut mount = remote_volume_mount(name)?;
+        if name.starts_with(['.', '-']) {
+            return Err(AppError::ValidationError("Invalid volume name".into()));
+        }
+        // A named mount would silently create an empty volume if the source were missing.
+        self.podman(&["volume".into(), "exists".into(), name.into()])
+            .await?;
+        mount.push(if writable { ":nocopy" } else { ":ro,nocopy" });
+        let mut args = vec![
+            "run".into(),
+            "--rm".into(),
+            "--network=none".into(),
+            "--read-only".into(),
+        ];
+        if writable {
+            args.push("-i".into());
+        }
+        args.extend([
+            "-v".into(),
+            mount,
+            HELPER_IMAGE.into(),
+            "tar".into(),
+            "-C".into(),
+            "/workspace".into(),
+        ]);
+        Ok(args)
+    }
+
+    pub async fn export_volume(&self, name: &str) -> Result<SshStream, AppError> {
+        if self.is_remote() {
+            return self
+                .podman_stream(&["volume".into(), "export".into(), name.into()])
+                .await;
+        }
+        let mut args = self.volume_helper(name, false).await?;
+        args.extend(["-cf", "-", "."].map(OsString::from));
+        self.podman_stream(&args).await
+    }
+
+    pub async fn import_volume(&self, name: &str) -> Result<SshStream, AppError> {
+        if self.is_remote() {
+            return self
+                .podman_stream_with_stdin(&[
+                    "volume".into(),
+                    "import".into(),
+                    name.into(),
+                    "-".into(),
+                ])
+                .await;
+        }
+        let mut args = self.volume_helper(name, true).await?;
+        args.extend(["--numeric-owner", "-xf", "-"].map(OsString::from));
+        self.podman_stream_with_stdin(&args).await
     }
 
     /// Podman output consumed incrementally instead of collected, for follow-mode
@@ -912,6 +979,7 @@ mod tests {
             host: "h".into(),
             port: 22,
             user: "deploy".into(),
+            require_pq_kex: false,
         };
         let args = [
             "compose",

@@ -27,7 +27,10 @@
 	} from '#lib/clients/project-client.js';
 	import { toast } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import CapsuleTabs from '#lib/components/custom/capsule-tabs.svelte';
+
+	let section = $state('resources');
 
 	let {
 		server,
@@ -43,7 +46,9 @@
 		healthCheck = null,
 		onSaveHealthCheck,
 		onSaveRuntimeLimits,
+		children,
 	}: {
+		children?: Snippet;
 		server: ServerSummaryDto | null;
 		onLoadResourceBaseline: () => Promise<{ cpu_cores: number; memory_bytes: number } | null>;
 		source: SourceConfigDto;
@@ -416,8 +421,20 @@
 	</span>
 {/snippet}
 
-<div class="flex max-w-[820px] flex-col gap-4">
+<div class="flex min-w-0 max-w-[820px] flex-col gap-4">
+	<CapsuleTabs
+		class="self-start"
+		label={t('projects.application.advanced')}
+		bind:value={section}
+		items={[
+			{ value: 'resources', label: t('projects.application_advanced.resources_title') },
+			{ value: 'access', label: t('projects.application_advanced.access_health') },
+			...(children
+				? [{ value: 'operations', label: t('projects.application_advanced.operations') }]
+				: []),
+		]} />
 	<SettingsSection
+		hidden={section !== 'resources'}
 		title={t('projects.application_advanced.resources_title')}
 		description={t('projects.application_advanced.resources_description')}>
 		<form
@@ -569,6 +586,7 @@
 
 	{#if hasSeparateBuild && onSaveRuntimeLimits}
 		<SettingsSection
+			hidden={section !== 'resources'}
 			title={t('projects.application_advanced.runtime_title')}
 			description={t('projects.application_advanced.runtime_description')}>
 			<form
@@ -632,8 +650,8 @@
 			</form>
 		</SettingsSection>
 	{/if}
-
 	<SettingsSection
+		hidden={section !== 'access'}
 		title={t('projects.application_advanced.basicauth_title')}
 		description={t('projects.application_advanced.basicauth_description')}>
 		<div class="flex items-center justify-between gap-4">
@@ -821,6 +839,7 @@
 	</SettingsSection>
 
 	<SettingsSection
+		hidden={section !== 'access'}
 		title={t('projects.health_check.title')}
 		description={healthCheck?.enabled ? undefined : t('projects.health_check.disabled_hint')}>
 		{#snippet aside()}
@@ -931,6 +950,11 @@
 			</div>
 		{/if}
 	</SettingsSection>
+	{#if children}
+		<div class="w-full space-y-4" hidden={section !== 'operations'}>
+			{@render children()}
+		</div>
+	{/if}
 </div>
 
 <Dialog.Root bind:open={addUserOpen}>

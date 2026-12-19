@@ -1,10 +1,12 @@
 use std::{
-    io::Cursor,
+    collections::HashMap,
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::OnceLock,
+    time::{Duration, Instant},
 };
 
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::StreamExt;
 use podman_api::{
     Podman,
     conn::TtyChunk,
@@ -15,7 +17,9 @@ use podman_api::{
     },
 };
 
-use crate::{dtos::deployment::SourceConfigDto, state::state::SharedState};
+use crate::{
+    dtos::deployment::SourceConfigDto, servers::runtime::ServerRuntime, state::state::SharedState,
+};
 
 use super::super::{BUILD_CPU_PERIOD_US, decrypted_environment, history, resource_limits};
 
@@ -70,13 +74,60 @@ pub(crate) fn apply_start_command(environment: &mut Vec<(String, String)>, comma
     environment.push(("RAILPACK_START_CMD".into(), command.into()));
 }
 
+pub(crate) fn cache_name(application_id: &str) -> String {
+    format!("litepod-railpack-cache-{application_id}")
+}
+
+pub(crate) async fn remove_cache(state: &SharedState, application_id: &str) {
+    use crate::servers::{groups, runtime::ServerRuntime};
+    let args = [
+        "volume".into(),
+        "rm".into(),
+        cache_name(application_id).into(),
+    ];
+    if let Some(builder) = super::build_server::builder_runtime(state, application_id).await {
+        let _ = builder.podman(&args).await;
+    }
+    if let Ok(servers) = groups::resolve_target_servers(state, application_id).await {
+        for server in servers {
+            if let Ok(runtime) = ServerRuntime::for_server(state, &server.id).await {
+                let _ = runtime.podman(&args).await;
+            }
+        }
+    }
+}
+
+pub(in crate::deployment) fn cache_scope(source: &SourceConfigDto) -> String {
+    use sha2::{Digest, Sha256};
+    let key = serde_json::json!([
+        source.git_provider_id,
+        source.git_url,
+        source.git_branch,
+        source.source_upload,
+        source.railpack_project_path,
+    ]);
+    hex::encode(Sha256::digest(key.to_string()))
+}
+
+fn cache_volumes(application_id: &str, clean: bool) -> Vec<models::NamedVolume> {
+    if clean {
+        return vec![];
+    }
+    vec![models::NamedVolume {
+        dest: Some("/litepod-cache".into()),
+        name: Some(cache_name(application_id)),
+        options: Some(vec!["nocopy".into()]),
+        is_anonymous: None,
+    }]
+}
+
 fn builder_image() -> String {
     std::env::var("RAILPACK_BUILDER_IMAGE")
         .ok()
         .filter(|value| !value.trim().is_empty())
         // Fully qualified: Podman's short-name resolution would otherwise try a
         // remote registry for this purely local image.
-        .unwrap_or_else(|| "localhost/litepod-railpack-builder:rootless-v2".to_string())
+        .unwrap_or_else(|| "localhost/litepod-railpack-builder:rootless-v4".to_string())
 }
 
 /// Disk path to use instead of the embedded builder Dockerfile, for local
@@ -273,20 +324,11 @@ pub(crate) async fn cleanup_run(state: &SharedState, application_id: &str, run_i
             tracing::warn!(application_id, run_id, %error, "could not resolve server to clean up Railpack containers");
         }
     }
-    let _ = std::fs::remove_dir_all(workspace_dir(&state.data_dir, run_id));
+    let _ = tokio::fs::remove_dir_all(workspace_dir(&state.data_dir, run_id)).await;
 }
 
 fn tail(lines: &[String]) -> String {
-    lines
-        .iter()
-        .rev()
-        .take(40)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("\n")
+    lines[lines.len().saturating_sub(40)..].join("\n")
 }
 
 /// The builder container sees the application data directory at `/data`, so the
@@ -372,7 +414,9 @@ async fn collect_build_logs(
     state: &SharedState,
     run_id: &str,
     container: &podman_api::api::Container,
-) -> Vec<String> {
+    stage: &str,
+) -> Result<Vec<String>, String> {
+    let started = Instant::now();
     let log_options = ContainerLogsOpts::builder()
         .stdout(true)
         .stderr(true)
@@ -404,23 +448,91 @@ async fn collect_build_logs(
                 }
             }
         }
-        if collected.len() > 4000 {
-            collected.drain(..collected.len() - 4000);
+        if collected.len() > 40 {
+            collected.drain(..collected.len() - 40);
         }
     }
-    let _ = container.wait(&ContainerWaitOpts::builder().build()).await;
-    collected
+    container
+        .wait(&ContainerWaitOpts::builder().build())
+        .await
+        .map_err(|e| format!("Railpack {stage} wait failed: {e}\n{}", tail(&collected)))?;
+    // podman-api wait discards the exit code. A partial plan or tar can outlive a failed process.
+    let status = container
+        .inspect()
+        .await
+        .map_err(|e| format!("Could not inspect Railpack {stage}: {e}"))?
+        .state
+        .ok_or_else(|| format!("Missing Railpack {stage} status"))?;
+    let elapsed_ms = started.elapsed().as_millis();
+    tracing::info!(
+        run_id,
+        stage,
+        elapsed_ms,
+        code = status.exit_code,
+        oom = status.oom_killed,
+        "Railpack container finished"
+    );
+    check_exit(
+        stage,
+        status.exit_code,
+        status.oom_killed == Some(true),
+        &collected,
+    )?;
+    Ok(collected)
 }
 
-async fn copy_from_container(
-    container: &podman_api::api::Container,
-    path: &str,
-) -> Result<Vec<u8>, String> {
-    container
-        .copy_from(path)
-        .try_concat()
+fn check_exit(stage: &str, code: Option<i32>, oom: bool, logs: &[String]) -> Result<(), String> {
+    if code == Some(0) && !oom {
+        return Ok(());
+    }
+    let code = code.map_or_else(|| "unknown".into(), |code| code.to_string());
+    let reason = if oom { ", out of memory" } else { "" };
+    Err(format!(
+        "Railpack {stage} failed (exit {code}{reason}): {}",
+        tail(logs)
+    ))
+}
+
+// The socket CLI streams cp and load. podman-api's load clones the entire image.
+async fn transfer(runtime: &ServerRuntime, args: &[OsString], stage: &str) -> Result<(), String> {
+    let command = runtime
+        .podman_stream(args)
         .await
-        .map_err(|error| format!("Could not transfer build input {path}: {error}"))
+        .map_err(|e| format!("{stage}: {e}"))?;
+    crate::backup::stream::stdout_to(
+        command,
+        &mut tokio::io::sink(),
+        Duration::from_secs(30 * 60),
+        stage,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+async fn copy_image(runtime: &ServerRuntime, name: &str, archive: &Path) -> Result<u64, String> {
+    transfer(
+        runtime,
+        &[
+            "cp".into(),
+            format!("{name}:/output/image.tar").into(),
+            archive.into(),
+        ],
+        "Railpack image export",
+    )
+    .await?;
+    let archive = archive.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let meta = archive.symlink_metadata()?;
+        if !meta.is_file() || meta.len() <= 1024 {
+            return Err(std::io::Error::other("missing or empty image tar"));
+        }
+        crate::volume_backup::run::validate_archive(std::fs::File::open(archive)?)?;
+        Ok(meta.len())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("Invalid Railpack image archive: {e}"))
 }
 
 fn copied_child_path(parent: &str, source_path: &str) -> Result<String, String> {
@@ -432,42 +544,6 @@ fn copied_child_path(parent: &str, source_path: &str) -> Result<String, String> 
     Ok(format!("{parent}/{name}"))
 }
 
-fn extract_archive_file(archive: Vec<u8>, destination: &Path) -> Result<(), String> {
-    let parent = destination.parent().ok_or_else(|| {
-        format!(
-            "Built image archive has no parent directory: {}",
-            destination.display()
-        )
-    })?;
-    std::fs::create_dir_all(parent).map_err(|error| {
-        format!(
-            "Could not create built image archive directory {}: {error}",
-            parent.display()
-        )
-    })?;
-    let mut archive = tar::Archive::new(Cursor::new(archive));
-    let mut entries = archive
-        .entries()
-        .map_err(|error| format!("Could not read build output archive: {error}"))?;
-    while let Some(entry) = entries.next() {
-        let mut entry =
-            entry.map_err(|error| format!("Could not read build output entry: {error}"))?;
-        if !entry.header().entry_type().is_file() {
-            continue;
-        }
-        let mut output = std::fs::File::create(destination).map_err(|error| {
-            format!(
-                "Could not create built image archive {}: {error}",
-                destination.display()
-            )
-        })?;
-        std::io::copy(&mut entry, &mut output)
-            .map_err(|error| format!("Could not write built image archive: {error}"))?;
-        return Ok(());
-    }
-    Err("Builder produced an empty image archive".into())
-}
-
 /// Prepares a Railpack plan with access to the repository, then transfers only
 /// that plan and the requested project directory into an isolated rootless
 /// BuildKit container. The runner has no `/data` mount, so application builds
@@ -477,12 +553,18 @@ async fn build_image(
     application_id: &str,
     run_id: &str,
     podman: &Podman,
+    runtime: &ServerRuntime,
     source: &SourceConfigDto,
 ) -> Result<std::path::PathBuf, String> {
     ensure_builder_image(podman, run_id).await?;
     let _ = history::append(state, run_id, "info", "Preparing Railpack build workspace").await;
     let out_dir = workspace_dir(&state.data_dir, run_id);
-    std::fs::create_dir_all(&out_dir)
+    // Podman cp preserves the builder's file modes. Keep its image and build-env private.
+    tokio::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&out_dir)
+        .await
         .map_err(|error| format!("Could not create Railpack workspace: {error}"))?;
 
     // Build-time variables go through a file rather than argv so they are not
@@ -496,7 +578,8 @@ async fn build_image(
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>()
         .join("\n");
-    std::fs::write(out_dir.join("build-env"), build_env)
+    tokio::fs::write(out_dir.join("build-env"), build_env)
+        .await
         .map_err(|error| format!("Could not write Railpack build environment: {error}"))?;
 
     let context = context_dir(application_id, &source.railpack_project_path);
@@ -552,7 +635,7 @@ async fn build_image(
         .map_err(|error| format!("Could not start Railpack preparation container: {error}"))?;
     let _ = history::append(state, run_id, "info", "Railpack plan preparation started").await;
 
-    let planner_logs = collect_build_logs(state, run_id, &planner).await;
+    let planner_logs = collect_build_logs(state, run_id, &planner, "preparation").await?;
     if !out_dir.join("railpack-plan.json").is_file() {
         let _ = planner
             .delete(&ContainerDeleteOpts::builder().force(true).build())
@@ -562,12 +645,6 @@ async fn build_image(
             tail(&planner_logs)
         ));
     }
-
-    let repository = copy_from_container(&planner, &context).await?;
-    let inputs = copy_from_container(&planner, &workspace_path(run_id)).await?;
-    let _ = planner
-        .delete(&ContainerDeleteOpts::builder().force(true).build())
-        .await;
 
     let name = builder_name(application_id, run_id);
     let builder = podman.containers().get(&name);
@@ -587,12 +664,14 @@ async fn build_image(
             // the builder remains ephemeral, has no `/data` mount, and still
             // receives the application's outer CPU/RAM cgroup limits.
             .privileged(true)
+            .volumes(cache_volumes(application_id, source.clean_build))
             .env([
                 ("IMAGE_TAG", image_tag(application_id)),
                 ("CONTEXT_DIR", runner_context),
                 ("PLAN_DIR", runner_plan),
                 ("OUT_DIR", "/output".to_string()),
                 ("RAILPACK_CLEAN_BUILD", source.clean_build.to_string()),
+                ("RAILPACK_CACHE_SCOPE", cache_scope(source)),
             ])
             .net_namespace(models::Namespace {
                 nsmode: Some("bridge".into()),
@@ -610,16 +689,21 @@ async fn build_image(
         .map_err(|error| {
             format!("Could not create rootless Railpack builder container: {error}")
         })?;
-    builder
-        .copy_to("/workspace/source", repository.into())
-        .await
-        .map_err(|error| format!("Could not transfer repository to rootless builder: {error}"))?;
-    builder
-        .copy_to("/workspace/inputs", inputs.into())
-        .await
-        .map_err(|error| {
-            format!("Could not transfer Railpack plan to rootless builder: {error}")
-        })?;
+    for (path, destination) in [(context, "source"), (workspace_path(run_id), "inputs")] {
+        transfer(
+            runtime,
+            &[
+                "cp".into(),
+                format!("{planner_name}:{path}").into(),
+                format!("{name}:/workspace/{destination}").into(),
+            ],
+            &format!("Railpack {destination} transfer"),
+        )
+        .await?;
+    }
+    let _ = planner
+        .delete(&ContainerDeleteOpts::builder().force(true).build())
+        .await;
     builder
         .start(None)
         .await
@@ -631,35 +715,24 @@ async fn build_image(
         "Rootless Railpack builder started; streaming build output",
     )
     .await;
-    let build_logs = collect_build_logs(state, run_id, &builder).await;
-
-    // buildctl only writes the tarball on success, so its presence is the
-    // build's exit status. Podman's copy endpoint returns a tar stream, which
-    // we unpack into the normal deployment workspace for image loading.
+    collect_build_logs(state, run_id, &builder, "build").await?;
     let archive = out_dir.join("image.tar");
-    let outcome = async {
-        let output = match copy_from_container(&builder, "/output/image.tar").await {
-            Ok(output) => output,
-            // A failed build has no output archive. Preserve its streamed
-            // Railpack/BuildKit tail instead of replacing it with a generic
-            // Podman copy error.
-            Err(_) => return Err(format!("Railpack build failed: {}", tail(&build_logs))),
-        };
-        extract_archive_file(output, &archive)?;
-        match std::fs::metadata(&archive) {
-            Ok(metadata) if metadata.len() > 0 => {
-                let _ =
-                    history::append(state, run_id, "info", "Railpack image build completed").await;
-                Ok(archive)
-            }
-            _ => Err(format!("Railpack build failed: {}", tail(&build_logs))),
-        }
-    }
+    let started = Instant::now();
+    let bytes = copy_image(runtime, &name, &archive).await?;
+    let _ = history::append(
+        state,
+        run_id,
+        "info",
+        &format!(
+            "Railpack image exported: {bytes} bytes in {} ms",
+            started.elapsed().as_millis()
+        ),
+    )
     .await;
     let _ = builder
         .delete(&ContainerDeleteOpts::builder().force(true).build())
         .await;
-    outcome
+    Ok(archive)
 }
 
 pub async fn run(
@@ -670,13 +743,16 @@ pub async fn run(
 ) -> Result<(), String> {
     let podman = Podman::new(&state.podman_socket)
         .map_err(|error| format!("Invalid Podman socket: {error}"))?;
+    let local = ServerRuntime::Local {
+        podman_socket: state.podman_socket.clone(),
+    };
     let result = async {
         // The remote Railpack build is already capped at 30 minutes; the local
         // path had no equivalent, so a runaway build could hang the job forever
         // instead of surfacing an error.
         let archive = match tokio::time::timeout(
             std::time::Duration::from_secs(30 * 60),
-            build_image(state, application_id, run_id, &podman, source),
+            build_image(state, application_id, run_id, &podman, &local, source),
         )
         .await
         {
@@ -685,13 +761,23 @@ pub async fn run(
         };
         let _ = history::set_status(state, run_id, "deploying").await;
         let _ = history::append(state, run_id, "info", "Loading built image into Podman").await;
-        let bytes = std::fs::read(&archive)
-            .map_err(|error| format!("Could not read the built image: {error}"))?;
-        podman
-            .images()
-            .load(&bytes)
-            .await
-            .map_err(|error| format!("Could not load the built image: {error}"))?;
+        let started = Instant::now();
+        transfer(
+            &local,
+            &["load".into(), "-i".into(), archive.into()],
+            "Railpack image import",
+        )
+        .await?;
+        let _ = history::append(
+            state,
+            run_id,
+            "info",
+            &format!(
+                "Railpack image loaded in {} ms",
+                started.elapsed().as_millis()
+            ),
+        )
+        .await;
         Ok::<(), String>(())
     }
     .await;
@@ -714,13 +800,73 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+
+    #[tokio::test]
+    #[ignore = "requires PODMAN_SOCKET and a local Podman engine"]
+    async fn local_railpack_transfer_rejects_partial_output() {
+        use crate::podman::containers::volume_workspace::HELPER_IMAGE;
+        let local = ServerRuntime::Local {
+            podman_socket: std::env::var("PODMAN_SOCKET").unwrap(),
+        };
+        local.prepare_volume_transfer().await.unwrap();
+        let id = uuid::Uuid::now_v7().to_string();
+        let planner = planner_name("test", &id);
+        let builder = builder_name("test", &id);
+        let archive = std::env::temp_dir().join(format!("litepod-{id}.tar"));
+        let result = async {
+            for (name, script) in [
+                (
+                    &planner,
+                    "mkdir /output; echo test > /test; tar -cf /output/image.tar /test",
+                ),
+                (
+                    &builder,
+                    "mkdir /output; head -c 1025 /dev/zero > /output/image.tar",
+                ),
+            ] {
+                let args = [
+                    "run",
+                    "--network=none",
+                    "--name",
+                    name,
+                    HELPER_IMAGE,
+                    "sh",
+                    "-ec",
+                    script,
+                ];
+                transfer(&local, &args.map(OsString::from), "Create fixture").await?;
+            }
+            let partial = copy_image(&local, &builder, &archive).await;
+            transfer(
+                &local,
+                &[
+                    "cp".into(),
+                    format!("{planner}:/output").into(),
+                    format!("{builder}:/").into(),
+                ],
+                "Transfer inputs",
+            )
+            .await?;
+            let size = copy_image(&local, &builder, &archive).await?;
+            Ok::<_, String>((size, partial))
+        }
+        .await;
+        let _ = std::fs::remove_file(archive);
+        local
+            .podman(&["rm".into(), planner.into(), builder.into()])
+            .await
+            .unwrap();
+        let (size, partial) = result.unwrap();
+        let error = partial.unwrap_err();
+        assert!(size > 1024);
+        assert!(error.contains("Invalid Railpack image archive"), "{error}");
+    }
 
     #[test]
     fn builder_configuration_falls_back_to_the_compose_defaults() {
         assert_eq!(
             builder_image(),
-            "localhost/litepod-railpack-builder:rootless-v2"
+            "localhost/litepod-railpack-builder:rootless-v4"
         );
     }
 
@@ -753,12 +899,21 @@ mod tests {
     }
 
     #[test]
-    fn build_script_disables_buildkit_cache_reuse() {
+    fn clean_builds_never_mount_a_previous_builds_cache() {
+        assert!(cache_volumes("a", true).is_empty());
+        assert_ne!(
+            cache_volumes("a", false)[0].name,
+            cache_volumes("b", false)[0].name
+        );
+        assert_eq!(
+            cache_volumes("a", false)[0].dest.as_deref(),
+            Some("/litepod-cache")
+        );
         let script = EMBEDDED_BUILD_SCRIPT;
         assert!(script.contains("RAILPACK_CLEAN_BUILD"));
         assert!(script.contains("set -- \"$@\" --no-cache"));
         assert!(script.contains("buildkitd --rootless"));
-        assert!(script.contains("--oci-worker-snapshotter=native"));
+        assert!(script.contains("--oci-worker-snapshotter=auto"));
     }
 
     #[test]
@@ -792,28 +947,13 @@ mod tests {
     }
 
     #[test]
-    fn archive_extraction_creates_its_run_workspace() {
-        let destination = std::env::temp_dir()
-            .join(format!("litepod-railpack-test-{}", uuid::Uuid::now_v7()))
-            .join("workspace")
-            .join("image.tar");
-        let mut tarball = Vec::new();
-        {
-            let mut builder = tar::Builder::new(&mut tarball);
-            let content = b"image";
-            let mut header = tar::Header::new_gnu();
-            header.set_size(content.len() as u64);
-            header.set_mode(0o644);
-            header.set_cksum();
-            builder
-                .append_data(&mut header, "image.tar", Cursor::new(content))
-                .unwrap();
-            builder.finish().unwrap();
-        }
-
-        extract_archive_file(tarball, &destination).unwrap();
-        assert_eq!(std::fs::read(&destination).unwrap(), b"image");
-        let _ = std::fs::remove_dir_all(destination.parent().unwrap().parent().unwrap());
+    fn only_a_successful_builder_can_publish_output() {
+        assert!(check_exit("build", Some(0), false, &[]).is_ok());
+        assert!(check_exit("preparation", None, false, &[]).is_err());
+        let err = check_exit("build", Some(137), true, &["partial tar".into()]).unwrap_err();
+        assert!(
+            err.contains("137") && err.contains("out of memory") && err.contains("partial tar")
+        );
+        assert!(check_exit("build", Some(1), false, &[]).is_err());
     }
 }
-use std::collections::HashMap;

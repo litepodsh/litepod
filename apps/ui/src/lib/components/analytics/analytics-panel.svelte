@@ -1,55 +1,51 @@
 <script lang="ts">
-	import ActivityIcon from '@lucide/svelte/icons/activity';
-	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import RouteIcon from '@lucide/svelte/icons/route';
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
-	import ArrowUpFromLineIcon from '@lucide/svelte/icons/arrow-up-from-line';
 	import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
-	import UsersIcon from '@lucide/svelte/icons/users';
+	import StatStrip from './stat-strip.svelte';
+	import EndpointList from './endpoint-list.svelte';
+	import LinePanel from './line-panel.svelte';
 	import AnalyticsDashboard from './analytics-dashboard.svelte';
 	import EndpointSheet from './endpoint-sheet.svelte';
 	import { clientLabel } from './client-label';
 	import RecentVisitors from './recent-visitors.svelte';
 	import VisitorMap from './visitor-map.svelte';
-	import CellChart from '#lib/components/custom/cell-chart.svelte';
 	import SegmentedSwitch from '#lib/components/custom/segmented-switch.svelte';
-	import KpiCard from '#lib/components/home/kpi-card.svelte';
-	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import {
 		ANALYTICS_RANGES,
 		compactNumber,
-		endpointPath,
 		formatLatency,
 		type Analytics,
+		type AnalyticsApp,
 		type AnalyticsRange,
 		type PathAnalytics,
 	} from '#lib/clients/analytics-client.js';
 	import { formatBytes } from '#lib/clients/container-metrics-client.js';
-	import type { OrganizationApp } from '#lib/utils/organization-apps.js';
 	import { toneDot, type StatusTone } from '#lib/utils/status-tone.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
-	/** The whole Analytics view: range, four headline numbers, one chart, short ranked lists. */
 	let {
 		load,
 		loadPath,
 		apps,
 		title,
 		description,
+		separateRoutes = false,
 	}: {
 		load: (range: AnalyticsRange) => Promise<Analytics>;
-		loadPath: (path: string, range: AnalyticsRange) => Promise<PathAnalytics>;
+		loadPath: (path: string, range: AnalyticsRange, appId?: string) => Promise<PathAnalytics>;
 		/** Organization view: names and links for the "Busiest apps" list. Omit for one app. */
-		apps?: OrganizationApp[];
+		apps?: AnalyticsApp[];
 		/** Page heading; omit inside an app tab. */
 		title?: string;
 		description: string;
+		separateRoutes?: boolean;
 	} = $props();
 
 	const VIEW_KEY = 'litepod:analytics-view';
-	type View = 'overview' | 'dashboard';
+	type View = 'overview' | 'dashboard' | 'routes';
 	function storedView(): View {
 		try {
 			return localStorage.getItem(VIEW_KEY) === 'dashboard' ? 'dashboard' : 'overview';
@@ -58,6 +54,7 @@
 		}
 	}
 	function saveView(next: View) {
+		if (next === 'routes') return;
 		try {
 			localStorage.setItem(VIEW_KEY, next);
 		} catch {
@@ -73,12 +70,17 @@
 	let country = $state<string | null>(null);
 	/** Endpoint open in the detail sheet. */
 	let endpoint = $state<string | null>(null);
-	let endpointQuery = $state('');
+	let endpointApp = $state<string>();
+	function inspect(path: string, appId?: string) {
+		endpointApp = appId;
+		endpoint = path;
+	}
 
 	$effect(() => {
 		const selected = range;
 		let cancelled = false;
 		data = null;
+		country = null;
 		error = '';
 		load(selected).then(
 			(result) => {
@@ -96,16 +98,13 @@
 		key: string;
 		label: string;
 		href?: string;
-		onselect?: () => void;
 		value: number;
 		tone?: StatusTone;
 	};
 
 	let totals = $derived(data?.totals);
 	let empty = $derived(!!data && data.totals.requests === 0);
-	let errorRate = $derived(
-		totals && totals.requests ? (totals.errors_5xx / totals.requests) * 100 : 0,
-	);
+	let errorRate = $derived(totals?.requests ? totals.errors_5xx / totals.requests : 0);
 	let requests = $derived(data?.series.map((point) => point.requests) ?? []);
 	let peak = $derived(Math.max(0, ...requests));
 	let appById = $derived(new Map((apps ?? []).map((app) => [app.application.id, app])));
@@ -133,16 +132,6 @@
 			rows: data.hosts
 				.slice(0, 6)
 				.map((entry) => ({ key: entry.key, label: entry.key, value: entry.requests })),
-		});
-		out.push({
-			title: t('analytics.panel.top_pages'),
-			mono: true,
-			rows: data.paths.slice(0, 6).map((entry) => ({
-				key: entry.key,
-				label: entry.key,
-				value: entry.requests,
-				onselect: () => (endpoint = entry.key),
-			})),
 		});
 		out.push({
 			title: t('analytics.panel.top_referrers'),
@@ -212,7 +201,6 @@
 	}
 
 	// Hover readout for the chart: when, how many, and which apps they went to.
-	let hovered = $state<number | null>(null);
 	const TOOLTIP_APPS = 5;
 	function bucketTime(index: number): string {
 		const point = data?.series[index];
@@ -224,9 +212,9 @@
 			new Date(ms).toLocaleString(i18n.locale, options);
 		return `${at(point.ts, { ...day, ...time })} – ${at(end, time)}`;
 	}
-	let tooltip = $derived.by(() => {
-		const point = hovered === null ? undefined : data?.series[hovered];
-		if (!point || hovered === null) return null;
+	function bucket(hovered: number) {
+		const point = data?.series[hovered];
+		if (!point) return null;
 		const entries = (point.applications ?? []).map((entry) => ({
 			key: entry.key,
 			label: appById.get(entry.key)?.application.name ?? t('analytics.panel.other_app'),
@@ -234,38 +222,46 @@
 		}));
 		const rest = entries.slice(TOOLTIP_APPS).reduce((sum, entry) => sum + entry.requests, 0);
 		return {
-			left: ((hovered + 0.5) / requests.length) * 100,
 			time: bucketTime(hovered),
 			requests: point.requests,
 			errors: point.errors_5xx,
 			apps: entries.slice(0, TOOLTIP_APPS),
 			rest,
 		};
-	});
+	}
 
 	const count = (value: number) => compactNumber(value, i18n.locale);
 </script>
 
-<section class="flex min-w-0 flex-col gap-6">
-	<div class="flex flex-wrap items-end justify-between gap-4">
+<section class="@container flex min-w-0 flex-col gap-4">
+	<div class="flex flex-wrap items-center justify-between gap-3">
 		<div class="min-w-0">
 			{#if title}
 				<h1 class="text-2xl leading-tight font-semibold tracking-[-.035em] sm:text-[30px]">
 					{title}
 				</h1>
 			{/if}
-			<p class="mt-1.5 text-sm text-muted-foreground">{description}</p>
+			<p class="text-sm text-muted-foreground">{description}</p>
 		</div>
 		<div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
 			<SegmentedSwitch
 				items={[
 					{ value: 'overview', label: t('analytics.panel.view_overview'), icon: LayoutGridIcon },
+					...(separateRoutes
+						? [
+								{
+									value: 'routes' as const,
+									label: t('analytics.panel.view_routes'),
+									icon: RouteIcon,
+								},
+							]
+						: []),
 					{ value: 'dashboard', label: t('analytics.panel.view_dashboard'), icon: GaugeIcon },
 				]}
 				bind:value={view}
 				onchange={saveView}
 				label={t('analytics.panel.view')}
-				class="w-full sm:w-64" />
+				class={separateRoutes ? 'w-full sm:w-80' : 'w-full sm:w-64'} />
 			<SegmentedSwitch
 				items={ANALYTICS_RANGES.map((value) => ({ value, label: t(`analytics.range.${value}`) }))}
 				bind:value={range}
@@ -273,24 +269,6 @@
 				class="w-full sm:w-80" />
 		</div>
 	</div>
-
-	{#if data && !empty}
-		<form
-			class="flex max-w-md items-center gap-2"
-			onsubmit={(event) => {
-				event.preventDefault();
-				endpoint = endpointPath(endpointQuery);
-			}}>
-			<label class="min-w-0 flex-1">
-				<span class="sr-only">{t('analytics.endpoint.search')}</span>
-				<Input
-					bind:value={endpointQuery}
-					placeholder={t('analytics.endpoint.search')}
-					class="h-8 font-mono text-[13px]" />
-			</label>
-			<Button type="submit" variant="outline" size="sm">{t('analytics.endpoint.inspect')}</Button>
-		</form>
-	{/if}
 
 	{#if error}
 		<div class="rounded-2xl border border-destructive/30 bg-card p-6 text-sm text-destructive">
@@ -302,12 +280,8 @@
 			role="status"
 			aria-busy="true"
 			aria-label={t('analytics.panel.loading')}>
-			<div class="kpis">
-				{#each { length: 5 } as _, index (index)}
-					<Skeleton class="h-32 rounded-2xl" />
-				{/each}
-			</div>
-			<Skeleton class="h-72 rounded-2xl" />
+			<Skeleton class="h-24 rounded-xl" />
+			<Skeleton class="h-80 rounded-xl" />
 		</div>
 	{:else if empty}
 		<div
@@ -319,60 +293,58 @@
 			<h2 class="font-medium">{t('analytics.panel.empty_title')}</h2>
 			<p class="max-w-md text-sm text-muted-foreground">{t('analytics.panel.empty_body')}</p>
 		</div>
-	{:else if view === 'dashboard'}
-		<AnalyticsDashboard {data} {apps} onpath={(path) => (endpoint = path)} />
+	{:else if view === 'routes'}
+		<EndpointList {data} {appById} onpath={inspect} expanded />
 	{:else if totals}
-		<div class="kpis">
-			<KpiCard
-				title={t('analytics.panel.requests')}
-				sub={t('analytics.panel.requests_sub')}
-				value={count(totals.requests)}
-				icon={ActivityIcon} />
-			<KpiCard
-				title={t('analytics.panel.visitors')}
-				sub={t('analytics.panel.visitors_sub')}
-				value={count(totals.visitors)}
-				icon={UsersIcon} />
-			<KpiCard
-				title={t('analytics.panel.error_rate')}
-				sub={t('analytics.panel.error_rate_sub')}
-				value={`${errorRate < 10 ? errorRate.toFixed(1) : Math.round(errorRate)}%`}
-				hint={t('analytics.panel.errors_count', { count: count(totals.errors_5xx) })}
-				icon={TriangleAlertIcon} />
-			<KpiCard
-				title={t('analytics.panel.latency')}
-				sub={t('analytics.panel.latency_sub')}
-				value={formatLatency(totals.p95_ms)}
-				hint={t('analytics.panel.avg_hint', { value: formatLatency(totals.avg_ms) })}
-				icon={GaugeIcon} />
-			<KpiCard
-				title={t('analytics.panel.bandwidth')}
-				sub={t('analytics.panel.bandwidth_sub')}
-				value={formatBytes(totals.bytes_out)}
-				icon={ArrowUpFromLineIcon} />
-		</div>
-
-		<div class="lp-raised flex min-w-0 flex-col gap-4 rounded-2xl border bg-card p-5">
-			<div class="flex flex-wrap items-baseline justify-between gap-2">
-				<h2 class="text-[15px] font-semibold tracking-tight">
-					{t('analytics.panel.requests_over_time')}
-				</h2>
-				<span class="text-xs text-muted-foreground tabular-nums">
-					{t('analytics.panel.peak', { value: count(peak) })}
-				</span>
-			</div>
-			<div class="relative">
-				<CellChart
-					values={requests}
-					cols={requests.length}
-					rows={8}
-					onhover={(index) => (hovered = index)}
-					ariaLabel={t('analytics.panel.chart_aria')} />
-				{#if tooltip}
-					<div
-						role="tooltip"
-						class="pointer-events-none absolute bottom-full z-10 mb-2 w-max max-w-64 -translate-x-1/2 rounded-xl border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
-						style="left: clamp(8rem, {tooltip.left}%, calc(100% - 8rem))">
+		<StatStrip
+			items={[
+				{
+					label: t('analytics.panel.requests'),
+					value: count(totals.requests),
+					hint: t('analytics.panel.requests_sub'),
+				},
+				{
+					label: t('analytics.panel.visitors'),
+					value: count(totals.visitors),
+					hint: t('analytics.panel.visitors_sub'),
+				},
+				{
+					label: t('analytics.panel.error_rate') + ' · 5xx',
+					value: errorRate.toLocaleString(i18n.locale, {
+						style: 'percent',
+						maximumSignificantDigits: 3,
+					}),
+					hint: t('analytics.panel.errors_count', { count: count(totals.errors_5xx) }),
+				},
+				{
+					label: t('analytics.panel.latency') + ' · p95',
+					value: formatLatency(totals.p95_ms),
+					hint: t('analytics.panel.avg_hint', { value: formatLatency(totals.avg_ms) }),
+				},
+				{
+					label: t('analytics.panel.bandwidth'),
+					value: formatBytes(totals.bytes_out),
+					hint: t('analytics.panel.bandwidth_sub'),
+				},
+			]} />
+		<div
+			class="grid min-w-0 gap-4 {separateRoutes
+				? ''
+				: '@4xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'}">
+			<LinePanel
+				class="traffic"
+				title={t('analytics.panel.requests_over_time')}
+				ts={data.series.map((point) => point.ts)}
+				format={count}
+				series={[
+					{ label: t('analytics.panel.requests'), color: 'text-primary', values: requests },
+				]}>
+				{#snippet summary()}<span class="text-xs text-muted-foreground tabular-nums"
+						>{t('analytics.panel.peak', { value: count(peak) })}</span
+					>{/snippet}
+				{#snippet detail(index)}
+					{@const tooltip = bucket(index)}
+					{#if tooltip}
 						<p class="text-muted-foreground tabular-nums">{tooltip.time}</p>
 						<p class="mt-0.5 text-sm font-semibold tabular-nums">
 							{t('analytics.panel.requests_count', { count: count(tooltip.requests) })}
@@ -398,90 +370,88 @@
 								{/if}
 							</ul>
 						{/if}
-					</div>
-				{/if}
-			</div>
-		</div>
-
-		<VisitorMap countries={data.countries} bind:selected={country} />
-		<RecentVisitors visitors={data.recent_visitors} {apps} bind:country />
-
-		<div class="lists" class:even={lists.length % 2 === 0}>
-			{#each lists as list (list.title)}
-				{@const top = Math.max(1, ...list.rows.map((row) => row.value))}
-				<div class="lp-raised flex min-w-0 flex-col rounded-2xl border bg-card">
-					<h2 class="lp-groove-b px-5 py-3.5 text-[15px] font-semibold tracking-tight">
-						{list.title}
-					</h2>
-					{#if list.rows.length === 0}
-						<p class="px-5 py-6 text-sm text-muted-foreground">{t('analytics.panel.no_rows')}</p>
-					{:else}
-						<ol class="flex flex-col gap-3.5 px-5 py-4">
-							{#each list.rows as row (row.key)}
-								<li class="flex min-w-0 flex-col gap-1.5">
-									<span class="flex min-w-0 items-center justify-between gap-3 text-sm">
-										<span class="flex min-w-0 items-center gap-2">
-											{#if row.tone}
-												<i class="size-2 shrink-0 rounded-full {toneDot(row.tone)}"></i>
-											{/if}
-											{#if row.onselect}
-												<button
-													type="button"
-													onclick={row.onselect}
-													class="truncate text-left underline-offset-4 hover:underline {list.mono
-														? 'font-mono text-[13px]'
-														: ''}">{row.label}</button>
-											{:else if row.href}
-												<a
-													href={row.href}
-													class="truncate underline-offset-4 hover:underline {list.mono
-														? 'font-mono text-[13px]'
-														: ''}">{row.label}</a>
-											{:else}
-												<span class="truncate {list.mono ? 'font-mono text-[13px]' : ''}"
-													>{row.label}</span>
-											{/if}
-										</span>
-										<span class="shrink-0 text-muted-foreground tabular-nums"
-											>{count(row.value)}</span>
-									</span>
-									<span class="lp-well block h-1 overflow-hidden rounded-full bg-muted">
-										<i
-											class="block h-full rounded-full {row.tone
-												? toneDot(row.tone)
-												: 'bg-primary'}"
-											style="width: {(row.value / top) * 100}%"></i>
-									</span>
-								</li>
-							{/each}
-						</ol>
 					{/if}
-				</div>
-			{/each}
+				{/snippet}
+			</LinePanel>
+			{#if !separateRoutes}
+				<EndpointList {data} {appById} onpath={inspect} />
+			{/if}
 		</div>
+		{#if view === 'dashboard'}
+			<AnalyticsDashboard {data} {apps} onpath={separateRoutes ? undefined : inspect} />
+		{:else}
+			<VisitorMap countries={data.countries} bind:selected={country} />
+			<RecentVisitors visitors={data.recent_visitors} {apps} bind:country />
+
+			<div class="lists" class:even={lists.length % 2 === 0}>
+				{#each lists as list (list.title)}
+					{@const top = Math.max(1, ...list.rows.map((row) => row.value))}
+					<div class="flex min-w-0 flex-col rounded-xl border bg-card">
+						<h2 class="border-b px-4 py-3 text-sm font-semibold tracking-tight">
+							{list.title}
+						</h2>
+						{#if list.rows.length === 0}
+							<p class="px-5 py-6 text-sm text-muted-foreground">{t('analytics.panel.no_rows')}</p>
+						{:else}
+							<ol class="flex flex-col gap-3 px-4 py-3">
+								{#each list.rows as row (row.key)}
+									<li class="flex min-w-0 flex-col gap-1.5">
+										<span class="flex min-w-0 items-center justify-between gap-3 text-sm">
+											<span class="flex min-w-0 items-center gap-2">
+												{#if row.tone}
+													<i class="size-2 shrink-0 rounded-full {toneDot(row.tone)}"></i>
+												{/if}
+												{#if row.href}
+													<a
+														href={row.href}
+														class="truncate underline-offset-4 hover:underline {list.mono
+															? 'font-mono text-[13px]'
+															: ''}">{row.label}</a>
+												{:else}
+													<span class="truncate {list.mono ? 'font-mono text-[13px]' : ''}"
+														>{row.label}</span>
+												{/if}
+											</span>
+											<span class="shrink-0 text-muted-foreground tabular-nums"
+												>{count(row.value)}</span>
+										</span>
+										<span class="block h-0.5 overflow-hidden rounded-full bg-muted">
+											<i
+												class="block h-full rounded-full {row.tone
+													? toneDot(row.tone)
+													: 'bg-primary'}"
+												style="width: {(row.value / top) * 100}%"></i>
+										</span>
+									</li>
+								{/each}
+							</ol>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
 	{/if}
 </section>
 
-<EndpointSheet bind:path={endpoint} {range} load={loadPath} />
+<EndpointSheet
+	bind:path={endpoint}
+	{range}
+	appName={endpointApp ? appById.get(endpointApp)?.application.name : undefined}
+	load={(path, range) => loadPath(path, range, endpointApp)} />
 
 <style>
-	.kpis {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-		gap: 12px;
-	} /* Three lists side by side, four as a 2x2 grid; one column on phones. */
 	.lists {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 16px;
 		align-items: start;
 	}
-	@media (min-width: 768px) {
+	@container (min-width: 768px) {
 		.lists {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
-	@media (min-width: 1100px) {
+	@container (min-width: 1100px) {
 		.lists:not(.even) {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}

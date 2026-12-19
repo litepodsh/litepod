@@ -9,13 +9,14 @@ ARG TARGETARCH=amd64
 # (the release workflow builds on the runner, where its cargo cache lives).
 # One ARG per FROM: buildah skips the stage when two ARGs are concatenated.
 ARG AMD64_API=compile
+ARG UI_SOURCE=compile
 
 # ---- ui builder ----
 # Pinned to the build host's native platform: the output is plain JS/CSS,
 # arch-independent, so it must never run under qemu emulation for the
 # arm64 leg of a multiarch build (rolldown's native chunk-rendering step
 # is unusably slow emulated — minutes instead of seconds).
-FROM --platform=$BUILDPLATFORM docker.io/oven/bun:1-alpine AS ui-builder
+FROM --platform=$BUILDPLATFORM docker.io/oven/bun:1-alpine AS ui-compile
 WORKDIR /ui
 COPY ui/package.json ui/bun.lock ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
@@ -35,6 +36,11 @@ RUN rm -f /ui/build/_app/immutable/workers/ts.worker-*.js* \
           /ui/build/_app/immutable/workers/css.worker-*.js* \
           /ui/build/_app/immutable/workers/html.worker-*.js*
 
+# CI shares the same verified static files across Linux and BSD.
+FROM scratch AS ui-prebuilt
+COPY prebuilt-ui/ /ui/build/
+FROM ui-${UI_SOURCE} AS ui-builder
+
 # ---- api builder: amd64 (compile natively) ----
 FROM docker.io/rust:1-slim-trixie AS api-builder-compile
 # Cargo features baked into the release binary. `saml` needs xmlsec1 (bindgen
@@ -50,7 +56,7 @@ COPY api/Cargo.toml api/Cargo.lock ./
 # builds and the post-push image pruning in `release-dockerhub`, so
 # dependencies compile once, not once per release.
 RUN --mount=type=cache,target=/sccache,id=sccache \
-    SCCACHE_DIR=/sccache SCCACHE_CACHE_SIZE=20G RUSTC_WRAPPER=sccache \
+    export SCCACHE_DIR=/sccache SCCACHE_CACHE_SIZE=20G RUSTC_WRAPPER=sccache && \
     mkdir src && echo "fn main() {}" > src/main.rs \
     && cargo build --release --features "${CARGO_FEATURES}" \
     && rm -rf src
@@ -63,7 +69,7 @@ COPY Dockerfile.railpack-builder /Dockerfile.railpack-builder
 COPY scripts/railpack-build.sh /scripts/railpack-build.sh
 COPY scripts/railpack-prepare.sh /scripts/railpack-prepare.sh
 RUN --mount=type=cache,target=/sccache,id=sccache \
-    SCCACHE_DIR=/sccache SCCACHE_CACHE_SIZE=20G RUSTC_WRAPPER=sccache \
+    export SCCACHE_DIR=/sccache SCCACHE_CACHE_SIZE=20G RUSTC_WRAPPER=sccache && \
     touch src/main.rs && cargo build --release --features "${CARGO_FEATURES}" \
     && cp /app/target/release/litepod-api /app/api-binary
 

@@ -54,6 +54,10 @@ export type Server = {
 	state: ServerState;
 	public_address: string | null;
 	reverse_ssh?: boolean;
+	require_pq_kex?: boolean;
+	ssh_kex?: string | null;
+	ssh_kex_post_quantum?: boolean | null;
+	ssh_key_algorithm?: string | null;
 	ssh_host: string | null;
 	ssh_port: number | null;
 	ssh_user: string | null;
@@ -167,6 +171,7 @@ export type ServerMaintenanceResult = {
 export type SshKeyType = 'ed25519' | 'ecdsa' | 'mldsa44-ed25519' | 'mldsa87-p384';
 
 export type CreateServerInput = {
+	require_pq_kex?: boolean;
 	reverse_ssh?: boolean;
 	name: string;
 	host: string;
@@ -175,7 +180,10 @@ export type CreateServerInput = {
 	ingress_mode: Exclude<IngressMode, 'central'>;
 	podman_mode: PodmanMode;
 	public_address?: string;
-	credential: { kind: 'generate'; key_type?: SshKeyType } | { kind: 'import'; private_key: string };
+	credential:
+		| { kind: 'auto' }
+		| { kind: 'generate'; key_type?: SshKeyType }
+		| { kind: 'import'; private_key: string };
 	role: ServerRole;
 };
 

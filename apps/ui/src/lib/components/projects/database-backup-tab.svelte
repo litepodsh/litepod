@@ -193,8 +193,8 @@
 	}
 </script>
 
-<div class="grid gap-6">
-	<Card.Root class="max-w-3xl overflow-hidden">
+<div class="grid min-w-0 items-start gap-4 2xl:grid-cols-[22rem_minmax(0,1fr)]">
+	<Card.Root class="min-w-0 overflow-hidden shadow-none">
 		<Card.Header>
 			<div class="flex items-center gap-2">
 				<BackupIcon class="size-4 text-muted-foreground" />
@@ -218,7 +218,7 @@
 						onCheckedChange={(next) => (enabledInput = next)} />
 				</div>
 
-				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+				<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
 					<div class="grid gap-1">
 						<label class="text-sm font-medium leading-none" for="backup-cron"
 							>{t('projects.db_backup.cron')}</label>
@@ -242,7 +242,7 @@
 							oninput={(e) => (retentionInput = e.currentTarget.value)} />
 						<p class="text-xs text-muted-foreground">{t('projects.db_backup.retention_hint')}</p>
 					</div>
-					<div class="grid gap-1">
+					<div class="col-span-full grid min-w-0 gap-1">
 						<label class="text-sm font-medium leading-none" for="backup-target"
 							>{t('projects.db_backup.destination')}</label>
 						<SearchableDropdown
@@ -299,7 +299,7 @@
 		</Card.Content>
 	</Card.Root>
 
-	<Card.Root class="max-w-3xl overflow-hidden">
+	<Card.Root class="min-w-0 overflow-hidden shadow-none">
 		<Card.Header>
 			<Card.Title>{t('projects.db_backup.history')}</Card.Title>
 		</Card.Header>

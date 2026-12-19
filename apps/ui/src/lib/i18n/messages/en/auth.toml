@@ -1,3 +1,18 @@
+[cli]
+access = "The CLI can view your profile, organizations, projects, applications, metrics, deployments and logs where you have permission. Logs may contain sensitive data. Access expires after 90 days, even with regular use. You can revoke it earlier in your account tokens."
+approve = "Authorize"
+approved = "Access granted. Return to your terminal."
+code = "Terminal code"
+denied = "Access denied. You can close this tab."
+deny = "Deny"
+deploy = "Also allow deploying, starting and stopping apps and rolling back deployments in all organizations where you have these permissions, including production."
+error = "Could not verify the request. Check your session and code or start again in the terminal."
+paste = "Pasting a complete code authorizes the connection. If you type it, press Enter to authorize or choose Deny."
+retry = "Enter the code again and press Enter to authorize."
+shell = "Allow a shell in containers where you have execution permission. This can run commands and access secrets and volumes, including in production."
+title = "Connect Litepod CLI"
+warning = "Only use a code you just requested in your own terminal. If someone sent you the code, deny the request."
+
 [forgot_password]
 back_to_sign_in = "Back to sign in"
 check_email = "Check your email"

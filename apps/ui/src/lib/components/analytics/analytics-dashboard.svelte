@@ -1,15 +1,14 @@
 <script lang="ts">
 	import LinePanel from './line-panel.svelte';
-	import StatTile from './stat-tile.svelte';
 	import {
 		compactNumber,
 		formatLatency,
 		type Analytics,
+		type AnalyticsApp,
 		type SlowEntry,
 		type TopEntry,
 	} from '#lib/clients/analytics-client.js';
 	import { formatBytes } from '#lib/clients/container-metrics-client.js';
-	import type { OrganizationApp } from '#lib/utils/organization-apps.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
 	/** The dense, Grafana-style view of the same data as the overview. */
@@ -19,20 +18,14 @@
 		onpath,
 	}: {
 		data: Analytics;
-		apps?: OrganizationApp[];
+		apps?: AnalyticsApp[];
 		/** Opens the detail of one endpoint. */
-		onpath: (path: string) => void;
+		onpath?: (path: string, appId?: string) => void;
 	} = $props();
 
 	const count = (value: number) => compactNumber(value, i18n.locale);
-	const percent = (value: number) => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`;
-	const labels = $derived({
-		name: t('analytics.dashboard.name'),
-		last: t('analytics.dashboard.last'),
-		min: t('analytics.dashboard.min'),
-		max: t('analytics.dashboard.max'),
-	});
-
+	const percent = (value: number) =>
+		(value / 100).toLocaleString(i18n.locale, { style: 'percent', maximumSignificantDigits: 3 });
 	let s = $derived(data.series);
 	let ts = $derived(s.map((p) => p.ts));
 	const share = (part: (p: (typeof s)[number]) => number) =>
@@ -42,15 +35,10 @@
 	type Gauge = {
 		title: string;
 		head: string;
-		rows: (TopEntry & { label: string; href?: string; path?: string })[];
+		rows: (TopEntry & { label: string; href?: string })[];
 	};
 	let gauges = $derived.by(() => {
 		const out: Gauge[] = [
-			{
-				title: t('analytics.dashboard.top_pages'),
-				head: t('analytics.dashboard.page'),
-				rows: data.paths.map((row) => ({ ...row, label: row.key, path: row.key })),
-			},
 			{
 				title: t('analytics.dashboard.top_domains'),
 				head: t('analytics.dashboard.domain'),
@@ -92,7 +80,7 @@
 		rows: (SlowEntry & {
 			id: string;
 			label: string;
-			app?: OrganizationApp;
+			app?: AnalyticsApp;
 			href?: string;
 			path?: string;
 		})[];
@@ -100,8 +88,9 @@
 	const appName = (id: string) =>
 		appById.get(id)?.application.name ?? t('analytics.panel.other_app');
 	let slowTables = $derived.by(() => {
-		const out: SlowTable[] = [
-			{
+		const out: SlowTable[] = [];
+		if (onpath)
+			out.push({
 				title: t('analytics.dashboard.slow_endpoints'),
 				head: t('analytics.dashboard.endpoint'),
 				full: true,
@@ -112,13 +101,13 @@
 					path: row.key,
 					app: row.application_id ? appById.get(row.application_id) : undefined,
 				})),
-			},
-			{
-				title: t('analytics.dashboard.slow_domains'),
-				head: t('analytics.dashboard.domain'),
-				rows: data.slow_hosts.map((row) => ({ ...row, id: row.key, label: row.key })),
-			},
-		];
+			});
+		out.push({
+			title: t('analytics.dashboard.slow_domains'),
+			full: !onpath,
+			head: t('analytics.dashboard.domain'),
+			rows: data.slow_hosts.map((row) => ({ ...row, id: row.key, label: row.key })),
+		});
 		if (apps)
 			out.push({
 				title: t('analytics.dashboard.slow_apps'),
@@ -140,13 +129,12 @@
 		title={t('analytics.dashboard.duration')}
 		{ts}
 		legend
-		{labels}
 		format={formatLatency}
 		series={[
-			{ label: 'p95', color: 'text-destructive', values: s.map((p) => p.p95_ms) },
+			{ label: 'p95', color: 'text-primary', values: s.map((p) => p.p95_ms) },
 			{
 				label: t('analytics.dashboard.average'),
-				color: 'text-warning',
+				color: 'text-muted-foreground',
 				values: s.map((p) => p.avg_ms),
 			},
 		]} />
@@ -155,12 +143,11 @@
 		title={t('analytics.dashboard.error_rate')}
 		{ts}
 		legend
-		{labels}
 		format={percent}
 		series={[
 			{
 				label: t('analytics.dashboard.all'),
-				color: 'text-primary',
+				color: 'text-foreground',
 				values: share((p) => p.errors_4xx + p.errors_5xx),
 			},
 			{ label: '4xx', color: 'text-warning', values: share((p) => p.errors_4xx) },
@@ -168,63 +155,44 @@
 		]} />
 
 	<LinePanel
-		class="quarter"
-		title={t('analytics.dashboard.requests')}
-		{ts}
-		{labels}
-		format={count}
-		series={[
-			{
-				label: t('analytics.dashboard.requests'),
-				color: 'text-success',
-				values: s.map((p) => p.requests),
-			},
-		]} />
-	<LinePanel
-		class="quarter"
+		class="half"
 		title={t('analytics.dashboard.bandwidth')}
 		{ts}
-		{labels}
 		format={formatBytes}
 		series={[
 			{
 				label: t('analytics.dashboard.bandwidth'),
-				color: 'text-info',
+				color: 'text-primary',
 				values: s.map((p) => p.bytes_out),
 			},
 		]} />
-	<div class="quarter stats">
-		<StatTile
-			title={t('analytics.dashboard.total_requests')}
-			value={count(data.totals.requests)}
-			values={s.map((p) => p.requests)}
-			tone="info" />
-		<StatTile
-			title={t('analytics.dashboard.server_errors')}
-			value={count(data.totals.errors_5xx)}
-			values={s.map((p) => p.errors_5xx)}
-			tone="destructive" />
-	</div>
-	<div class="quarter stats">
-		<StatTile
-			title={t('analytics.dashboard.client_errors')}
-			value={count(data.totals.errors_4xx)}
-			values={s.map((p) => p.errors_4xx)}
-			tone="warning" />
-		<StatTile
-			title={t('analytics.dashboard.data_sent')}
-			value={formatBytes(data.totals.bytes_out)}
-			values={s.map((p) => p.bytes_out)}
-			tone="success" />
-	</div>
-
+	<LinePanel
+		class="half"
+		title={t('analytics.panel.errors_count', {
+			count: count(data.totals.errors_4xx + data.totals.errors_5xx),
+		})}
+		{ts}
+		format={count}
+		series={[
+			{ label: '4xx', color: 'text-warning', values: s.map((p) => p.errors_4xx) },
+			{ label: '5xx', color: 'text-destructive', values: s.map((p) => p.errors_5xx) },
+		]}>
+		{#snippet summary()}
+			<div class="flex gap-4 text-xs tabular-nums">
+				<span class="flex items-center gap-2"
+					><i class="h-0.5 w-3 bg-warning"></i>4xx · {count(data.totals.errors_4xx)}</span>
+				<span class="flex items-center gap-2"
+					><i class="h-0.5 w-3 bg-destructive"></i>5xx · {count(data.totals.errors_5xx)}</span>
+			</div>
+		{/snippet}
+	</LinePanel>
 	{#each slowTables as table (table.title)}
 		{@const slowest = Math.max(1, ...table.rows.map((row) => row.avg_ms ?? 0))}
 		<section
 			class="{table.full
 				? 'full'
-				: 'half'} flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3">
-			<h3 class="text-[13px] font-medium">{table.title}</h3>
+				: 'half'} flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-4">
+			<h3 class="text-sm font-semibold">{table.title}</h3>
 			<div class="overflow-x-auto">
 				<table class="w-full min-w-[520px] table-fixed text-[13px] tabular-nums">
 					<thead>
@@ -241,13 +209,12 @@
 					<tbody>
 						{#each table.rows as row (row.id)}
 							<tr class="border-t">
-								<td
-									class="truncate py-2 pr-3 font-mono text-[12.5px] text-primary"
-									title={row.label}>
+								<td class="truncate py-2 pr-3 font-mono text-[13px]" title={row.label}>
 									{#if row.path}<button
 											type="button"
 											class="hover:underline"
-											onclick={() => onpath(row.path ?? '')}>{row.label}</button
+											onclick={() => onpath?.(row.path ?? '', row.application_id)}
+											>{row.label}</button
 										>{:else if row.href}<a href={row.href} class="hover:underline">{row.label}</a
 										>{:else}{row.label}{/if}
 									{#if row.application_id}
@@ -258,9 +225,9 @@
 									{/if}
 								</td>
 								<td class="py-2">
-									<span class="lp-well block h-4 overflow-hidden rounded-[3px] bg-muted">
+									<span class="block h-1.5 overflow-hidden rounded-[3px] bg-muted">
 										<i
-											class="block h-full rounded-[3px] bg-gradient-to-r from-warning to-destructive"
+											class="block h-full rounded-[3px] bg-primary"
 											style="width: {((row.avg_ms ?? 0) / slowest) * 100}%"></i>
 									</span>
 								</td>
@@ -283,8 +250,8 @@
 
 	{#each gauges as gauge (gauge.title)}
 		{@const top = Math.max(1, ...gauge.rows.map((row) => row.requests))}
-		<section class="half flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3">
-			<h3 class="text-[13px] font-medium">{gauge.title}</h3>
+		<section class="half flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-4">
+			<h3 class="text-sm font-semibold">{gauge.title}</h3>
 			<table class="w-full table-fixed text-[13px] tabular-nums">
 				<thead>
 					<tr class="text-muted-foreground">
@@ -296,18 +263,14 @@
 				<tbody>
 					{#each gauge.rows as row (row.key)}
 						<tr class="border-t">
-							<td class="truncate py-2 pr-3 font-mono text-[12.5px] text-primary">
-								{#if row.path}<button
-										type="button"
-										class="hover:underline"
-										onclick={() => onpath(row.path ?? '')}>{row.label}</button
-									>{:else if row.href}<a href={row.href} class="hover:underline">{row.label}</a
+							<td class="truncate py-2 pr-3 font-mono text-[13px]">
+								{#if row.href}<a href={row.href} class="hover:underline">{row.label}</a
 									>{:else}{row.label}{/if}
 							</td>
 							<td class="py-2">
-								<span class="lp-well block h-4 overflow-hidden rounded-[3px] bg-muted">
+								<span class="block h-1.5 overflow-hidden rounded-[3px] bg-muted">
 									<i
-										class="block h-full rounded-[3px] bg-gradient-to-r from-info to-primary"
+										class="block h-full rounded-[3px] bg-primary"
 										style="width: {(row.requests / top) * 100}%"></i>
 								</span>
 							</td>
@@ -325,37 +288,18 @@
 </div>
 
 <style>
-	/* A 4-column panel grid like a Grafana row; halves stack on tablets, all on phones. */
 	.dash {
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: 8px;
-		align-items: start;
+		gap: 16px;
+		grid-template-columns: minmax(0, 1fr);
 	}
-	.dash > :global(.half) {
-		grid-column: span 2;
-	}
-	.dash > .full {
-		grid-column: 1 / -1;
-	}
-	.stats {
-		display: grid;
-		gap: 8px;
-	}
-	@media (max-width: 1100px) {
+	@container (min-width: 48rem) {
 		.dash {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
-	}
-	@media (max-width: 640px) {
-		.dash {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.dash > :global(.half) {
-			grid-column: auto;
-		}
-		.stats {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+		.dash > .full,
+		.dash > .half:last-child:nth-child(odd) {
+			grid-column: 1/-1;
 		}
 	}
 </style>

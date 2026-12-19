@@ -14,6 +14,8 @@ use crate::{
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ServerFacts {
+    pub ssh_kex: Option<String>,
+    pub ssh_key_algorithm: Option<String>,
     pub os: Option<String>,
     pub version: Option<String>,
     pub architecture: Option<String>,
@@ -323,7 +325,7 @@ esac
 "#;
 
 pub(crate) fn target(server: &ServerRecord) -> Result<SshTarget, AppError> {
-    SshTarget::parse(
+    let mut target = SshTarget::parse(
         server
             .ssh_host
             .as_deref()
@@ -335,7 +337,9 @@ pub(crate) fn target(server: &ServerRecord) -> Result<SshTarget, AppError> {
             .ssh_user
             .as_deref()
             .ok_or_else(|| AppError::InternalError("Remote server has no SSH user".into()))?,
-    )
+    )?;
+    target.require_pq_kex = server.require_pq_kex;
+    Ok(target)
 }
 
 pub(crate) fn credentials(server: &ServerRecord) -> Result<(&str, &str, Option<&str>), AppError> {
@@ -1172,7 +1176,7 @@ fn meminfo_total_bytes(meminfo: &str) -> Option<u64> {
 }
 
 // A shared SSH session could have authenticated with a different management key.
-async fn verify_login(server: &ServerRecord) -> Result<String, AppError> {
+async fn verify_login(server: &ServerRecord) -> Result<SshRun, AppError> {
     let (key, fingerprint, known_hosts) = credentials(server)?;
     let run = SshExecutor::run_fresh_login(
         &target(server)?,
@@ -1197,13 +1201,16 @@ async fn verify_login(server: &ServerRecord) -> Result<String, AppError> {
             super::ssh::clamp_tail(&run.stderr, 500)
         )));
     }
-    Ok(run.stdout)
+    Ok(run)
 }
 
 async fn collect_facts(
     server: &ServerRecord,
-    os_release: String,
+    login: SshRun,
 ) -> Result<(ServerFacts, ServerState), AppError> {
+    let os_release = login.stdout;
+    let (key, _, _) = credentials(server)?;
+    let public = SshExecutor::public_key_from_encrypted(key).await?;
     let state = classify_os(&os_release);
     let architecture = command(server, &["uname", "-m"])
         .await
@@ -1249,6 +1256,8 @@ async fn collect_facts(
     };
     Ok((
         ServerFacts {
+            ssh_kex: login.kex,
+            ssh_key_algorithm: public.split_whitespace().next().map(str::to_owned),
             os: os_value(&os_release, "ID="),
             version: os_value(&os_release, "VERSION_ID="),
             architecture,
@@ -1313,8 +1322,7 @@ pub async fn health_check(server: &ServerRecord) -> Result<(ServerFacts, ServerS
             )
         })?;
     }
-    let os_release = command(server, &["cat", "/etc/os-release"]).await?;
-    let (facts, state) = collect_facts(server, os_release).await?;
+    let (facts, state) = collect_facts(server, verify_login(server).await?).await?;
     Ok((
         facts,
         if state == ServerState::Unsupported {
@@ -2069,7 +2077,7 @@ where
     // Determine the distro family up front and fail fast, instead of only discovering an
     // unsupported host in the final preflight() call below, after package/systemd steps have
     // already run.
-    let os_release = verify_login(server).await?;
+    let os_release = verify_login(server).await?.stdout;
     let family = distro::DistroFamily::detect(&os_release).ok_or_else(|| {
         AppError::ValidationError(
             "Only Debian/Ubuntu, Fedora, Arch, Alpine, and FreeBSD servers are supported".into(),

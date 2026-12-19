@@ -8,22 +8,23 @@
 		inputRef = $bindable(null),
 		recovery = false,
 		emailCode = false,
+		deviceCode = false,
 		...props
 	}: Pick<
 		ComponentProps<typeof InputOTP.Root>,
 		'inputRef' | 'inputId' | 'value' | 'disabled' | 'aria-describedby'
-	> & { recovery?: boolean; emailCode?: boolean } = $props();
+	> & { recovery?: boolean; emailCode?: boolean; deviceCode?: boolean } = $props();
 
-	const alphanumeric = $derived(recovery || emailCode);
-	const groupSize = $derived(recovery ? 4 : 3);
+	const alphanumeric = $derived(recovery || emailCode || deviceCode);
+	const groupSize = $derived(deviceCode ? 5 : recovery ? 4 : 3);
 </script>
 
 <InputOTP.Root
 	{...props}
 	bind:value
 	bind:inputRef
-	name={recovery ? 'recovery-code' : emailCode ? 'email-code' : 'totp'}
-	autocomplete={recovery ? 'off' : 'one-time-code'}
+	name={deviceCode ? 'device-code' : recovery ? 'recovery-code' : emailCode ? 'email-code' : 'totp'}
+	autocomplete={deviceCode || recovery ? 'off' : 'one-time-code'}
 	autocapitalize={alphanumeric ? 'characters' : 'off'}
 	inputmode={alphanumeric ? 'text' : 'numeric'}
 	maxlength={groupSize * 2}
@@ -35,7 +36,9 @@
 					.replace(/[^A-Z0-9]/g, '')
 					.slice(0, 6)
 			: text.replace(/[\s-]/g, '')}
-	class={recovery
+	class={deviceCode
+		? 'w-fit max-w-full gap-1 [--otp-cell-width:clamp(1rem,6vw,2rem)] uppercase'
+		: recovery
 		? 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.25rem,7vw,2.5rem)] uppercase'
 		: 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.5rem,9vw,3rem)] uppercase'}>
 	{#snippet children({ cells })}

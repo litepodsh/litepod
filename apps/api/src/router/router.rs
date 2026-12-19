@@ -330,6 +330,8 @@ pub fn create_router(state: SharedState) -> Router {
         .merge(login_route)
         // OAuth for the MCP endpoint: public, and throttled like the rest of auth.
         .merge(oauth::routes())
+        .route("/oauth/cli/device", post(crate::handler::cli_auth::device))
+        .route("/oauth/cli/token", post(crate::handler::cli_auth::exchange))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_rate_limit_middleware,
@@ -450,8 +452,10 @@ pub fn create_router(state: SharedState) -> Router {
         .route("/api/v1/organizations/{organization_id}/servers/{server_id}/podman/metrics/stream", get(podman_console::metrics_stream_handler))
         .route("/api/v1/organizations/{organization_id}/servers/{server_id}/podman/metrics/history", get(crate::metrics_history::server_history_handler))
         .route("/api/v1/organizations/{organization_id}/metrics/retention", get(crate::metrics_history::get_retention_handler).put(crate::metrics_history::update_retention_handler))
+        .route("/api/v1/organizations/{organization_id}/servers/{server_id}/analytics", get(crate::metrics_history::requests::organization_analytics_handler))
         .route("/api/v1/organizations/{organization_id}/analytics", get(crate::metrics_history::requests::organization_analytics_handler))
         .route("/api/v1/organizations/{organization_id}/analytics/sparklines", get(crate::metrics_history::requests::organization_sparklines_handler))
+        .route("/api/v1/organizations/{organization_id}/servers/{server_id}/analytics/path", get(crate::metrics_history::requests::organization_path_analytics_handler))
         .route("/api/v1/organizations/{organization_id}/analytics/path", get(crate::metrics_history::requests::organization_path_analytics_handler))
         .route("/api/v1/organizations/{organization_id}/servers/{server_id}/podman/logs/{id}", get(podman_console::container_logs_handler))
         .route("/api/v1/organizations/{organization_id}/servers/{server_id}/podman/logs/{id}/stream", get(podman_console::container_logs_stream_handler))
@@ -1436,6 +1440,8 @@ pub fn create_router(state: SharedState) -> Router {
         )
         .merge(terminal::routes())
         .merge(oauth::session_routes())
+        .route("/api/v1/account/cli/authorize", post(crate::handler::cli_auth::authorize)
+            .layer(middleware::from_fn_with_state(state.clone(), auth_rate_limit_middleware)))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,

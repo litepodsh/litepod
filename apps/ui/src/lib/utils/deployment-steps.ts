@@ -1,3 +1,4 @@
+import { isActiveDeployment } from './deployment-run-presentation';
 import type { DeploymentRunStepDto } from '#lib/clients/project-client.js';
 import { deploymentSteps } from '#lib/preview/preview-data.js';
 
@@ -5,8 +6,6 @@ export type StepState = 'done' | 'run' | 'todo' | 'failed' | 'skipped';
 /** `name` is the API step key (`clone`, `health_check`, ...), translated by the viewer. */
 export type DeploymentStep = { name: string; state: StepState; durationMs?: number | null };
 export type StepKind = 'compose' | 'git' | 'image';
-
-const ACTIVE = ['queued', 'building', 'deploying', 'cancel_requested'];
 
 const STATE: Record<DeploymentRunStepDto['status'], StepState> = {
 	pending: 'todo',
@@ -46,7 +45,7 @@ export function stepsFromLog(_lines: string[], kind: StepKind, status: string): 
 	return deploymentSteps(kind).map((name, index) => ({
 		name: name === 'Health' ? 'health_check' : name.toLowerCase(),
 		state:
-			status === 'succeeded' ? 'done' : ACTIVE.includes(status) && index === 0 ? 'run' : 'todo',
+			status === 'succeeded' ? 'done' : isActiveDeployment(status) && index === 0 ? 'run' : 'todo',
 	}));
 }
 
@@ -63,7 +62,7 @@ export function runSteps(
 ): { steps: DeploymentStep[]; preview: boolean } {
 	const real = stepsFromRun(run.steps);
 	if (real.length > 0) return { steps: real, preview: false };
-	if (ACTIVE.includes(status) || LIFECYCLE.includes(run.triggered_by ?? '')) {
+	if (isActiveDeployment(status) || LIFECYCLE.includes(run.triggered_by ?? '')) {
 		return { steps: [], preview: false };
 	}
 	return { steps: stepsFromLog([], stepKind(run.source_type), status), preview: true };

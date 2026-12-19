@@ -21,6 +21,15 @@ pub struct PodmanHostInfo {
 /// can be walked directly; `None` means every operation needs a helper container.
 pub type VolumeAccessCache = RwLock<HashMap<String, Option<PathBuf>>>;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ExecKey {
+    pub user_id: String,
+    pub token_id: Option<String>,
+    pub target: String,
+    pub container: String,
+    pub exec_id: String,
+}
+
 pub struct PendingExec {
     pub exec: Exec,
     /// Keeps the SSH Unix-socket relay alive until the terminal WebSocket
@@ -38,7 +47,7 @@ pub struct AppState {
     /// The internal address Caddy uses for litepod's own UI/API server route.
     pub caddy_server_upstream: String,
     pub podman_socket: String,
-    pub pending_execs: Mutex<HashMap<String, PendingExec>>,
+    pub pending_execs: Mutex<HashMap<ExecKey, PendingExec>>,
     pub data_dir: std::path::PathBuf,
     pub data_volume: Option<String>,
     pub host_data_dir: std::path::PathBuf,

@@ -11,6 +11,7 @@
 	let containers = $state(true);
 	let images = $state(true);
 	let volumes = $state(true);
+	let railpackCache = $state(false);
 	let result = $state<PruneResult | null>(null);
 	let historyDialogOpen = $state(false);
 	let deletingHistory = $state(false);
@@ -23,6 +24,9 @@
 		images_space: number;
 		volumes_freed: number;
 		volumes_space: number;
+		railpack_cache_freed: number;
+		railpack_cache_space: number;
+		railpack_cache_skipped: number;
 	}
 
 	interface DeploymentHistoryResult {
@@ -43,7 +47,7 @@
 		try {
 			const response = await api<PruneResult>('/api/v1/maintenance/prune', {
 				method: 'POST',
-				body: JSON.stringify({ containers, images, volumes }),
+				body: JSON.stringify({ containers, images, volumes, railpack_cache: railpackCache }),
 			});
 			result = response.data;
 			toast.success(t('operations.maintenance.pruning_completed'));
@@ -96,7 +100,7 @@
 		</p>
 		<div class="space-y-3">
 			<label class="flex items-center gap-3">
-				<SoftCheckbox bind:checked={containers} />
+				<SoftCheckbox bind:checked={containers} disabled={pruning} />
 				<div>
 					<p class="font-medium">{t('operations.maintenance.containers')}</p>
 					<p class="text-sm text-muted-foreground">
@@ -105,7 +109,7 @@
 				</div>
 			</label>
 			<label class="flex items-center gap-3">
-				<SoftCheckbox bind:checked={images} />
+				<SoftCheckbox bind:checked={images} disabled={pruning} />
 				<div>
 					<p class="font-medium">{t('operations.maintenance.images')}</p>
 					<p class="text-sm text-muted-foreground">
@@ -114,7 +118,7 @@
 				</div>
 			</label>
 			<label class="flex items-center gap-3">
-				<SoftCheckbox bind:checked={volumes} />
+				<SoftCheckbox bind:checked={volumes} disabled={pruning} />
 				<div>
 					<p class="font-medium">{t('operations.maintenance.volumes')}</p>
 					<p class="text-sm text-muted-foreground">
@@ -122,57 +126,73 @@
 					</p>
 				</div>
 			</label>
+			<label class="flex items-center gap-3">
+				<SoftCheckbox bind:checked={railpackCache} disabled={pruning} />
+				<div>
+					<p class="font-medium">{t('operations.maintenance.railpack_cache')}</p>
+					<p class="text-sm text-muted-foreground">
+						{t('operations.maintenance.railpack_cache_description')}
+					</p>
+				</div>
+			</label>
 		</div>
 
 		<div class="lp-groove-t -mx-4 mt-5 px-4 pt-4 sm:-mx-5 sm:px-5">
-			<Button onclick={runPrune} disabled={pruning || (!containers && !images && !volumes)}>
+			<Button
+				onclick={runPrune}
+				disabled={pruning || (!containers && !images && !volumes && !railpackCache)}>
 				{pruning ? t('operations.maintenance.pruning') : t('operations.maintenance.run_prune')}
 			</Button>
 		</div>
 	</div>
 
 	{#if result}
+		{@const rows = [
+			{
+				label: t('operations.maintenance.containers'),
+				count: result.containers_freed,
+				space: result.containers_space,
+			},
+			{
+				label: t('operations.maintenance.images'),
+				count: result.images_freed,
+				space: result.images_space,
+			},
+			{
+				label: t('operations.maintenance.volumes'),
+				count: result.volumes_freed,
+				space: result.volumes_space,
+			},
+			{
+				label: t('operations.maintenance.railpack_cache'),
+				count: result.railpack_cache_freed,
+				space: result.railpack_cache_space,
+				skipped: result.railpack_cache_skipped,
+			},
+		]}
 		<div class="lp-raised rounded-2xl border bg-card p-4 sm:p-5">
 			<h3 class="mb-4 text-[15px] font-semibold">{t('operations.maintenance.results')}</h3>
-			<div class="grid gap-4 sm:grid-cols-3">
-				{#if result.containers_freed > 0 || result.containers_space > 0}
+			<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+				{#each rows.filter((row) => row.count || row.space || row.skipped) as row}
 					<div class="lp-inset rounded-xl bg-muted/50 p-4">
-						<p class="text-sm text-muted-foreground">{t('operations.maintenance.containers')}</p>
+						<p class="text-sm text-muted-foreground">{row.label}</p>
 						<p class="text-2xl font-semibold">
-							{t('operations.maintenance.removed', { count: result.containers_freed })}
+							{t('operations.maintenance.removed', { count: row.count })}
 						</p>
 						<p class="text-sm text-muted-foreground">
-							{t('operations.maintenance.freed', {
-								amount: formatBytes(result.containers_space),
-							})}
+							{t('operations.maintenance.freed', { amount: formatBytes(row.space) })}
 						</p>
+						{#if row.skipped}
+							<p class="text-sm text-muted-foreground">
+								{t('operations.maintenance.railpack_cache_skipped', { count: row.skipped })}
+							</p>
+						{/if}
 					</div>
-				{/if}
-				{#if result.images_freed > 0 || result.images_space > 0}
-					<div class="lp-inset rounded-xl bg-muted/50 p-4">
-						<p class="text-sm text-muted-foreground">{t('operations.maintenance.images')}</p>
-						<p class="text-2xl font-semibold">
-							{t('operations.maintenance.removed', { count: result.images_freed })}
-						</p>
-						<p class="text-sm text-muted-foreground">
-							{t('operations.maintenance.freed', { amount: formatBytes(result.images_space) })}
-						</p>
-					</div>
-				{/if}
-				{#if result.volumes_freed > 0 || result.volumes_space > 0}
-					<div class="lp-inset rounded-xl bg-muted/50 p-4">
-						<p class="text-sm text-muted-foreground">{t('operations.maintenance.volumes')}</p>
-						<p class="text-2xl font-semibold">
-							{t('operations.maintenance.removed', { count: result.volumes_freed })}
-						</p>
-						<p class="text-sm text-muted-foreground">
-							{t('operations.maintenance.freed', { amount: formatBytes(result.volumes_space) })}
-						</p>
-					</div>
-				{/if}
-				{#if result.containers_freed === 0 && result.images_freed === 0 && result.volumes_freed === 0 && result.containers_space === 0 && result.images_space === 0 && result.volumes_space === 0}
-					<p class="text-sm text-muted-foreground">{t('operations.maintenance.no_resources')}</p>
-				{/if}
+				{:else}
+					<p class="col-span-full text-sm text-muted-foreground">
+						{t('operations.maintenance.no_resources')}
+					</p>
+				{/each}
 			</div>
 		</div>
 	{/if}

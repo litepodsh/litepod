@@ -4,6 +4,8 @@
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import TerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import SshNegotiation from './ssh-negotiation.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -127,19 +129,22 @@
 
 	// Step 2
 	let keySource = $state<'generate' | 'import'>('generate');
-	const keyLabels: Record<SshKeyType, string> = {
+	const keyLabels: Record<SshKeyType | 'auto', string> = {
+		auto: t('servers.connect.key_auto'),
 		ed25519: 'Ed25519',
 		ecdsa: 'ECDSA P-256',
 		'mldsa44-ed25519': 'ML-DSA-44 + Ed25519',
 		'mldsa87-p384': 'ML-DSA-87 + P-384',
 	};
-	let keyType = $state<SshKeyType>('ed25519');
+	let keyType = $state<SshKeyType | 'auto'>('auto');
+	let requirePqKex = $state(false);
 	let keyTypes = $state<SshKeyType[] | null>(null);
 	let privateKey = $state('');
 
 	// Step 3
 	let publicKey = $state('');
 	let authorizedKeysCommand = $state('');
+	const quotedCommand = $derived("'" + authorizedKeysCommand.replaceAll("'", "'\\''") + "'");
 
 	// Step 4
 	let fingerprint = $state<string | null>(null);
@@ -204,7 +209,8 @@
 		publicAddress = '';
 		rootfulForcedByUser = false;
 		keySource = 'generate';
-		keyType = 'ed25519';
+		keyType = 'auto';
+		requirePqKex = false;
 		keyTypes = null;
 		privateKey = '';
 		publicKey = '';
@@ -347,6 +353,7 @@
 			const registration = await createServer(organizationId, {
 				name: name.trim(),
 				reverse_ssh: reverse,
+				require_pq_kex: requirePqKex,
 				host: reverse ? '' : host.trim(),
 				port: reverse ? 22 : Number(port),
 				user: user.trim(),
@@ -358,7 +365,9 @@
 				credential:
 					keySource === 'import'
 						? { kind: 'import', private_key: privateKey }
-						: { kind: 'generate', key_type: keyType },
+						: keyType === 'auto'
+							? { kind: 'auto' }
+							: { kind: 'generate', key_type: keyType },
 			});
 			server = registration.server;
 			serverId = registration.server.id;
@@ -436,7 +445,7 @@
 			<Select.Trigger id="management-key-type" class="w-full">{keyLabels[keyType]}</Select.Trigger>
 			<Select.Content>
 				{#each Object.entries(keyLabels) as [value, label] (value)}
-					<Select.Item {value} disabled={!keyTypes?.includes(value as SshKeyType)}
+					<Select.Item {value} disabled={value !== 'auto' && !keyTypes?.includes(value as SshKeyType)}
 						>{label}</Select.Item>
 				{/each}
 			</Select.Content>
@@ -445,16 +454,28 @@
 			{keyTypes === null
 				? t('organizations.common.loading')
 				: keyTypes.length
-					? t('servers.connect.key_type_hint')
+					? keyType === 'auto'
+						? t('servers.connect.auto_hint')
+						: t('servers.connect.key_type_hint')
 					: t('servers.connect.key_types_unavailable')}
 		</p>
+	</div>
+{/snippet}
+
+{#snippet kexOption()}
+	<div class="grid gap-1.5">
+		<Label class="flex items-center gap-2" for="require-pq-kex">
+			<Checkbox id="require-pq-kex" bind:checked={requirePqKex} disabled={busy} />
+			{t('servers.connect.require_pq_kex')}
+		</Label>
+		<p class="text-xs text-muted-foreground">{t('servers.connect.pq_hint')}</p>
 	</div>
 {/snippet}
 
 {#snippet remoteCommand(command: string)}
 	<div class="flex items-start gap-2 rounded-md border bg-muted/50 p-2 font-mono text-xs">
 		<span class="mt-0.5 shrink-0 select-none text-muted-foreground">$</span>
-		<code class="min-w-0 flex-1 break-all whitespace-pre-wrap">{command}</code>
+		<code class="max-h-52 min-w-0 flex-1 overflow-auto break-all whitespace-pre-wrap">{command}</code>
 		<CopyButton
 			value={command}
 			label={null}
@@ -687,6 +708,7 @@
 
 							{#if reverse}
 								{@render keySelector()}
+								{@render kexOption()}
 								<p class="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
 									{t('servers.connect.reverse_requirements', { port: reversePort ?? 2222 })}
 								</p>
@@ -783,6 +805,8 @@
 							{/if}
 						</div>
 
+						{@render kexOption()}
+
 						{#snippet prepareCommands()}
 							{#if podmanMode === 'rootless'}
 								<p class="text-xs text-muted-foreground">
@@ -854,8 +878,8 @@
 
 						<div class="grid gap-2">
 							<Label>{t('servers.connect.label_public_key')}</Label>
-							<div class="rounded-md border bg-muted/50 p-3">
-								<code class="block font-mono text-xs break-all"
+							<div class="max-h-40 overflow-auto rounded-md border bg-muted/50 p-3">
+								<code class="block font-mono text-xs break-all whitespace-pre-wrap"
 									>{publicKey || t('organizations.common.loading')}</code>
 							</div>
 							{#if publicKey}
@@ -883,7 +907,7 @@
 									{t('servers.connect.install_root_hint')}
 								</p>
 								{@render remoteCommand(
-									`sudo -u ${user.trim()} bash -lc ${JSON.stringify(authorizedKeysCommand)}`,
+									`sudo -u ${user.trim()} bash -lc ${quotedCommand}`,
 								)}
 							{/if}
 						{/snippet}
@@ -915,7 +939,7 @@
 									<p class="text-xs text-muted-foreground">
 										{t('servers.connect.verify_command_hint')}
 									</p>
-									{@render remoteCommand('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')}
+									{@render remoteCommand('for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done')}
 								{/snippet}
 								{@render onYourServer(t('servers.connect.run_on_server'), verifyKey)}
 							</div>
@@ -942,6 +966,7 @@
 										</p>
 									</div>
 								</div>
+								<SshNegotiation {server} />
 								<dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
 									{#each [[t('servers.connect.fact_os'), [server.facts.os, server.facts.version]
 												.filter(Boolean)

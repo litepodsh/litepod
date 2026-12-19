@@ -43,7 +43,13 @@ export function queueEventAction(
 			return { type: 'ignore' };
 		}
 	}
-	if (context.livePaused || event.sequence === null || !context.run) return { type: 'ignore' };
+	if (
+		context.livePaused ||
+		event.sequence === null ||
+		!context.run ||
+		context.run.job_id !== event.job_id
+	)
+		return { type: 'ignore' };
 	if (context.run.logs.some((log) => log.sequence === event.sequence)) return { type: 'ignore' };
 	return {
 		type: 'append',

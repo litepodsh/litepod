@@ -8,6 +8,29 @@ set shell := ["bash", "-cu"]
 default:
     @just --list
 
+# Run the Litepod client from the current directory.
+[no-cd]
+[positional-arguments]
+lp *args:
+    @cargo run --quiet --manifest-path "{{justfile_directory()}}/cli/Cargo.toml" -- "$@"
+
+# Watch the Litepod client and restart the terminal UI on changes.
+[no-cd]
+tui:
+    #!/usr/bin/env bash
+    set -eu
+    export cli_dir="{{justfile_directory()}}/cli"
+    tty_state="$(stty -g)"
+    export tty_state
+    # A forced restart can leave the previous process in raw mode.
+    cargo watch -q --no-process-group -C "$PWD" -w "$cli_dir/crates" -w "$cli_dir/Cargo.toml" \
+        -s 'stty "$tty_state" && exec cargo run --quiet --manifest-path "$cli_dir/Cargo.toml" -- tui'
+
+# Run all Litepod client tests.
+[positional-arguments]
+cli-test *args:
+    @cargo test --manifest-path "{{justfile_directory()}}/cli/Cargo.toml" --workspace "$@"
+
 # Run API only (no file watching)
 api:
     cd "{{justfile_directory()}}/api" && env -u RUSTFLAGS cargo watch -w src -w migrations -w Cargo.toml -w .env -x run
@@ -204,7 +227,11 @@ ops-dev *args:
 
 # Build the Railpack builder image used by git deploys
 railpack-builder:
-    cd "{{justfile_directory()}}" && podman build -f Dockerfile.railpack-builder -t localhost/litepod-railpack-builder:rootless-v2 .
+    cd "{{justfile_directory()}}" && podman build -f Dockerfile.railpack-builder -t localhost/litepod-railpack-builder:rootless-v4 .
+
+# Compare BuildKit snapshotters in disposable rootless containers.
+railpack-bench:
+    bash scripts/bench-railpack-layers.sh
 
 # Start compose services
 compose-up:
@@ -365,8 +392,7 @@ _ensure-up-to-date:
 # dragonfly and caddy only rewrite the version files. Commit and push them
 # yourself, including scripts/install.sh, which lives in the web repo.
 # Bumping litepod also commits the pinned files, tags vX.Y.Z and (after a
-# prompt) pushes both, which triggers .github/workflows/release.yml. On main
-# it first dispatches a dry run there to warm the rust cache for the tag run.
+# prompt) pushes both atomically to trigger .github/workflows/release.yml.
 # Only litepod commits, so only litepod needs a clean, up-to-date tree.
 # Only litepod deploys automatically; dragonfly and caddy never do.
 bump component version:
@@ -460,25 +486,7 @@ _release-tag channel component:
     if [[ -t 0 ]]; then
         read -r -p "push ${branch} + ${tag} to origin (starts the release workflow)? [y/N] " answer
         if [[ "${answer}" == [yY] ]]; then
-            if [[ "${branch}" != main ]]; then
-                "${push_cmd[@]}"
-                exit 0
-            fi
-            # Actions caches are scoped per ref and a tag run only restores
-            # caches saved on main, so warm the rust cache with a dry run on
-            # main first. The tag run queues behind it (concurrency group
-            # `release`), so push the tag only once the dry run exists.
-            git push origin "HEAD:refs/heads/main"
-            sha="$(git rev-parse HEAD)"
-            gh workflow run release.yml --ref main -f version="${tag}" -f dry_run=true
-            for _ in $(seq 30); do
-                run_id="$(gh run list --workflow release.yml --event workflow_dispatch --commit "${sha}" -L1 --json databaseId -q '.[0].databaseId')"
-                [[ -n "${run_id}" ]] && break
-                sleep 2
-            done
-            [[ -n "${run_id:-}" ]] || { echo "dry run did not show up; tag not pushed. To release: git push origin refs/tags/${tag}" >&2; exit 1; }
-            echo "cache warm-up dry run: $(gh run view "${run_id}" --json url -q .url)"
-            git push origin "refs/tags/${tag}"
+            "${push_cmd[@]}"
             exit 0
         fi
     fi
@@ -693,6 +701,7 @@ release-dockerhub *ARGS:
     else
         just podx-lint
     fi
+    just deployment-regressions
     set -a; . podx/.env; set +a
     DOCKERHUB_USER=litepod
     DOCKERHUB_REPO=litepod
@@ -932,6 +941,10 @@ podman-machine-resize memory_pct="50" cpu_pct="":
     podman machine stop "$machine" 2>/dev/null || true
     podman machine set "$machine" "${args[@]}"
     podman machine start "$machine"
+
+# Run the same socket tests that gate publication.
+deployment-regressions:
+    bash scripts/test-deployment-regressions.sh
 
 # Run the API test suite. Optional filter, e.g. `just api-test updater`.
 api-test FILTER="":

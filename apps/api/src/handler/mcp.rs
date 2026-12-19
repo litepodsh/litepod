@@ -234,6 +234,13 @@ mod tests {
     use tower::ServiceExt;
 
     async fn router(user: &str, enabled: bool) -> (Router, std::path::PathBuf) {
+        router_as(crate::testing::auth_user(user), enabled).await
+    }
+
+    async fn router_as(
+        user: crate::security::middleware::auth::AuthUser,
+        enabled: bool,
+    ) -> (Router, std::path::PathBuf) {
         let (state, path) = crate::testing::test_state().await;
         crate::testing::seed_application(&state, "organization-a").await;
         sqlx::query("UPDATE organizations SET mcp_enabled = ?1 WHERE id = 'organization-a'")
@@ -243,7 +250,7 @@ mod tests {
             .unwrap();
         let router = Router::new()
             .route("/organizations/{organization_id}/mcp", post(mcp_handler))
-            .layer(Extension(crate::testing::auth_user(user)))
+            .layer(Extension(user))
             .with_state(state);
         (router, path)
     }
@@ -421,6 +428,49 @@ mod tests {
             "arguments": { "action": "stop", "application": "no-such-app" }
         });
         let (_, reply) = send(&router, "organization-a", call(4, "tools/call", params)).await;
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn only_a_sysadmin_checks_or_installs_instance_updates() {
+        let (router, path) = router("editor", true).await;
+        for (id, arguments) in [
+            (
+                1,
+                json!({ "name": "get", "arguments": { "resource": "instance_update" } }),
+            ),
+            (
+                2,
+                json!({ "name": "exec", "arguments": { "action": "update_instance", "version": "v9.9.9" } }),
+            ),
+        ] {
+            let (_, reply) =
+                send(&router, "organization-a", call(id, "tools/call", arguments)).await;
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("Only a sysadmin"), "{text}");
+        }
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn a_sysadmin_reads_instance_updates_and_cannot_install_what_was_not_found() {
+        let (router, path) = router_as(crate::testing::sysadmin_user("editor"), true).await;
+        let params = json!({ "name": "get", "arguments": { "resource": "instance_update" } });
+        let (_, reply) = send(&router, "organization-a", call(1, "tools/call", params)).await;
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        let status: Value = serde_json::from_str(text).unwrap();
+        // The test instance runs with the updater off, so nothing is installable.
+        assert_eq!(status["can_install"], false, "{status}");
+        assert!(status.get("current_version").is_some(), "{status}");
+
+        let params = json!({
+            "name": "exec",
+            "arguments": { "action": "update_instance", "version": "v9.9.9" }
+        });
+        let (_, reply) = send(&router, "organization-a", call(2, "tools/call", params)).await;
         assert_eq!(reply["result"]["isError"], true, "{reply}");
         crate::testing::cleanup_database(&path);
     }

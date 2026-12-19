@@ -32,6 +32,9 @@ fn required(tool: &str, arguments: &Value, new_project: bool) -> (Vec<Permission
         SET_COMPOSE_FILE | UPDATE_APPLICATION | SET_SOURCE | SET_MAINTENANCE => {
             (vec![AppUpdate], false)
         }
+        SET_BUILD_SERVER => (vec![AppUpdate], false),
+        // A move deploys on the target, like the panel's Move button followed by a deploy.
+        MOVE_APPLICATION => (vec![AppUpdate, AppDeploy], false),
         ADD_DOMAIN | UPDATE_DOMAIN | DELETE_DOMAIN => (vec![AppDomainsManage], false),
         CREATE_APPLICATION => (vec![AppCreate], false),
         CREATE_PROJECT => (vec![ProjectCreate], true),
@@ -156,6 +159,8 @@ mod tests {
             DEPLOY_ZIP,
             DEPLOY_REPOSITORY,
             LINK_DATABASE,
+            SET_BUILD_SERVER,
+            MOVE_APPLICATION,
         ] {
             assert!(!required(tool, &json!({}), false).0.is_empty(), "{tool}");
         }

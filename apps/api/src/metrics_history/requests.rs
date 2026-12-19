@@ -24,7 +24,7 @@ use std::{
 };
 
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     response::IntoResponse,
 };
 use duckdb::{Connection, params, params_from_iter};
@@ -1983,18 +1983,35 @@ pub async fn application_analytics_handler(
     .await?))
 }
 
+#[derive(Deserialize)]
+pub struct AnalyticsScope {
+    server_id: Option<String>,
+}
+
 /// The organization's applications this caller may read (`app.read` per environment).
 async fn readable_applications(
     state: &SharedState,
     org: &crate::security::middleware::org_scope::OrgScope,
+    server_id: Option<&str>,
 ) -> Result<Vec<String>, AppError> {
+    if let Some(id) = server_id {
+        if !org.permissions.allows(Permission::ServerRead, Target::Org) {
+            return Err(AppError::InsufficientPermissions);
+        }
+        crate::servers::repository::get_for_server_route(state, id, &org.organization_id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+    }
+    // Paths and visitors are recorded per app, so use the same current assignments throughout.
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query(
         "SELECT a.id, e.project_id, a.environment_id FROM applications a \
          JOIN environments e ON e.id = a.environment_id \
-         JOIN projects p ON p.id = e.project_id WHERE p.organization_id = ?1 AND a.maintenance_for IS NULL",
+         JOIN projects p ON p.id = e.project_id WHERE p.organization_id = ?1 \
+         AND a.maintenance_for IS NULL AND (?2 IS NULL OR a.server_id = ?2)",
     )
     .bind(&org.organization_id)
+    .bind(server_id)
     .fetch_all(&conn)
     .await?;
     let mut ids = Vec::new();
@@ -2017,9 +2034,10 @@ async fn readable_applications(
 pub async fn organization_analytics_handler(
     State(state): State<SharedState>,
     RequireOrg(org, _): RequireOrg<perm::OrgRead>,
+    Path(scope): Path<AnalyticsScope>,
     Query(query): Query<AnalyticsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let applications = readable_applications(&state, &org).await?;
+    let applications = readable_applications(&state, &org, scope.server_id.as_deref()).await?;
     let now_ms = chrono::Utc::now().timestamp_millis();
     let organization_id = org.organization_id;
     Ok(ok(with_db(move |conn| {
@@ -2038,6 +2056,7 @@ pub async fn organization_analytics_handler(
 #[derive(Debug, Deserialize)]
 pub struct PathAnalyticsQuery {
     pub path: String,
+    pub application_id: Option<String>,
     #[serde(default)]
     pub range: AnalyticsRange,
 }
@@ -2065,9 +2084,14 @@ pub async fn application_path_analytics_handler(
 pub async fn organization_path_analytics_handler(
     State(state): State<SharedState>,
     RequireOrg(org, _): RequireOrg<perm::OrgRead>,
+    Path(scope): Path<AnalyticsScope>,
     Query(query): Query<PathAnalyticsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let applications = readable_applications(&state, &org).await?;
+    let mut applications = readable_applications(&state, &org, scope.server_id.as_deref()).await?;
+    // Slow paths are ranked per app, even when two apps serve the same path.
+    if let Some(id) = query.application_id {
+        applications.retain(|app| app == &id);
+    }
     let now_ms = chrono::Utc::now().timestamp_millis();
     let organization_id = org.organization_id;
     Ok(ok(with_db(move |conn| {
@@ -2088,7 +2112,7 @@ pub async fn organization_sparklines_handler(
     State(state): State<SharedState>,
     RequireOrg(org, _): RequireOrg<perm::OrgRead>,
 ) -> Result<impl IntoResponse, AppError> {
-    let applications = readable_applications(&state, &org).await?;
+    let applications = readable_applications(&state, &org, None).await?;
     let now_ms = chrono::Utc::now().timestamp_millis();
     let organization_id = org.organization_id;
     Ok(ok(with_db(move |conn| {
@@ -2100,6 +2124,53 @@ pub async fn organization_sparklines_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn server_scope_only_includes_readable_current_assignments() {
+        use crate::testing::{cleanup_database, granted, seed_application, test_state};
+
+        let (state, path) = test_state().await;
+        let (_, _, app) = seed_application(&state, "organization-a").await;
+        seed_application(&state, "organization-b").await;
+        let org = granted("organization-a", "viewer", 3);
+        let server = Some("organization-a-server");
+        assert_eq!(
+            readable_applications(&state, &org, server).await.unwrap(),
+            [app.clone()]
+        );
+        assert!(matches!(
+            readable_applications(&state, &org, Some("organization-b-server")).await,
+            Err(AppError::ResourceNotFound)
+        ));
+        let member = granted("organization-a", "outsider", 4);
+        assert!(matches!(
+            readable_applications(&state, &member, server).await,
+            Err(AppError::InsufficientPermissions)
+        ));
+        sqlx::query(
+            "INSERT INTO servers (id, kind, name, organization_id, ingress_mode, state, ssh_host, ssh_port, ssh_user, created_at, updated_at)
+             VALUES ('other', 'ssh', 'other', 'organization-a', 'central', 'ready', '198.51.100.2', 22, 'litepod', 0, 0)",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE applications SET server_id = 'other' WHERE id = ?1")
+            .bind(&app)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert!(
+            readable_applications(&state, &org, server)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            readable_applications(&state, &org, None).await.unwrap(),
+            [app]
+        );
+        cleanup_database(&path);
+    }
 
     const NOW: i64 = 1_790_000_000_000;
 

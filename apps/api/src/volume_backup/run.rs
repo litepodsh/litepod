@@ -1,6 +1,6 @@
 //! Backups of the named volumes an application mounts — Compose volumes and
-//! managed volumes alike, keyed by Podman volume name. A run does
-//! `podman volume export` on the server the application runs on and uploads
+//! managed volumes alike, keyed by Podman volume name. A run archives the
+//! volume on the server the application runs on and uploads
 //! the tar to the policy's S3 destination under
 //! `volumes/{application_id}/{volume_name}/`. Restore either imports into a new
 //! detached managed volume (to check the files first) or replaces the original
@@ -15,7 +15,7 @@ use chrono::Utc;
 use sqlx::Row;
 use tokio::io::{AsyncRead, AsyncWriteExt};
 
-use crate::backup::stream::{feed_stdin, object_reader, put_reader, stdout_to, upload_stdout};
+use crate::backup::stream::{feed_stdin, object_reader, upload_stdout};
 
 use crate::database_backup::run::app_org_context;
 use crate::deployment::managed_volumes;
@@ -332,7 +332,6 @@ async fn export_and_upload(
     volume_name: &str,
     backup_id: &str,
     s3_target_id: Option<&str>,
-    stop_app: bool,
 ) -> Result<(i64, String), AppError> {
     let runtime =
         crate::servers::runtime::ServerRuntime::for_application(state, application_id).await?;
@@ -347,45 +346,9 @@ async fn export_and_upload(
     // Plain PUT, no x-amz-meta-* headers: RustFS rejects rust-s3's signature
     // once custom headers are added. The key itself names app, volume and time.
     let bucket = crate::backup::s3::client(&config)?;
-    let export_args = [
-        OsString::from("volume"),
-        OsString::from("export"),
-        OsString::from(volume_name),
-    ];
-
-    let was_running = stop_app && stop_if_running(state, application_id).await?;
-    if !was_running {
-        let export = runtime.podman_stream(&export_args).await?;
-        let size =
-            upload_stdout(&bucket, &s3_key, export, TRANSFER_BUDGET, "Volume export").await?;
-        return Ok((size, s3_key));
-    }
-
-    // Only the export runs with the app down: spool it to local disk, start the
-    // app again, then upload from the file.
-    let spool = std::env::temp_dir().join(format!("litepod-volume-{backup_id}.tar"));
-    let exported = async {
-        let mut file = tokio::fs::File::create(&spool).await.map_err(spool_error)?;
-        let export = runtime.podman_stream(&export_args).await?;
-        stdout_to(export, &mut file, TRANSFER_BUDGET, "Volume export").await?;
-        file.flush().await.map_err(spool_error)
-    }
-    .await;
-    if let Err(error) = crate::deployment::start(state, application_id, None).await {
-        tracing::warn!(%application_id, %error, "could not start the application again after a volume backup");
-    }
-    let uploaded = match exported {
-        Ok(()) => match tokio::fs::File::open(&spool).await {
-            Ok(mut file) => put_reader(&bucket, &s3_key, &mut file).await,
-            Err(error) => Err(spool_error(error)),
-        },
-        Err(error) => Err(error),
-    };
-    let _ = tokio::fs::remove_file(&spool).await;
-    if uploaded.is_err() {
-        let _ = bucket.delete_object(&s3_key).await;
-    }
-    Ok((uploaded?, s3_key))
+    let export = runtime.export_volume(volume_name).await?;
+    let size = upload_stdout(&bucket, &s3_key, export, TRANSFER_BUDGET, "Volume export").await?;
+    Ok((size, s3_key))
 }
 
 fn spool_error(error: std::io::Error) -> AppError {
@@ -472,6 +435,7 @@ async fn enforce_retention(
 }
 
 struct BackupRow {
+    size_bytes: Option<i64>,
     s3_key: Option<String>,
     s3_target_id: Option<String>,
     mount: Mount,
@@ -485,7 +449,7 @@ async fn backup_row(
 ) -> Result<BackupRow, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query(
-        "SELECT s3_key, s3_target_id, mount_path, compose_service, status FROM volume_backups \
+        "SELECT s3_key, s3_target_id, mount_path, compose_service, status, size_bytes FROM volume_backups \
          WHERE id = ?1 AND application_id = ?2 AND volume_name = ?3",
     )
     .bind(backup_id)
@@ -502,6 +466,7 @@ async fn backup_row(
         ));
     }
     Ok(BackupRow {
+        size_bytes: row.try_get(5).map_err(db_err)?,
         s3_key: row.try_get(0).map_err(db_err)?,
         s3_target_id: row.try_get(1).map_err(db_err)?,
         mount: Mount {
@@ -582,19 +547,57 @@ async fn spool_download(
     row: &BackupRow,
     path: &std::path::Path,
 ) -> Result<(), AppError> {
-    let mut file = tokio::fs::File::create(path).await.map_err(spool_error)?;
-    tokio::io::copy(&mut download(state, application_id, row).await?, &mut file)
+    let mut file = tokio::fs::File::options()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .await
+        .map_err(spool_error)?;
+    let downloaded = tokio::io::copy(&mut download(state, application_id, row).await?, &mut file)
         .await
         .map_err(|error| AppError::InternalError(format!("S3 download failed: {error}")))?;
-    file.flush().await.map_err(spool_error)
+    if row
+        .size_bytes
+        .is_some_and(|size| u64::try_from(size) != Ok(downloaded))
+    {
+        return Err(AppError::InternalError(
+            "The volume archive size differs from the backup".into(),
+        ));
+    }
+    file.flush().await.map_err(spool_error)?;
+    let file = file.into_std().await;
+    tokio::task::spawn_blocking(move || validate_archive(file))
+        .await
+        .map_err(|error| AppError::InternalError(error.to_string()))?
+        .map_err(|error| AppError::ValidationError(format!("Invalid volume archive: {error}")))
+}
+
+// Check headers and the two tar end blocks before stopping the app or emptying any volume.
+pub(crate) fn validate_archive(mut file: impl std::io::Read + std::io::Seek) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, SeekFrom};
+    let end = file.seek(SeekFrom::End(-1024))?;
+    let mut trailer = [0; 1024];
+    file.read_exact(&mut trailer)?;
+    if end % 512 != 0 || trailer != [0; 1024] {
+        return Err(Error::new(ErrorKind::InvalidData, "missing tar end blocks"));
+    }
+    file.rewind()?;
+    for entry in tar::Archive::new(file).entries_with_seek()?.raw(true) {
+        let entry = entry?;
+        if entry.raw_file_position().saturating_add(entry.size()) > end {
+            return Err(Error::new(ErrorKind::UnexpectedEof, "incomplete tar entry"));
+        }
+    }
+    Ok(())
 }
 
 fn spool_path() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("litepod-restore-{}.tar", uuid::Uuid::now_v7()))
 }
 
-/// `podman volume import <name> -` fed from `tar`, so the archive never sits
-/// in memory or in a staging file on the server.
+/// Stream the tar into the destination without buffering it in memory.
 async fn import<R: AsyncRead + Unpin + ?Sized>(
     state: &SharedState,
     application_id: &str,
@@ -603,12 +606,7 @@ async fn import<R: AsyncRead + Unpin + ?Sized>(
 ) -> Result<(), AppError> {
     let command = crate::servers::runtime::ServerRuntime::for_application(state, application_id)
         .await?
-        .podman_stream_with_stdin(&[
-            OsString::from("volume"),
-            OsString::from("import"),
-            OsString::from(volume_name),
-            OsString::from("-"),
-        ])
+        .import_volume(volume_name)
         .await?;
     feed_stdin(command, tar, TRANSFER_BUDGET, "Volume import").await
 }
@@ -917,8 +915,6 @@ async fn replace_contents(
             volume_name,
             &safety.id,
             policy.s3_target_id.as_deref(),
-            // The app is already stopped here.
-            false,
         )
         .await;
         finish_run(state, &safety.id, &saved).await;
@@ -955,6 +951,10 @@ async fn stop_if_running(state: &SharedState, application_id: &str) -> Result<bo
     {
         return Ok(false);
     }
+    crate::servers::runtime::ServerRuntime::for_application(state, application_id)
+        .await?
+        .prepare_volume_transfer()
+        .await?;
     crate::deployment::stop(state, application_id, None).await?;
     Ok(true)
 }
@@ -1203,7 +1203,6 @@ async fn run_group(
                         &dto.volume_name,
                         &dto.id,
                         target.as_deref(),
-                        false,
                     )
                     .await
                 }
@@ -1318,7 +1317,6 @@ pub async fn restore_app_run(
                     &dto.volume_name,
                     &dto.id,
                     safety_set[index].2.as_deref(),
-                    false,
                 )
                 .await;
                 finish_run(state, &dto.id, &saved).await;
@@ -1418,6 +1416,65 @@ mod tests {
     use super::*;
     use crate::testing::{cleanup_database, seed_application, test_state_for};
     use chrono::TimeZone;
+
+    #[tokio::test]
+    #[ignore = "requires PODMAN_SOCKET and a local Podman engine"]
+    async fn local_volume_archive_round_trip() {
+        use crate::backup::stream::stdout_to;
+        use crate::servers::runtime::ServerRuntime;
+        let runtime = ServerRuntime::Local {
+            podman_socket: std::env::var("PODMAN_SOCKET").unwrap(),
+        };
+        let source = format!("litepod-src-{}", uuid::Uuid::now_v7());
+        let target = format!("litepod-dst-{}", uuid::Uuid::now_v7());
+        let budget = Duration::from_secs(30);
+        runtime.prepare_volume_transfer().await.unwrap();
+        assert!(runtime.export_volume(&source).await.is_err());
+        let result = async {
+            for volume in [&source, &target] {
+                runtime.podman(&["volume".into(), "create".into(), volume.into()]).await?;
+            }
+            let helper = |volume: &str, script: &str| {
+                ["run", "--rm", "--network=none", "-v", &format!("{volume}:/workspace"),
+                 HELPER_IMAGE, "sh", "-ec", script].map(OsString::from)
+            };
+            runtime.podman(&helper(&source,
+                "cd /workspace; mkdir files; echo test >files/.data; chmod 640 files/.data; chown 123:456 files/.data; ln -s files/.data link"
+            )).await?;
+            let mut tar = Vec::new();
+            stdout_to(runtime.export_volume(&source).await?, &mut tar, budget, "export").await?;
+            validate_archive(std::io::Cursor::new(&tar))
+                .map_err(|error| AppError::ValidationError(error.to_string()))?;
+            feed_stdin(runtime.import_volume(&target).await?, &mut tar.as_slice(), budget, "import").await?;
+            runtime.podman(&helper(&target,
+                r#"cd /workspace; test -L link; test "$(cat link)" = test; test "$(stat -c '%a:%u:%g' files/.data)" = 640:123:456"#
+            )).await?;
+            Ok::<_, AppError>(())
+        }.await;
+        for volume in [source, target] {
+            runtime
+                .podman(&["volume".into(), "rm".into(), volume.into()])
+                .await
+                .unwrap();
+        }
+        result.unwrap();
+    }
+
+    #[test]
+    fn replacement_requires_a_complete_tar_before_stopping_the_app() {
+        use std::io::Cursor;
+        let mut archive = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(513);
+        archive
+            .append_data(&mut header, "file", &[0; 513][..])
+            .unwrap();
+        let mut bytes = archive.into_inner().unwrap();
+        validate_archive(Cursor::new(&bytes)).unwrap();
+        assert!(validate_archive(Cursor::new(&bytes[..bytes.len() - 512])).is_err());
+        bytes[0] ^= 1;
+        assert!(validate_archive(Cursor::new(&bytes)).is_err());
+    }
 
     async fn insert_managed_volume(state: &SharedState, application_id: &str, podman_name: &str) {
         let conn = crate::git::repositories::db::get_conn(state).await;

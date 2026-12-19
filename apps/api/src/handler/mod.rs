@@ -27,6 +27,7 @@ pub mod maintenance;
 pub mod maintenance_site;
 pub mod mcp;
 pub mod notifications;
+pub mod cli_auth;
 pub mod oauth;
 pub mod onboarding;
 pub mod organization_apps;

@@ -2,6 +2,9 @@
 	import { allowedHere } from '#lib/state/permissions.svelte.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import ActivityIcon from '@lucide/svelte/icons/activity';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
 	import OsIcon from '#lib/components/os-icon.svelte';
@@ -14,6 +17,7 @@
 	import { containerStatusTone, isRunning } from '#lib/utils/container-status.js';
 	import { toneBadge } from '#lib/utils/status-tone.js';
 	import {
+		formatBytes,
 		formatCpu,
 		formatMemory,
 		type ContainerMetric,
@@ -71,6 +75,7 @@
 		onComposeStart,
 		onComposeStop,
 		onOpenTerminal,
+		onMetrics,
 	}: {
 		containerStatus: ContainerStatusDto | null;
 		composeServices?: ComposeServiceStatus[];
@@ -87,6 +92,7 @@
 		onRefresh: () => Promise<void>;
 		onComposeStart: () => Promise<void>;
 		onComposeStop: () => Promise<void>;
+		onMetrics: (name: string) => void;
 		onOpenTerminal: (containerName: string) => void;
 	} = $props();
 
@@ -328,39 +334,29 @@
 		if (!detail) return null;
 		return numberField(detail, ['SizeRootFs', 'size_root_fs', 'Size', 'size', 'SizeRw', 'size_rw']);
 	}
-
-	function formatBytes(bytes: number): string {
-		const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-		let value = bytes;
-		let unit = 0;
-		while (value >= 1024 && unit < units.length - 1) {
-			value /= 1024;
-			unit += 1;
-		}
-		const rounded = value >= 10 || Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1);
-		return `${rounded} ${units[unit]}`;
-	}
 </script>
 
 {#snippet containerRow(row: Row)}
 	{@const metric = row.serverId ? undefined : containerMetrics.get(row.containerName)}
 	{@const inspect = inspectByContainer.get(containerKey(row))}
 	{@const isUp = isRunning(row.status)}
-	<li class="rounded-xl border p-4">
-		<div class="flex flex-wrap items-start justify-between gap-3">
-			<div class="min-w-0 flex-1">
+	<li class="min-w-0 py-4 first:pt-0 last:pb-0">
+		<div class="flex flex-wrap items-center justify-between gap-4">
+			<div class="min-w-0 flex-[1_1_16rem]">
 				<div class="flex flex-wrap items-center gap-2">
 					{#if row.service}
-						<span class="font-medium">{row.service}</span>
-						<span class="text-xs text-muted-foreground">·</span>
+						<span class="break-all font-medium">{row.service}</span>
+					{:else}
+						<span class="break-all font-mono text-sm">{row.containerName}</span>
 					{/if}
-					<span class="truncate font-mono text-sm">{row.containerName}</span>
 					<span
-						class="rounded-full corner-soft border px-2 py-0.5 text-[11px] font-medium capitalize {stateClass(
+						title={row.status}
+						class="rounded-full corner-soft border px-2 py-0.5 text-xs font-medium {stateClass(
 							row.status,
-						)}">{row.status}</span>
+						)}">{isUp ? t('projects.environment.running') : row.status}</span>
 				</div>
 				<div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+					{#if row.service}<span class="break-all font-mono">{row.containerName}</span>{/if}
 					{#if inspect}
 						{#if imageOf(inspect)}<span class="truncate"
 								>{t('projects.application_containers.image_label', {
@@ -390,59 +386,87 @@
 					{#if row.internalUrl}
 						<button
 							type="button"
-							class="inline-flex items-center gap-1 rounded font-mono hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+							class="inline-flex max-w-full items-center gap-1 rounded font-mono break-all hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 							title={t('projects.application_containers.internal_url_label')}
 							onclick={() => copyInternalUrl(row.internalUrl!)}
 							><CopyIcon class="size-3" />{row.internalUrl}</button>
 					{/if}
-					{#if metric && metric.cpu_percent !== null}
-						<span>CPU {formatCpu(metric.cpu_percent)}</span>
-						<span>RAM {formatMemory(metric.memory_usage_bytes, metric.memory_limit_bytes)}</span>
-					{/if}
 				</div>
 			</div>
-			<div class="flex flex-wrap gap-2">
-				{#if allowedHere('app.deploy')}
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={busy || isUp}
-						onclick={() => void runContainerAction(row, 'start')}
-						><PlayIcon />{t('projects.environment.start')}</Button>
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={busy || !isUp}
-						onclick={() => void runContainerAction(row, 'stop')}
-						><SquareIcon />{t('projects.environment.stop')}</Button>
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={busy || !isUp}
-						onclick={() => void runContainerAction(row, 'restart')}
-						><RotateCwIcon />{t('projects.application_containers.restart')}</Button>
-				{/if}
-				<Button size="sm" variant="outline" onclick={() => void openLogs(row)}
+			{#if !row.serverId}
+				<dl class="flex items-start gap-6 text-sm tabular-nums sm:text-right">
+					<div class="min-w-14">
+						<dt class="text-xs text-muted-foreground">CPU</dt>
+						<dd class="font-medium">
+							{isUp && metric?.cpu_percent != null ? formatCpu(metric.cpu_percent) : '—'}
+						</dd>
+					</div>
+					<div class="min-w-24">
+						<dt class="text-xs text-muted-foreground">RAM</dt>
+						<dd class="font-medium">
+							{isUp && metric?.memory_usage_bytes != null
+								? formatMemory(metric.memory_usage_bytes, metric.memory_limit_bytes)
+								: '—'}
+						</dd>
+					</div>
+				</dl>
+			{/if}
+			<div class="flex flex-wrap items-center gap-1">
+				<Button size="sm" variant="outline" onclick={() => onMetrics(containerKey(row))}>
+					<ActivityIcon />{t('projects.application.metrics')}
+				</Button>
+				<Button size="sm" variant="ghost" onclick={() => void openLogs(row)}
 					><FileTextIcon />{t('projects.application.logs')}</Button>
-				<Button size="sm" variant="outline" onclick={() => void openInspect(row)}
-					><InfoIcon />{t('projects.application_containers.inspect')}</Button>
-				<!-- The terminal session resolves the app's single server, so a replica has none. -->
-				{#if !row.serverId}
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={!isUp}
-						onclick={() => onOpenTerminal(row.containerName)}
-						><TerminalIcon />{t('projects.application.terminal')}</Button>
-					{#if allowedHere('app.exec')}
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={!isUp}
-							onclick={() => (filesFor = row.containerName)}
-							><FolderOpenIcon />{t('projects.application_containers.files')}</Button>
-					{/if}
-				{/if}
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button
+								{...props}
+								variant="ghost"
+								size="icon-sm"
+								aria-label={t('projects.common.actions_for', { name: row.containerName })}>
+								<EllipsisIcon />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end">
+						<DropdownMenu.Item onSelect={() => void openInspect(row)}>
+							<InfoIcon />{t('projects.application_containers.inspect')}
+						</DropdownMenu.Item>
+						{#if !row.serverId && allowedHere('app.exec')}
+							<DropdownMenu.Item
+								disabled={!isUp}
+								onSelect={() => onOpenTerminal(row.containerName)}>
+								<TerminalIcon />{t('projects.application.terminal')}
+							</DropdownMenu.Item>
+							<DropdownMenu.Item disabled={!isUp} onSelect={() => (filesFor = row.containerName)}>
+								<FolderOpenIcon />{t('projects.application_containers.files')}
+							</DropdownMenu.Item>
+						{/if}
+						{#if allowedHere('app.deploy')}
+							<DropdownMenu.Separator />
+							{#if isUp}
+								<DropdownMenu.Item
+									disabled={busy}
+									onSelect={() => void runContainerAction(row, 'restart')}>
+									<RotateCwIcon />{t('projects.application_containers.restart')}
+								</DropdownMenu.Item>
+								<DropdownMenu.Item
+									disabled={busy}
+									variant="destructive"
+									onSelect={() => void runContainerAction(row, 'stop')}>
+									<SquareIcon />{t('projects.environment.stop')}
+								</DropdownMenu.Item>
+							{:else}
+								<DropdownMenu.Item
+									disabled={busy}
+									onSelect={() => void runContainerAction(row, 'start')}>
+									<PlayIcon />{t('projects.environment.start')}
+								</DropdownMenu.Item>
+							{/if}
+						{/if}
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
 			</div>
 		</div>
 	</li>
@@ -470,20 +494,38 @@
 			</div>
 			<div class="flex flex-wrap gap-2">
 				{#if isCompose && allowedHere('app.deploy')}
-					{@const anyRunning = runningCount > 0}
-					<Button
-						variant="outline"
-						disabled={busy || anyRunning}
-						onclick={() => void onComposeStart()}
-						><PlayIcon />{t('projects.application_containers.start_all')}</Button>
-					<Button
-						variant="outline"
-						disabled={busy || !anyRunning}
-						onclick={() => void onComposeStop()}
-						><SquareIcon />{t('projects.application_containers.stop_all')}</Button>
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger>
+							{#snippet child({ props })}
+								<Button
+									{...props}
+									variant="outline"
+									size="sm"
+									disabled={busy}
+									aria-label={t('projects.common.actions_for', { name: 'Compose' })}>
+									Compose <EllipsisIcon />
+								</Button>
+							{/snippet}
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="end">
+							{#if runningCount > 0}
+								<DropdownMenu.Item
+									variant="destructive"
+									disabled={busy}
+									onSelect={() => void onComposeStop()}>
+									<SquareIcon />{t('projects.application_containers.stop_all')}
+								</DropdownMenu.Item>
+							{:else}
+								<DropdownMenu.Item disabled={busy} onSelect={() => void onComposeStart()}>
+									<PlayIcon />{t('projects.application_containers.start_all')}
+								</DropdownMenu.Item>
+							{/if}
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
 				{/if}
 				<Button
-					variant="outline"
+					variant="ghost"
+					size="sm"
 					disabled={busy || replicasLoading}
 					onclick={() => void refreshAll()}
 					><RefreshCwIcon class={busy || replicasLoading ? 'animate-spin' : ''} />{t(
@@ -589,7 +631,7 @@
 												{t('projects.application_containers.replica_empty')}
 											</p>
 										{:else}
-											<ul class="grid gap-3">
+											<ul class="divide-y">
 												{#each replicaRows(replica) as row (row.containerName)}
 													{@render containerRow(row)}
 												{/each}
@@ -609,7 +651,7 @@
 					: t('projects.application_containers.empty_container')}
 			</div>
 		{:else}
-			<ul class="grid gap-3">
+			<ul class="divide-y">
 				{#each rows as row (row.containerName)}
 					{@render containerRow(row)}
 				{/each}

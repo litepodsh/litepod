@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/cli", "crates/client", "crates/tui"]
+default-members = ["crates/cli"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+litepod-client = { path = "crates/client" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
