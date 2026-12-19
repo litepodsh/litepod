@@ -1,40 +1,32 @@
 use super::{Client, parse_origin, transport};
+use crate::settings::{self, t};
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::{env, time::Duration};
 use tokio::time::{Instant, sleep, timeout_at};
 
-const KEY_ERROR: &str =
-    "No se pudo acceder al llavero. Usa LITEPOD_URL y LITEPOD_TOKEN en esta sesión.";
-const LOGIN: &str = "Usa litepod auth login para conectar tu instancia";
-const DEVICE_ERROR: &str = "La instancia devolvió una respuesta OAuth inválida";
-
 fn oauth_error(status: reqwest::StatusCode) -> &'static str {
     match status.as_u16() {
-        404 => {
-            "HTTP 404 · Falta la ruta OAuth de la CLI. Actualiza la instancia o usa un token personal."
-        }
-        405 => {
-            "HTTP 405 · La instancia no acepta OAuth de la CLI. Actualiza el servidor o usa un token personal."
-        }
-        401 | 403 => "El servidor rechazó el acceso a OAuth. Revisa los permisos y el proxy.",
-        429 => "Demasiados intentos. Espera antes de volver a conectar.",
-        300..=399 => "El servidor redirige OAuth. Usa la URL final del panel.",
-        500..=599 => "Error del servidor al procesar OAuth. Revisa los logs de Litepod.",
-        _ => DEVICE_ERROR,
+        404 => t("oauth404"),
+        405 => t("oauth405"),
+        401 | 403 => t("oauth_denied"),
+        429 => t("too_many"),
+        300..=399 => t("redirect"),
+        500..=599 => t("oauth_error"),
+        _ => t("oauth_invalid"),
     }
 }
 
 fn network_error(err: reqwest::Error) -> &'static str {
     if err.is_timeout() {
-        "La instancia no respondió a tiempo"
+        t("timeout")
     } else {
-        "No se pudo conectar. Revisa el dominio, el puerto y el certificado TLS."
+        t("network")
     }
 }
 
 fn key(host: &str) -> Result<Entry, &'static str> {
-    Entry::new("litepod-cli", host).map_err(|_| KEY_ERROR)
+    Entry::new("litepod-cli", host).map_err(|_| t("keychain"))
 }
 
 pub fn origin(host: &str) -> Result<String, &'static str> {
@@ -50,7 +42,11 @@ pub fn origin(host: &str) -> Result<String, &'static str> {
 fn selected(host: Option<&str>) -> Result<String, &'static str> {
     match host {
         Some(host) => origin(host),
-        None => key("active")?.get_password().map_err(|_| LOGIN),
+        None => match settings::get("active_host")? {
+            Some("") => Err(t("login")),
+            Some(value) => origin(value),
+            None => key("active")?.get_password().map_err(|_| t("login")),
+        },
     }
 }
 
@@ -68,7 +64,7 @@ impl Client {
             if let Some(host) = host
                 && origin(host)? != client.host()
             {
-                return Err("El host seleccionado no coincide con LITEPOD_URL");
+                return Err(t("mismatch"));
             }
             return Ok(client);
         }
@@ -77,7 +73,7 @@ impl Client {
 
     pub fn saved(host: Option<&str>) -> Result<Self, &'static str> {
         let url = selected(host)?;
-        let token = key(&url)?.get_password().map_err(|_| LOGIN)?;
+        let token = key(&url)?.get_password().map_err(|_| t("login"))?;
         Self::new(&url, token)
     }
 
@@ -89,19 +85,16 @@ impl Client {
         let identity = self.identity().await?;
         key(self.host())?
             .set_password(&self.token)
-            .map_err(|_| KEY_ERROR)?;
-        key("active")?
-            .set_password(self.host())
-            .map_err(|_| KEY_ERROR)?;
+            .map_err(|_| t("keychain"))?;
+        settings::update(&[("active_host", Some(self.host()))])?;
         Ok(identity)
     }
 
     pub fn logout(host: Option<&str>) -> Result<String, &'static str> {
         let url = selected(host)?;
-        key(&url)?.delete_credential().map_err(|_| KEY_ERROR)?;
-        let active = key("active")?;
-        if active.get_password().ok().as_deref() == Some(&url) {
-            active.delete_credential().map_err(|_| KEY_ERROR)?;
+        key(&url)?.delete_credential().map_err(|_| t("keychain"))?;
+        if selected(None).as_deref() == Ok(url.as_str()) {
+            settings::update(&[("active_host", Some(""))])?;
         }
         Ok(url)
     }
@@ -136,7 +129,7 @@ impl DeviceLogin {
         if !response.status().is_success() {
             return Err(oauth_error(response.status()));
         }
-        let grant: Grant = response.json().await.map_err(|_| DEVICE_ERROR)?;
+        let grant: Grant = response.json().await.map_err(|_| t("oauth_invalid"))?;
         let code = grant.user_code.replace('-', "");
         if grant.verification_uri != format!("{origin}/cli/activate")
             || code.len() != 10
@@ -145,7 +138,7 @@ impl DeviceLogin {
             || grant.user_code.as_bytes()[5] != b'-'
             || grant.device_code.is_empty()
         {
-            return Err("La instancia devolvió una solicitud OAuth inválida");
+            return Err(t("oauth_request"));
         }
         let expires = Instant::now() + Duration::from_secs(grant.expires_in.min(600));
         Ok(Self {
@@ -154,6 +147,10 @@ impl DeviceLogin {
             expires,
             http,
         })
+    }
+
+    pub fn verification_uri(&self) -> &str {
+        &self.grant.verification_uri
     }
 
     pub fn instructions(&self) -> String {
@@ -198,20 +195,23 @@ impl DeviceLogin {
                 if !success && response.status() != reqwest::StatusCode::BAD_REQUEST {
                     return Err(oauth_error(response.status()));
                 }
-                let reply: Reply = response.json().await.map_err(|_| DEVICE_ERROR)?;
+                let reply: Reply = response.json().await.map_err(|_| t("oauth_invalid"))?;
                 match reply.error.as_deref() {
                     Some("authorization_pending") => continue,
                     Some("slow_down") => interval += 5,
-                    Some("access_denied") => return Err("Acceso rechazado"),
-                    Some("expired_token") => return Err("Código caducado"),
+                    Some("access_denied") => return Err(t("refused")),
+                    Some("expired_token") => return Err(t("code_expired")),
                     None if success => {
-                        return Client::new(&self.origin, reply.access_token.ok_or(DEVICE_ERROR)?);
+                        return Client::new(
+                            &self.origin,
+                            reply.access_token.ok_or(t("oauth_invalid"))?,
+                        );
                     }
-                    _ => return Err(DEVICE_ERROR),
+                    _ => return Err(t("oauth_invalid")),
                 }
             }
         })
         .await
-        .map_err(|_| "Código caducado")?
+        .map_err(|_| t("code_expired"))?
     }
 }

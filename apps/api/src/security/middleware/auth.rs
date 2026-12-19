@@ -170,7 +170,11 @@ pub async fn auth_middleware(
         }
 
         let scopes: Vec<String> = serde_json::from_str(&token_row.scopes).unwrap_or_default();
-        // Device grants are read-only even for a SysAdmin. Older grants lack log consent.
+        let shell = scopes.iter().any(|scope| scope == "cli.app.exec");
+        if shell && !bearer.starts_with("lp_cli_") {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        // Device grants require explicit consent even for a SysAdmin.
         if bearer.starts_with("lp_cli_") {
             let route = request
                 .extensions()
@@ -182,15 +186,30 @@ pub async fn auth_middleware(
                 | "/api/v1/organizations/{organization_id}/apps/summary"
                 | "/api/v1/organizations/{organization_id}/applications-stats"
                 | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment-runs" => {
-                    true
+                    request.method() == Method::GET
                 }
-                "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment-runs/{run_id}"
+                "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/containers/{container_id}/exec" => {
+                    shell && request.method() == Method::POST
+                }
+                "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/containers/{container_id}/exec/{exec_id}/ws" => {
+                    shell && request.method() == Method::GET
+                }
+                "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/log-targets"
+                | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment-runs/{run_id}"
                 | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/logs" => {
-                    scopes.iter().any(|scope| scope == "app.logs.read")
+                    request.method() == Method::GET
+                        && scopes.iter().any(|scope| scope == "app.logs.read")
+                }
+                "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deploy"
+                | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/start"
+                | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/stop"
+                | "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deployment-runs/{run_id}/rollback" => {
+                    request.method() == Method::POST
+                        && scopes.iter().any(|scope| scope == "app.deploy")
                 }
                 _ => false,
             };
-            if request.method() != Method::GET || !allowed {
+            if !allowed {
                 return Err(StatusCode::FORBIDDEN);
             }
         }
@@ -271,7 +290,9 @@ mod tests {
         Router::new()
             .route("/probe", get(whoami))
             .route("/api/v1/organizations", get(whoami).post(whoami))
+            .route("/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/containers/{container_id}/exec",get(whoami).post(whoami))
             .route("/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/logs", get(whoami))
+            .route("/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/deploy", get(whoami).post(whoami))
             .route("/api/v1/organizations/{organization_id}/mcp", get(whoami))
             .route("/api/v1/account/tokens", get(whoami))
             .layer(middleware::from_fn_with_state(
@@ -370,8 +391,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cli_device_token_requires_explicit_log_scope_and_never_writes() {
+    async fn cli_device_token_requires_explicit_log_and_deploy_scopes() {
         let (state, path) = test_state().await;
+        let exec =
+            "/api/v1/organizations/o/projects/p/environments/e/applications/a/containers/c/exec";
+        let deploy = "/api/v1/organizations/o/projects/p/environments/e/applications/a/deploy";
         let logs = "/api/v1/organizations/o/projects/p/environments/e/applications/a/logs";
         let token = format!("lp_cli_{}", generate_token());
         personal_access_token::create(
@@ -390,6 +414,8 @@ mod tests {
         for (method, uri, expected) in [
             (Method::GET, "/api/v1/organizations", StatusCode::OK),
             (Method::GET, logs, StatusCode::FORBIDDEN),
+            (Method::POST, deploy, StatusCode::FORBIDDEN),
+            (Method::POST, exec, StatusCode::FORBIDDEN),
             (Method::POST, "/api/v1/organizations", StatusCode::FORBIDDEN),
             (Method::GET, "/api/v1/account/tokens", StatusCode::FORBIDDEN),
         ] {
@@ -412,12 +438,30 @@ mod tests {
             "Litepod CLI",
             &scoped,
             &scoped[..17],
-            r#"["org.read","app.logs.read"]"#,
+            r#"["org.read","app.logs.read","app.deploy","cli.app.exec"]"#,
             None,
             None,
         )
         .await
         .unwrap();
+        for (method, uri, expected) in [
+            (Method::POST, deploy, StatusCode::OK),
+            (Method::POST, exec, StatusCode::OK),
+            (Method::GET, exec, StatusCode::FORBIDDEN),
+            (Method::GET, deploy, StatusCode::FORBIDDEN),
+            (Method::POST, "/api/v1/organizations", StatusCode::FORBIDDEN),
+        ] {
+            let mut request = bearer_request_to(uri, &scoped);
+            *request.method_mut() = method;
+            assert_eq!(
+                probe_router(state.clone())
+                    .oneshot(request)
+                    .await
+                    .unwrap()
+                    .status(),
+                expected
+            );
+        }
         let response = probe_router(state.clone())
             .oneshot(bearer_request_to(logs, &scoped))
             .await

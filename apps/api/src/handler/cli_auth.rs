@@ -62,6 +62,10 @@ pub async fn device(
 pub struct Decision {
     user_code: String,
     approve: bool,
+    #[serde(default)]
+    allow_deploy: bool,
+    #[serde(default)]
+    allow_exec: bool,
 }
 
 pub async fn authorize(
@@ -72,12 +76,14 @@ pub async fn authorize(
     require_session_auth(&actor)?;
     let code = input.user_code.trim().replace('-', "").to_ascii_uppercase();
     let result = sqlx::query(
-        "UPDATE cli_device_authorizations SET approved = ?1, user_id = ?2
+        "UPDATE cli_device_authorizations SET approved = ?1, user_id = ?2, allow_deploy = ?4, allow_exec = ?5
         WHERE code_digest = ?3 AND approved IS NULL AND expires_at > unixepoch()",
     )
     .bind(input.approve)
     .bind(&actor.user_id)
     .bind(digest_token(&code))
+    .bind(input.approve && input.allow_deploy)
+    .bind(input.approve && input.allow_exec)
     .execute(&state.db)
     .await?;
     if result.rows_affected() != 1 {
@@ -119,14 +125,14 @@ pub async fn exchange(
     }
     let digest = digest_token(&form.device_code);
     // Only the winner of the delete can mint a token, even under concurrent polling.
-    let decision: Option<(bool, String)> = sqlx::query_as(
+    let decision: Option<(bool, String, bool, bool)> = sqlx::query_as(
         "DELETE FROM cli_device_authorizations WHERE device_digest = ?1 AND approved IS NOT NULL
-         AND expires_at > unixepoch() RETURNING approved, user_id",
+         AND expires_at > unixepoch() RETURNING approved, user_id, allow_deploy, allow_exec",
     )
     .bind(&digest)
     .fetch_optional(&state.db)
     .await?;
-    let Some((approved, user_id)) = decision else {
+    let Some((approved, user_id, allow_deploy, allow_exec)) = decision else {
         let pending = sqlx::query(
             "UPDATE cli_device_authorizations SET next_poll = unixepoch() + 5
             WHERE device_digest = ?1 AND expires_at > unixepoch() AND next_poll <= unixepoch()",
@@ -158,6 +164,13 @@ pub async fn exchange(
     let expires = (Utc::now() + CLI_LIFETIME)
         .format("%Y-%m-%d %H:%M:%S")
         .to_string();
+    let mut scopes = vec!["org.read", "project.read", "app.read", "app.logs.read"];
+    if allow_deploy {
+        scopes.push("app.deploy");
+    }
+    if allow_exec {
+        scopes.push("cli.app.exec");
+    }
     tokens::create(
         &state,
         &Uuid::now_v7().to_string(),
@@ -165,7 +178,7 @@ pub async fn exchange(
         "Litepod CLI",
         &token,
         &token[..17],
-        r#"["org.read","project.read","app.read","app.logs.read"]"#,
+        &json!(scopes).to_string(),
         Some(&expires),
         None,
     )
@@ -173,7 +186,7 @@ pub async fn exchange(
     Ok(reply(
         StatusCode::OK,
         json!({"access_token":token, "token_type":"Bearer",
-        "expires_in":CLI_LIFETIME.num_seconds(), "scope":"org.read project.read app.read app.logs.read"}),
+        "expires_in":CLI_LIFETIME.num_seconds(), "scope":scopes.join(" ")}),
     ))
 }
 
@@ -184,6 +197,12 @@ mod tests {
 
     #[tokio::test]
     async fn cli_device_single_use() {
+        check_grant(false, false).await;
+        check_grant(true, false).await;
+        check_grant(false, true).await;
+    }
+
+    async fn check_grant(allow_deploy: bool, allow_exec: bool) {
         let (state, path) = test_state_for(false).await;
         let response = device(
             State(state.clone()),
@@ -214,6 +233,8 @@ mod tests {
                 Json(Decision {
                     user_code: grant["user_code"].as_str().unwrap().into(),
                     approve: true,
+                    allow_deploy,
+                    allow_exec,
                 }),
             )
         };
@@ -240,10 +261,14 @@ mod tests {
         tokens::touch_last_used(&state, &issued[0].id).await;
         let after_use = tokens::list_for_user(&state, "editor").await.unwrap();
         assert_eq!(after_use[0].expires_at, issued[0].expires_at);
-        assert_eq!(
-            issued[0].scopes,
-            r#"["org.read","project.read","app.read","app.logs.read"]"#
-        );
+        let mut expected = vec!["org.read", "project.read", "app.read", "app.logs.read"];
+        if allow_deploy {
+            expected.push("app.deploy");
+        }
+        if allow_exec {
+            expected.push("cli.app.exec");
+        }
+        assert_eq!(issued[0].scopes, json!(expected).to_string());
         cleanup_database(&path);
     }
 }

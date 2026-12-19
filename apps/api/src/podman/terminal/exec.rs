@@ -1,3 +1,4 @@
+use crate::security::middleware::auth::AuthUser;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
 use axum::{
@@ -14,12 +15,37 @@ use podman_api::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::mpsc;
 
 use crate::dtos::response::AppError;
 use crate::security::authz::extract::{RequireApp, RequireOrg, perm};
 
-use crate::state::state::SharedState;
+use crate::state::state::{ExecKey, PendingExec, SharedState};
+
+fn exec_key(actor: &AuthUser, target: String, container: &str, id: &str) -> ExecKey {
+    ExecKey {
+        user_id: actor.user_id.clone(),
+        token_id: actor.token_id.clone(),
+        target,
+        container: container.into(),
+        exec_id: id.into(),
+    }
+}
+
+fn reserve_exec(state: &SharedState, key: ExecKey, pending: PendingExec) {
+    state
+        .pending_execs
+        .lock()
+        .unwrap()
+        .insert(key.clone(), pending);
+    // An abandoned handshake must not keep the SSH relay alive.
+    let state = std::sync::Arc::downgrade(state);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        if let Some(state) = state.upgrade() {
+            state.pending_execs.lock().unwrap().remove(&key);
+        }
+    });
+}
 
 pub fn routes() -> Router<SharedState> {
     Router::new()
@@ -95,9 +121,15 @@ pub async fn server_create_exec_handler(
         .await
         .map_err(|e| AppError::InternalError(format!("create exec: {e}")))?;
     let exec_id = exec.id().to_string();
-    state.pending_execs.lock().unwrap().insert(
-        exec_id.clone(),
-        crate::state::state::PendingExec {
+    reserve_exec(
+        &state,
+        exec_key(
+            &org.user,
+            format!("server/{server_id}"),
+            &container_id,
+            &exec_id,
+        ),
+        PendingExec {
             exec,
             _remote_relay: relay,
         },
@@ -132,7 +164,13 @@ pub async fn server_exec_ws_handler(
         &org.user,
     )
     .await?;
-    Ok(ws.on_upgrade(move |ws| handle_ws(ws, state, exec_id, session_id)))
+    let key = exec_key(
+        &org.user,
+        format!("server/{server_id}"),
+        &container_id,
+        &exec_id,
+    );
+    Ok(ws.on_upgrade(move |ws| handle_ws(ws, state, key, session_id)))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -277,9 +315,15 @@ pub async fn create_exec_handler(
         .await
         .map_err(|e| AppError::InternalError(format!("create exec: {e}")))?;
     let exec_id = exec.id().to_string();
-    state.pending_execs.lock().unwrap().insert(
-        exec_id.clone(),
-        crate::state::state::PendingExec {
+    reserve_exec(
+        &state,
+        exec_key(
+            &app.user,
+            format!("app/{application_id}"),
+            &container_id,
+            &exec_id,
+        ),
+        PendingExec {
             exec,
             _remote_relay: relay,
         },
@@ -342,15 +386,21 @@ pub async fn exec_ws_handler(
         &app.user,
     )
     .await?;
-    Ok(ws.on_upgrade(move |ws| handle_ws(ws, state, exec_id, session_id)))
+    let key = exec_key(
+        &app.user,
+        format!("app/{}", app.application_id),
+        &container_id,
+        &exec_id,
+    );
+    Ok(ws.on_upgrade(move |ws| handle_ws(ws, state, key, session_id)))
 }
 
-async fn handle_ws(mut ws: WebSocket, state: SharedState, exec_id: String, session_id: String) {
+async fn handle_ws(mut ws: WebSocket, state: SharedState, key: ExecKey, session_id: String) {
     // Remove the pending exec before any await so the temporary `MutexGuard`
     // is dropped (it is not `Send`, and `finish_exec_session` awaits below).
-    let pending = state.pending_execs.lock().unwrap().remove(&exec_id);
+    let pending = state.pending_execs.lock().unwrap().remove(&key);
     let Some(pending) = pending else {
-        tracing::error!(exec_id = %exec_id, "no pending exec found for websocket");
+        tracing::error!(exec_id = %key.exec_id, "no pending exec found for websocket");
         crate::podman::terminal::session::finish_exec_session(
             &state,
             &session_id,
@@ -376,65 +426,75 @@ async fn handle_ws(mut ws: WebSocket, state: SharedState, exec_id: String, sessi
                 tracing::warn!(error = %e, "initial exec resize failed");
             }
             let (mut ws_tx, mut ws_rx) = ws.split();
-            let (tx, mut rx) = mpsc::channel::<Bytes>(100);
-            let (reader, writer) = multiplexer.split();
-
-            // Bridge stdout/stderr from exec to WebSocket
-            let ws_send = tokio::spawn(async move {
-                let mut stream = reader.map(|chunk| match chunk {
-                    Ok(podman_api::conn::TtyChunk::StdOut(data))
-                    | Ok(podman_api::conn::TtyChunk::StdErr(data)) => Some(data),
-                    Ok(podman_api::conn::TtyChunk::StdIn(_)) => None,
-                    Err(_) => None,
-                });
-
-                while let Some(Some(data)) = stream.next().await {
+            let (mut reader, mut writer) = multiplexer.split();
+            // End both directions on the first EOF. Otherwise 'exit' leaves the
+            // client waiting for stdout while the server still waits for stdin.
+            let output = async {
+                while let Some(Ok(chunk)) = reader.next().await {
+                    let data = match chunk {
+                        podman_api::conn::TtyChunk::StdOut(data)
+                        | podman_api::conn::TtyChunk::StdErr(data) => data,
+                        podman_api::conn::TtyChunk::StdIn(_) => continue,
+                    };
                     if ws_tx
                         .send(Message::Binary(Bytes::from(data)))
                         .await
                         .is_err()
                     {
-                        break;
+                        return false;
                     }
                 }
-            });
-
-            // Bridge WebSocket input to exec stdin
-            let stdin_write = tokio::spawn(async move {
-                let mut writer = writer;
-                while let Some(data) = rx.recv().await {
-                    if writer.write_all(&data).await.is_err() {
-                        break;
-                    }
-                }
-                let _ = writer.close().await;
-            });
-
-            // Read from WebSocket and forward to stdin / dispatch control
-            let mut closed_by_client = false;
-            while let Some(Ok(msg)) = ws_rx.next().await {
-                match &msg {
-                    Message::Text(_) | Message::Binary(_) => {
-                        if let Err(e) = dispatch_inbound_message(&msg, &exec).await {
-                            tracing::error!(error = %e, "dispatch failed");
-                            break;
-                        }
-                        if let Message::Binary(data) = msg {
-                            if tx.send(data).await.is_err() {
+                let _ = ws_tx.close().await;
+                true
+            };
+            let input = async {
+                while let Some(Ok(msg)) = ws_rx.next().await {
+                    match msg {
+                        Message::Binary(data) => {
+                            if writer.write_all(&data).await.is_err() {
                                 break;
                             }
                         }
+                        Message::Close(_) => return true,
+                        Message::Text(_) => {
+                            if dispatch_inbound_message(&msg, &exec).await.is_err() {
+                                break;
+                            }
+                        }
+                        _ => {}
                     }
-                    Message::Close(_) => {
-                        closed_by_client = true;
-                        break;
-                    }
-                    _ => continue,
                 }
-            }
-
-            let _ = ws_send.await;
-            let _ = stdin_write.await;
+                false
+            };
+            let expired = async {
+                let Some(id) = &key.token_id else {
+                    return std::future::pending::<()>().await;
+                };
+                loop {
+                    let Ok(Some(token)) =
+                        crate::git::repositories::personal_access_token::find_active_by_id(
+                            &state, id,
+                        )
+                        .await
+                    else {
+                        break;
+                    };
+                    let Some(deadline) = token.expires_at.and_then(|v| {
+                        chrono::NaiveDateTime::parse_from_str(&v, "%Y-%m-%d %H:%M:%S").ok()
+                    }) else {
+                        break;
+                    };
+                    let Ok(remaining) = (deadline - chrono::Utc::now().naive_utc()).to_std() else {
+                        break;
+                    };
+                    tokio::time::sleep(remaining.min(std::time::Duration::from_secs(15))).await;
+                }
+            };
+            let closed_by_client = tokio::select! {
+                done=output=>done,
+                done=input=>done,
+                _=expired=>false,
+            };
             crate::podman::terminal::session::finish_exec_session(
                 &state,
                 &session_id,
@@ -476,6 +536,16 @@ async fn handle_ws(mut ws: WebSocket, state: SharedState, exec_id: String, sessi
 mod tests {
     use super::*;
     use axum::extract::ws::Message;
+
+    #[test]
+    fn cli_pending_shell_is_bound_to_actor_token_and_target() {
+        let mut actor = crate::testing::auth_user("editor");
+        let key = exec_key(&actor, "app/a".into(), "web", "id");
+        assert!(key != exec_key(&actor, "app/b".into(), "web", "id"));
+        assert!(key != exec_key(&actor, "server/a".into(), "web", "id"));
+        actor.token_id = Some("another".into());
+        assert!(key != exec_key(&actor, "app/a".into(), "web", "id"));
+    }
 
     /// Returns a `Message` value of the requested kind for unit tests.
     fn msg(kind: &str, payload: &[u8]) -> Message {

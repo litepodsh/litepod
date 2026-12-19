@@ -139,6 +139,11 @@ pub fn token_ceiling(scopes: &[String]) -> BTreeSet<Permission> {
     if legacy("deploy") {
         ceiling.insert(AppDeploy);
     }
+    // Only browser-approved CLI grants may carry this private scope.
+    // Personal token validation rejects it, including for administrators.
+    if legacy("cli.app.exec") {
+        ceiling.insert(AppExec);
+    }
     let grantable = token_grantable();
     ceiling.extend(
         scopes
@@ -244,6 +249,14 @@ mod tests {
     fn a_granular_token_gets_only_what_it_names() {
         let ceiling = token_ceiling(&["app.deploy".to_string(), "app.read".to_string()]);
         assert_eq!(ceiling, BTreeSet::from([OrgRead, AppRead, AppDeploy]));
+    }
+
+    #[test]
+    fn cli_shell_grant_does_not_grant_host_or_deployment_access() {
+        assert_eq!(
+            token_ceiling(&["cli.app.exec".into()]),
+            BTreeSet::from([OrgRead, AppExec])
+        );
     }
 
     #[test]

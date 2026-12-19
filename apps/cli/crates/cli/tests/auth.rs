@@ -39,7 +39,8 @@ fn auth_old_server() {
     assert!(!output.status.success());
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(
-        error.contains("405") && error.contains("token personal"),
+        error.contains("405")
+            && (error.contains("token personal") || error.contains("personal token")),
         "{error}"
     );
 }
@@ -60,4 +61,34 @@ fn auth_secret() {
     assert!(!raw.contains("pat-canary"));
     let result: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(result["ok"], false);
+}
+
+#[test]
+fn config_survives_relaunch_and_keeps_active_host() {
+    let home = std::env::temp_dir().join(format!("lp-config-test-{}", std::process::id()));
+    let dir = home.join(".config/litepod");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "active_host = \"https://lp.example\"\n").unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_litepod"))
+            .env("HOME", &home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("LC_ALL", "es_MX.UTF-8")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(run(&["--help"]).contains("consola interactiva"));
+    run(&["config", "--language", "en", "--theme", "dark"]);
+    assert!(run(&["--help"]).contains("interactive console"));
+    assert!(run(&["config", "--json"]).contains("dark"));
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("https://lp.example")
+    );
+    std::fs::remove_file(path).unwrap();
 }

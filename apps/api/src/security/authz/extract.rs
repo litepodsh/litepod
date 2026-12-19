@@ -514,6 +514,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cli_shell_requires_the_users_own_exec_permission() {
+        let (state, path) = test_state().await;
+        let (p, e, a) = seed_application(&state, "organization-a").await;
+        let uri = app_uri("organization-a", &p, &e, &a);
+        let check = || {
+            probe_with(
+                state.clone(),
+                auth_user("editor"),
+                Some(&["cli.app.exec"]),
+                APP_PATH,
+                exec_probe,
+            )
+        };
+        assert_eq!(status_of(check(), &uri).await.0, StatusCode::FORBIDDEN);
+        assign(&state, "organization-a", "editor", 1, "project", &p).await;
+        assert_eq!(status_of(check(), &uri).await.0, StatusCode::OK);
+        cleanup_database(&path);
+    }
+
+    #[tokio::test]
     async fn a_deploy_token_reaches_deploy_but_not_exec_even_for_admin_grant() {
         let (state, path) = test_state().await;
         let (p, e, a) = seed_application(&state, "organization-a").await;

@@ -1,4 +1,7 @@
+pub mod settings;
+use settings::t;
 pub mod auth;
+pub mod shell;
 
 use std::{env, time::Duration};
 
@@ -56,6 +59,8 @@ pub struct Run {
     pub status: String,
     pub started_at: i64,
     pub duration_ms: Option<i64>,
+    pub source_type: Option<String>,
+    pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
     pub triggered_by: Option<String>,
@@ -95,9 +100,42 @@ pub struct LogLine {
 
 impl App {
     fn path<'a>(&'a self, org: &'a str) -> Vec<&'a str> {
-        vec!["organizations", org, "projects", &self.project.id, "environments",
-             &self.environment.id, "applications", &self.application.id]
+        vec![
+            "organizations",
+            org,
+            "projects",
+            &self.project.id,
+            "environments",
+            &self.environment.id,
+            "applications",
+            &self.application.id,
+        ]
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operation {
+    Deploy,
+    Start,
+    Stop,
+    Rollback(String),
+}
+
+pub fn web_url(value: &str) -> Option<Url> {
+    if !value.starts_with("https://") && !value.starts_with("http://")
+        || value.contains(char::is_whitespace)
+        || value.contains(char::is_control)
+        || value.contains('\\')
+    {
+        return None;
+    }
+    let url = Url::parse(value).ok()?;
+    (url.has_host() && url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+pub fn open_link(value: &str) -> Result<(), &'static str> {
+    let url = web_url(value).ok_or(t("bad_link"))?;
+    webbrowser::open(url.as_str()).map_err(|_| t("open_error"))
 }
 
 #[derive(Deserialize)]
@@ -118,18 +156,18 @@ fn transport() -> Result<reqwest::Client, &'static str> {
         .redirect(Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|_| "No se pudo inicializar el cliente HTTP")
+        .map_err(|_| t("http_error"))
 }
 
 impl Client {
     pub fn from_env() -> Result<Self, &'static str> {
-        let url = env::var("LITEPOD_URL").map_err(|_| "Falta LITEPOD_URL")?;
+        let url = env::var("LITEPOD_URL").map_err(|_| t("url_missing"))?;
         Self::new(&url, env::var("LITEPOD_TOKEN").unwrap_or_default())
     }
 
     pub fn new(url: &str, token: String) -> Result<Self, &'static str> {
         if token.trim().is_empty() {
-            return Err("Falta LITEPOD_TOKEN");
+            return Err(t("token_missing"));
         }
         Ok(Self {
             origin: parse_origin(url)?,
@@ -142,31 +180,79 @@ impl Client {
         self.origin.as_str().trim_end_matches('/')
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T, &'static str> {
+    fn endpoint(&self, path: &[&str]) -> Result<Url, &'static str> {
         if path.iter().any(|part| matches!(*part, "" | "." | "..")) {
-            return Err("ID de recurso inválido");
+            return Err(t("bad_id"));
         }
         let mut url = self.origin.clone();
         url.path_segments_mut()
             .unwrap()
             .extend(["api", "v1"])
             .extend(path);
+        Ok(url)
+    }
+
+    pub async fn operate(
+        &self,
+        org: &str,
+        app: &App,
+        op: &Operation,
+    ) -> Result<&'static str, &'static str> {
+        let mut path = app.path(org);
+        match op {
+            Operation::Deploy => path.push("deploy"),
+            Operation::Start => path.push("start"),
+            Operation::Stop => path.push("stop"),
+            Operation::Rollback(id) => path.extend(["deployment-runs", id, "rollback"]),
+        }
+        let unknown = t("unknown");
         let response = self
             .http
-            .get(url)
+            .post(self.endpoint(&path)?)
+            .header(reqwest::header::ORIGIN, self.host())
+            .bearer_auth(&self.token)
+            .timeout(Duration::from_secs(90))
+            .send()
+            .await
+            .map_err(|_| unknown)?;
+        match response.status().as_u16() {
+            200 | 202 => {
+                response
+                    .json::<Response<serde::de::IgnoredAny>>()
+                    .await
+                    .map_err(|_| unknown)?;
+                Ok(match op {
+                    Operation::Deploy => t("deployed"),
+                    Operation::Rollback(_) => t("rolled_back"),
+                    Operation::Start => t("started"),
+                    Operation::Stop => t("stopped"),
+                })
+            }
+            401 => Err(t("expired")),
+            403 => Err(t("denied")),
+            400 | 409 | 422 => Err(t("rejected")),
+            404 | 405 => Err(t("missing")),
+            _ => Err(unknown),
+        }
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T, &'static str> {
+        let response = self
+            .http
+            .get(self.endpoint(path)?)
             .bearer_auth(&self.token)
             .send()
             .await
-            .map_err(|_| "No se pudo conectar con la instancia")?;
+            .map_err(|_| t("connect_error"))?;
         match response.status().as_u16() {
             200 => response
                 .json::<Response<T>>()
                 .await
                 .map(|body| body.data)
-                .map_err(|_| "Respuesta incompatible con Litepod"),
-            401 => Err("Token inválido o caducado"),
-            403 => Err("Permisos insuficientes"),
-            _ => Err("La instancia no pudo atender la solicitud"),
+                .map_err(|_| t("incompatible")),
+            401 => Err(t("invalid_token")),
+            403 => Err(t("permission")),
+            _ => Err(t("api_error")),
         }
     }
 
@@ -179,7 +265,8 @@ impl Client {
             .await
     }
     pub async fn stats(&self, org: &str) -> Result<Vec<Stats>, &'static str> {
-        self.get(&["organizations", org, "applications-stats"]).await
+        self.get(&["organizations", org, "applications-stats"])
+            .await
     }
 
     pub async fn runs(&self, org: &str, app: &App) -> Result<Vec<Run>, &'static str> {
@@ -202,7 +289,7 @@ impl Client {
 }
 
 fn parse_origin(input: &str) -> Result<Url, &'static str> {
-    let url = Url::parse(input).map_err(|_| "URL de Litepod inválida")?;
+    let url = Url::parse(input).map_err(|_| t("bad_url"))?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(url.scheme() == "https" || url.scheme() == "http" && local)
         || !url.username().is_empty()
@@ -211,7 +298,7 @@ fn parse_origin(input: &str) -> Result<Url, &'static str> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("Usa el origen HTTPS del panel, sin credenciales ni ruta");
+        return Err(t("origin"));
     }
     Ok(url)
 }

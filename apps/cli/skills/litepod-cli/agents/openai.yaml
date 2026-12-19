@@ -1,0 +1,4 @@
+interface:
+  display_name: "Litepod CLI"
+  short_description: "Gestiona Litepod desde la CLI y la TUI"
+  default_prompt: "Usa $litepod-cli para consultar mis aplicaciones en Litepod."
