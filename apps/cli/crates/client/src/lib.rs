@@ -14,6 +14,13 @@ pub struct Resource {
     pub name: String,
 }
 
+#[derive(Deserialize)]
+pub struct Member {
+    #[serde(flatten)]
+    pub user: auth::Identity,
+    pub role_name: Option<String>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Environment {
     pub id: String,
@@ -43,6 +50,8 @@ pub struct Domain {
 pub struct Containers {
     pub running: i64,
     pub total: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writable_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -237,9 +246,13 @@ impl Client {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T, &'static str> {
+        self.get_url(self.endpoint(path)?).await
+    }
+
+    async fn get_url<T: DeserializeOwned>(&self, url: Url) -> Result<T, &'static str> {
         let response = self
             .http
-            .get(self.endpoint(path)?)
+            .get(url)
             .bearer_auth(&self.token)
             .send()
             .await
@@ -260,9 +273,39 @@ impl Client {
         self.get(&["organizations"]).await
     }
 
+    pub async fn projects(&self, org: &str) -> Result<Vec<Resource>, &'static str> {
+        if !self.token.starts_with("lp_cli_") {
+            return self.get(&["organizations", org, "projects"]).await;
+        }
+        // Device grants only expose projects through the application summary.
+        let mut seen = std::collections::HashSet::new();
+        Ok(self
+            .apps(org)
+            .await?
+            .into_iter()
+            .map(|app| app.project)
+            .filter(|project| seen.insert(project.id.clone()))
+            .collect())
+    }
+
+    pub async fn members(&self, org: &str) -> Result<Vec<Member>, &'static str> {
+        if self.token.starts_with("lp_cli_") {
+            return Ok(vec![Member {
+                user: self.identity().await?,
+                role_name: None,
+            }]);
+        }
+        self.get(&["organizations", org, "members"]).await
+    }
+
     pub async fn apps(&self, organization: &str) -> Result<Vec<App>, &'static str> {
         self.get(&["organizations", organization, "apps", "summary"])
             .await
+    }
+    pub async fn apps_with_disk(&self, org: &str) -> Result<Vec<App>, &'static str> {
+        let mut url = self.endpoint(&["organizations", org, "apps", "summary"])?;
+        url.set_query(Some("disk=true"));
+        self.get_url(url).await
     }
     pub async fn stats(&self, org: &str) -> Result<Vec<Stats>, &'static str> {
         self.get(&["organizations", org, "applications-stats"])

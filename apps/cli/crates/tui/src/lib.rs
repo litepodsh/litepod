@@ -1,4 +1,5 @@
 use litepod_client::settings::{self, t};
+mod brand;
 mod model;
 mod render;
 mod shell;
@@ -15,7 +16,7 @@ use litepod_client::{
     auth::{DeviceLogin, origin},
     open_link,
 };
-use model::{Action, Data, View};
+use model::{Action, Button, Data, View};
 use ratatui::{
     DefaultTerminal,
     crossterm::{
@@ -45,6 +46,10 @@ pub async fn run(host: Option<&str>) -> io::Result<()> {
 async fn session(terminal: &mut DefaultTerminal, client: &Client) -> io::Result<bool> {
     let mut view = View::default();
     view.load(client, false);
+    let mut resume = settings::last_org(client.host()).unwrap_or_else(|err| {
+        view.error = Some(err);
+        None
+    });
     let mut phase = 0;
     let mut next = Instant::now();
     loop {
@@ -52,8 +57,9 @@ async fn session(terminal: &mut DefaultTerminal, client: &Client) -> io::Result<
             let writing = std::mem::take(&mut view.writing);
             match result.map_err(io::Error::other)? {
                 Ok(data) => {
+                    let orgs = matches!(data, Data::Organizations(_));
                     view.apply(data);
-                    if writing {
+                    if writing || (orgs && resume.take().is_some_and(|id| view.resume_org(&id))) {
                         view.load(client, false);
                     }
                 }
@@ -61,14 +67,24 @@ async fn session(terminal: &mut DefaultTerminal, client: &Client) -> io::Result<
             }
             next = Instant::now() + Duration::from_secs(5);
         }
-        if view.jobs.is_empty() && view.live() && Instant::now() >= next {
+        let can_refresh =
+            view.palette.is_none() && !view.searching && view.confirm.is_none() && !view.writing;
+        if can_refresh && view.refresh_at.is_some_and(|at| Instant::now() >= at) {
+            view.load(client, false);
+        } else if view.refresh_at.is_none()
+            && view.jobs.is_empty()
+            && view.live()
+            && Instant::now() >= next
+        {
             view.load(client, true);
         }
         let mut list = Default::default();
         terminal.draw(|frame| list = view.draw(frame, client.host(), phase))?;
         phase = (phase + 1) % 10;
-        let timeout = if !view.jobs.is_empty() {
+        let timeout = if !view.jobs.is_empty() || view.approving() {
             Duration::from_millis(80)
+        } else if can_refresh && let Some(at) = view.refresh_at {
+            at.saturating_duration_since(Instant::now())
         } else if view.live() {
             next.saturating_duration_since(Instant::now())
         } else {
@@ -78,6 +94,7 @@ async fn session(terminal: &mut DefaultTerminal, client: &Client) -> io::Result<
             continue;
         }
         let (area, count) = list;
+        let from_orgs = view.page.screen == model::Screen::Orgs;
         let key = match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -99,6 +116,55 @@ async fn session(terminal: &mut DefaultTerminal, client: &Client) -> io::Result<
                 }
             }
             Event::Mouse(mouse)
+                if mouse.kind == MouseEventKind::Up(MouseButton::Left)
+                    && view.confirm.is_some() =>
+            {
+                let inside = view.buttons.iter().any(|(r, b)| {
+                    matches!(b, Button::Approve)
+                        && r.contains(Position::new(mouse.column, mouse.row))
+                });
+                if !view.release_approval(inside) {
+                    continue;
+                }
+                KeyCode::Enter
+            }
+            Event::Mouse(mouse)
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    && let Some(&(_, button)) = view.buttons.iter().find(|(rect, _)| {
+                        rect.contains(Position::new(mouse.column, mouse.row))
+                    }) =>
+            {
+                match button {
+                    Button::Key(key) => key,
+                    Button::Org(pos) => {
+                        view.page.selection.select(Some(pos));
+                        KeyCode::Enter
+                    }
+                    Button::Container(pos) => {
+                        view.page.selection.select(Some(pos));
+                        view.error = None;
+                        continue;
+                    }
+                    Button::Shell(index) => {
+                        view.shell = index;
+                        view.error = None;
+                        continue;
+                    }
+                    Button::Approve => {
+                        view.start_approval();
+                        continue;
+                    }
+                }
+            }
+            Event::Mouse(mouse)
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    && let Some((_, key)) = view.tabs.iter().find(|(rect, _)| {
+                        rect.contains(Position::new(mouse.column, mouse.row))
+                    }) =>
+            {
+                *key
+            }
+            Event::Mouse(mouse)
                 if mouse.kind == MouseEventKind::Down(MouseButton::Left)
                     && let Some((_, url)) = view.links.iter().find(|(rect, _)| {
                         rect.contains(Position::new(mouse.column, mouse.row))
@@ -116,6 +182,11 @@ async fn session(terminal: &mut DefaultTerminal, client: &Client) -> io::Result<
                     MouseEventKind::ScrollDown => KeyCode::Down,
                     MouseEventKind::ScrollUp => KeyCode::Up,
                     MouseEventKind::Down(MouseButton::Left) => {
+                        if view.palette.is_none()
+                            && (from_orgs || view.page.screen == model::Screen::Containers)
+                        {
+                            continue;
+                        }
                         let row = usize::from(mouse.row - area.y);
                         let offset = if view.palette.is_some() {
                             (view.command + 1).saturating_sub(area.height.into())
@@ -162,12 +233,21 @@ async fn session(terminal: &mut DefaultTerminal, client: &Client) -> io::Result<
             Action::Quit => return Ok(false),
             Action::Connect => return Ok(true),
             Action::Refresh => view.load(client, false),
+            Action::Navigate => {
+                view.schedule(client);
+                if from_orgs
+                    && let Err(err) = settings::remember_org(client.host(), &view.orgs[view.org].id)
+                {
+                    view.error = Some(err);
+                }
+            }
             Action::Stay => {}
         }
     }
 }
 
 async fn browse(terminal: &mut DefaultTerminal, hostname: Option<&str>) -> io::Result<()> {
+    brand::start(terminal)?;
     let mut client = Client::load(hostname);
     let mut instance = hostname.and_then(|host| origin(host).ok());
     let mut error = None;
@@ -207,10 +287,7 @@ async fn browse(terminal: &mut DefaultTerminal, hostname: Option<&str>) -> io::R
                 Line::from(t("choose_keys")).dim(),
                 Line::from(t("preferences")).fg(accent),
             ];
-            let area = frame.area().centered(
-                ratatui::layout::Constraint::Max(76),
-                ratatui::layout::Constraint::Max(16),
-            );
+            let area = brand::floating(frame, frame.area(), 76, 16);
             let body = render::panel(frame, area, Line::from(t("welcome")).bold(), true);
             frame.render_widget(
                 Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }),

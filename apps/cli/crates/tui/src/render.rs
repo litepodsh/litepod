@@ -1,4 +1,4 @@
-use litepod_client::{settings::t, shell::SHELLS};
+use litepod_client::settings::t;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use litepod_client::{App, Operation, Run, settings::theme, web_url};
@@ -10,13 +10,16 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, List, ListState, Paragraph, Wrap},
 };
 
-use crate::model::{Screen::*, View};
+use crate::model::{SECTIONS, SETTINGS, Screen::*, View};
+use ratatui::crossterm::event::KeyCode;
+mod dashboard;
+mod dialogs;
 
 pub fn clean(s: &str) -> String {
     s.replace(char::is_control, " ")
 }
 
-fn color(value: Color) -> Color {
+pub(super) fn color(value: Color) -> Color {
     if std::env::var_os("NO_COLOR").is_some() {
         Color::Reset
     } else {
@@ -24,20 +27,33 @@ fn color(value: Color) -> Color {
     }
 }
 
-pub fn base(frame: &mut Frame) {
+fn surface() -> Style {
     let (fg, bg) = match theme() {
-        "light" => (Color::Rgb(29, 48, 65), Color::Rgb(244, 248, 251)),
-        "dark" => (Color::Rgb(210, 225, 236), Color::Rgb(13, 20, 29)),
+        "light" => (Color::Rgb(15, 15, 15), Color::Rgb(250, 250, 250)),
+        "dark" => (Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0)),
         _ => (Color::Reset, Color::Reset),
     };
-    frame.render_widget(Block::new().fg(color(fg)).bg(color(bg)), frame.area());
+    Style::new().fg(color(fg)).bg(color(bg))
+}
+
+pub fn base(frame: &mut Frame) {
+    frame.render_widget(Block::new().style(surface()), frame.area());
+}
+
+pub fn dialog_style() -> Style {
+    let (fg, bg) = if theme() == "light" {
+        (Color::Rgb(15, 15, 15), Color::White)
+    } else {
+        (Color::Rgb(255, 255, 255), Color::Rgb(17, 17, 17))
+    };
+    Style::new().fg(color(fg)).bg(color(bg))
 }
 
 pub fn accent() -> Color {
-    color(match theme() {
-        "dark" => Color::Rgb(77, 218, 193),
-        "light" => Color::Rgb(0, 102, 96),
-        _ => Color::Cyan,
+    color(if theme() == "light" {
+        Color::Rgb(212, 65, 11)
+    } else {
+        Color::Rgb(255, 106, 31)
     })
 }
 
@@ -46,27 +62,27 @@ fn highlight() -> Style {
         return Style::new().bold().reversed();
     }
     let bg = match theme() {
-        "light" => Color::Rgb(213, 237, 241),
-        _ => Color::Rgb(28, 57, 66),
+        "light" => Color::Rgb(240, 240, 240),
+        _ => Color::Rgb(26, 26, 26),
     };
     Style::new().bold().not_dim().bg(bg)
 }
 
 fn tone(color_name: Color) -> Color {
     color(match (theme(), color_name) {
-        ("light", Color::Green) => Color::Rgb(0, 104, 65),
-        ("light", Color::Yellow) => Color::Rgb(142, 77, 0),
+        ("light", Color::Green) => Color::Rgb(36, 112, 76),
+        ("light", Color::Yellow) => Color::Rgb(138, 100, 16),
         ("light", Color::Red) => Color::Rgb(178, 40, 62),
-        ("dark", Color::Green) => Color::Rgb(97, 223, 155),
-        ("dark", Color::Yellow) => Color::Rgb(255, 198, 99),
-        ("dark", Color::Red) => Color::Rgb(255, 127, 142),
+        (_, Color::Green) => Color::Rgb(95, 191, 143),
+        (_, Color::Yellow) => Color::Rgb(217, 164, 65),
+        (_, Color::Red) => Color::Rgb(255, 127, 142),
         _ => color_name,
     })
 }
 
 fn selected_text(line: Line<'static>, selected: bool) -> Line<'static> {
     if selected && theme() == "auto" && line.style.fg.is_none() {
-        line.fg(color(Color::Rgb(224, 245, 249)))
+        line.fg(color(Color::White))
     } else {
         line
     }
@@ -189,22 +205,70 @@ fn env(app: &App) -> Span<'static> {
 fn memory(bytes: Option<u64>) -> String {
     bytes.map_or_else(
         || "—".into(),
-        |b| format!("{:.0} MiB", b as f64 / 1048576.0),
+        |b| {
+            if b >= 1 << 30 {
+                format!("{:.1} GiB", b as f64 / 1073741824.)
+            } else {
+                format!("{:.0} MiB", b as f64 / 1048576.0)
+            }
+        },
     )
 }
 
+fn spark(values: &std::collections::VecDeque<f64>) -> String {
+    values
+        .iter()
+        .map(|n| ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][((n / 12.5) as usize).min(7)])
+        .collect()
+}
+
 impl View {
+    fn navigation(&mut self, frame: &mut Frame, area: Rect) {
+        let active = self.section();
+        let labels = SECTIONS.map(|(_, key)| t(key));
+        let width = labels
+            .iter()
+            .map(|label| label.chars().count())
+            .sum::<usize>();
+        let available = area.width as usize;
+        let compact = width + labels.len() > available;
+        let roomy = width + 3 * labels.len() <= available;
+        let mut x = area.x;
+        for (i, label) in labels.iter().enumerate() {
+            let digit = (b'1' + i as u8) as char;
+            let selected = SECTIONS[i].0 == active;
+            let text = if compact && (!selected || available < 28) {
+                digit.to_string()
+            } else if roomy {
+                format!(" {label} ")
+            } else {
+                label.to_string()
+            };
+            let mut tab = Span::raw(text);
+            let size = tab.width() as u16;
+            if x + size > area.right() {
+                break;
+            }
+            let rect = Rect::new(x, area.y, size, area.height);
+            if selected {
+                tab = tab.fg(accent()).reversed().bold();
+            }
+            frame.render_widget(tab, rect);
+            if !self.searching && self.palette.is_none() {
+                self.tabs.push((rect, KeyCode::Char(digit)));
+            }
+            x += size + u16::from(available >= 16);
+        }
+    }
+
     fn metrics(&self, app: &App) -> Line<'static> {
         let id = &app.application.id;
-        let Some(stats) = self.stats.get(id) else {
+        let Some(stats) = self.data.stats.get(id) else {
             return Line::from("CPU —    RAM —").dim();
         };
         let mut spans = vec!["CPU  ".dim()];
         if let Some(value) = stats.cpu_percent {
-            let graph: String = self.cpu[id]
-                .iter()
-                .map(|n| ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][((n / 12.5) as usize).min(7)])
-                .collect();
+            let graph = self.data.cpu.get(id).map(spark).unwrap_or_default();
             spans.push(format!("{value:.1}%  {graph}").fg(accent()));
         } else {
             spans.push("—".into());
@@ -218,7 +282,7 @@ impl View {
     }
 
     fn detail(&mut self, frame: &mut Frame, area: Rect, index: usize) {
-        let app = &self.apps[index];
+        let app = &self.data.apps[index];
         let mut lines = vec![
             Line::from(vec![
                 clean(&app.application.name).bold(),
@@ -277,25 +341,112 @@ impl View {
         }
     }
 
+    fn resource_row(&self, i: usize, width: u16, max: f64) -> Line<'static> {
+        let app = &self.data.apps[i];
+        let value = self.usage(i);
+        let label = match value {
+            None => "—".into(),
+            Some(v) if self.page.metric == 1 => format!("{v:.1}%"),
+            Some(v) if v < 1024. => format!("{v:.0} B"),
+            Some(v) if v < 1048576. => format!("{:.1} KiB", v / 1024.),
+            Some(v) => memory(Some(v as u64)),
+        };
+        let width = width.saturating_sub(38).min(28) as usize;
+        let fill = if max > 0. {
+            (value.unwrap_or(0.) / max * width as f64).round() as usize
+        } else {
+            0
+        };
+        Line::from(vec![
+            format!("{label:>10}  ").bold(),
+            "━".repeat(fill).fg(accent()),
+            "─".repeat(width.saturating_sub(fill)).dim(),
+            format!("  {}  ", clean(&app.application.name)).bold(),
+            format!(
+                "{} / {}",
+                clean(&app.project.name),
+                clean(&app.environment.name)
+            )
+            .dim(),
+        ])
+    }
+
     fn row(&self, i: usize, width: u16) -> Line<'static> {
         match self.page.screen {
-            Orgs => Line::from(clean(&self.orgs[i].name)),
-            Apps => {
-                let app = &self.apps[i];
+            Orgs | Containers => unreachable!(),
+            Projects => Line::from(clean(&self.data.projects[i].name)).bold(),
+            Team => {
+                let member = &self.data.members[i];
+                Line::from(vec![
+                    clean(&member.user.name).bold(),
+                    format!(
+                        "   {}   ",
+                        clean(member.role_name.as_deref().unwrap_or(t("my_account")))
+                    )
+                    .fg(accent()),
+                    clean(&member.user.email).dim(),
+                ])
+            }
+            System => Line::from(t(SETTINGS[i])),
+            Activity | Infra => {
+                let app = &self.data.apps[i];
+                let summary = if self.page.screen == Activity {
+                    app.deployed_at.map(age).unwrap_or_default()
+                } else {
+                    app.containers
+                        .as_ref()
+                        .map_or("—".into(), |c| format!("{}/{}", c.running, c.total))
+                };
+                Line::from(vec![
+                    format!("{summary:<13}").fg(accent()),
+                    format!("{:<22.21}", clean(&app.application.name)).bold(),
+                    status(&app.status),
+                    format!(
+                        "   {} / {}",
+                        clean(&app.project.name),
+                        clean(&app.environment.name)
+                    )
+                    .dim(),
+                ])
+            }
+            Dashboard | Apps => {
+                let app = &self.data.apps[i];
+                if width >= 70 {
+                    let id = &app.application.id;
+                    let stats = self.data.stats.get(id);
+                    let cpu = stats
+                        .and_then(|s| s.cpu_percent)
+                        .map_or("—".into(), |n| format!("{n:.1}%"));
+                    let ram = memory(stats.and_then(|s| s.mem_usage_bytes));
+                    let environment = env(app);
+                    let mut line = vec![
+                        format!("{:<17.16}", clean(&app.application.name)).bold(),
+                        format!("{:<12.11}", clean(&app.project.name)).into(),
+                        Span::styled(format!("{:<12.11}", environment.content), environment.style),
+                        status_label(&app.status, &format!("{:<10.10}", app.status)),
+                        format!("{cpu:>7} {ram:>7}").into(),
+                    ];
+                    if width >= 85 {
+                        let graph = self.data.cpu.get(id).map(spark).unwrap_or_default();
+                        line.push(format!("  {graph:<12}").fg(accent()));
+                    }
+                    if width >= 101 {
+                        line.push(
+                            format!(
+                                "  {}",
+                                app.deployed_at.map(age).unwrap_or_else(|| "—".into())
+                            )
+                            .dim(),
+                        );
+                    }
+                    return Line::from(line);
+                }
                 let mut spans = vec![format!("{:<19.18} ", clean(&app.application.name)).bold()];
                 if width >= 58 {
                     spans.push(format!("{:<12.11} ", clean(&app.project.name)).into());
                 }
                 spans.extend([env(app), "   ".into(), status(&app.status)]);
                 Line::from(spans)
-            }
-            Containers => {
-                let c = &self.containers[i];
-                Line::from(vec![
-                    "● ".fg(tone(Color::Green)),
-                    clean(&c.container_name).bold(),
-                    format!("   {}", clean(c.service.as_deref().unwrap_or_default())).dim(),
-                ])
             }
             History => {
                 let run = &self.runs[i];
@@ -339,35 +490,19 @@ impl View {
 
     fn draw_palette(&self, frame: &mut Frame, query: &str) -> (Rect, usize) {
         let area = frame.area();
-        let rect = area.inner(Margin::new(2, 1)).centered(Max(66), Max(16));
+        let rect = area.centered(Max(66), Max(14));
         if rect.is_empty() {
             return (Rect::default(), 0);
         }
-        let light = theme() == "light";
-        let background = color(if light {
-            Color::Rgb(255, 255, 255)
-        } else {
-            Color::Rgb(20, 30, 43)
-        });
-        let foreground = color(if light {
-            Color::Rgb(25, 42, 62)
-        } else {
-            Color::Rgb(223, 232, 242)
-        });
-        let shadow = Rect::new(rect.x + 2, rect.y + 1, rect.width, rect.height).intersection(area);
-        frame.buffer_mut().set_style(area, Style::new().dim());
-        frame.render_widget(Clear, shadow);
-        frame.render_widget(
-            Block::new().bg(color(if light {
-                Color::Rgb(151, 165, 177)
-            } else {
-                Color::Rgb(4, 8, 14)
-            })),
-            shadow,
-        );
+        dialogs::dim(frame);
+        let dialog = Block::bordered()
+            .border_type(BorderType::Thick)
+            .style(dialog_style())
+            .border_style(Style::new().bold())
+            .title(t("actions").bold());
+        let inside = dialog.inner(rect).inner(Margin::new(1, 0));
         frame.render_widget(Clear, rect);
-        frame.render_widget(Block::new().bg(background).fg(foreground), rect);
-        let inside = panel(frame, rect, Line::from(t("actions")).bold(), true);
+        frame.render_widget(dialog, rect);
         let [search, divider, list, footer] =
             Layout::vertical([Length(1), Length(1), Min(1), Length(1)]).areas(inside);
         frame.render_widget(
@@ -389,15 +524,13 @@ impl View {
                 let key = label.split_whitespace().next().unwrap_or_default();
                 Line::from(vec![key.fg(accent()).bold(), label[key.len()..].into()])
             });
-            let menu = List::new(rows)
-                .highlight_symbol("› ")
-                .highlight_style(highlight());
-            frame.render_stateful_widget(
-                menu,
-                list,
-                &mut ListState::default().with_selected(Some(self.command)),
-            );
+            let menu = List::new(rows).highlight_symbol("▶ ");
+            let mut state = ListState::default().with_selected(Some(self.command));
+            frame.render_stateful_widget(menu, list, &mut state);
             mark_matches(frame, list, query);
+            if let Some(row) = list.rows().nth(self.command.saturating_sub(state.offset())) {
+                frame.buffer_mut().set_style(row, dialogs::primary());
+            }
         }
         frame.render_widget(Line::from(t("search_keys")).dim(), footer);
         (list, commands.len())
@@ -407,8 +540,10 @@ impl View {
         let accent = accent();
         base(frame);
         self.links.clear();
+        self.tabs.clear();
+        self.buttons.clear();
         let area = frame.area().inner(Margin::new(1, 0));
-        let [header, _, mut body, info, footer] =
+        let [header, actions, mut body, info, footer] =
             Layout::vertical([Length(1), Length(1), Min(1), Length(2), Length(1)]).areas(area);
         let screen = self.page.screen;
         let brand = " ◆ litepod ";
@@ -430,37 +565,6 @@ impl View {
             frame.render_widget(Line::from(t("sending")).bold(), body);
             return (Rect::default(), 0);
         }
-        if let Some(confirm) = &self.confirm {
-            let app = &confirm.app;
-            let dialog = panel(frame, body, Line::from(t("confirm")).bold(), true);
-            let mut lines = vec![
-                Line::from(confirm.warning).fg(tone(Color::Yellow)).bold(),
-                Line::default(),
-                Line::from(clean(&self.orgs[self.org].name)),
-                Line::from(vec![
-                    format!(
-                        "{} / {}   ",
-                        clean(&app.project.name),
-                        clean(&app.environment.name)
-                    )
-                    .into(),
-                    env(app),
-                ]),
-                Line::from(format!("ID   {}", clean(&app.application.id))).dim(),
-            ];
-            if let Operation::Rollback(id) = &confirm.op {
-                lines.push(Line::from(format!("↶ {}", clean(id))));
-            }
-            lines.extend([
-                Line::default(),
-                Line::from(t("type_name")),
-                Line::from(clean(&app.application.name)).fg(accent).bold(),
-                Line::from(format!("› {}▏", confirm.input)).bold(),
-            ]);
-            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), dialog);
-            frame.render_widget(shortcuts(t("confirm_keys")), footer);
-            return (Rect::default(), 0);
-        }
         self.links.push((
             Rect::new(
                 header.x + Line::from(brand).width() as u16 + 2,
@@ -470,30 +574,40 @@ impl View {
             ),
             host.to_owned(),
         ));
+        self.navigation(frame, actions);
         let (label, hints) = match screen {
             Orgs => (t("organizations"), t("org_keys")),
-            Apps => (t("applications"), t("app_keys")),
+            Projects => (t("projects"), t("project_apps")),
+            Activity => (t("last_deploy").trim(), t("activity_open")),
+            Infra => (t("resources"), t("infra_keys")),
+            Team => (t("members"), t("team_keys")),
+            System => (t("system"), t("system_keys")),
+            Dashboard | Apps => (t("applications"), t("app_keys")),
             Detail => (t("summary"), t("detail_keys")),
             Containers => (t("shell_title"), t("shell_keys")),
             History => (t("deployments"), t("run_keys")),
             BuildLog => (t("run"), t("log_keys")),
             Runtime => (t("runtime"), t("log_keys")),
         };
+        let visible = self.visible();
         let mut heading = vec![" ".into(), label.fg(accent).bold(), " ".into()];
-        if screen == Apps || screen == Orgs || screen == History {
-            heading.push(format!(" {} ", self.visible().len()).dim());
+        if let Some(project) = &self.page.project {
+            heading.push(format!(" / {} ", clean(&project.name)).bold());
         }
-        if !matches!(screen, Orgs | Apps) {
-            let app = &self.apps[self.app];
+        if matches!(
+            screen,
+            Dashboard | Apps | Orgs | Projects | Activity | Infra | Team | History
+        ) {
+            heading.push(format!(" {} ", visible.len()).dim());
+        }
+        if matches!(screen, Detail | History | BuildLog | Runtime) {
+            let app = &self.data.apps[self.app];
             heading.extend([
                 "   /   ".dim(),
                 clean(&app.application.name).bold(),
                 "   ".into(),
                 env(app),
             ]);
-        }
-        if screen == Containers {
-            heading.push(format!("   ‹ {} › ", SHELLS[self.shell]).fg(accent).bold());
         }
         if self.log_screen() {
             heading.push(if self.page.paused {
@@ -520,13 +634,25 @@ impl View {
                 .fg(accent),
             );
         }
+        let selected = self
+            .page
+            .selection
+            .selected()
+            .and_then(|pos| visible.get(pos).copied());
         let mut preview = None;
-        if screen == Apps && body.width >= 108 && self.selected().is_some() {
-            let [left, right] = Layout::horizontal([Min(58), Length(49)]).areas(body);
+        if matches!(screen, Dashboard | Apps) && body.width >= 108 && selected.is_some() {
+            let [left, right] = Layout::horizontal([Min(74), Length(44)]).areas(body);
             body = left;
             preview = Some(panel(frame, right, Line::from(t("side")).bold(), false));
         }
-        body = panel(frame, body, Line::from(heading), true);
+        if screen == Dashboard {
+            body = self.dashboard(frame, body, &visible, selected);
+        }
+        body = if matches!(screen, Orgs | Containers) {
+            self.picker(frame, body, Line::from(heading), visible.len())
+        } else {
+            panel(frame, body, Line::from(heading), true)
+        };
         let hints = if self.searching {
             t("filter_keys")
         } else if area.width < 60 {
@@ -535,10 +661,22 @@ impl View {
             hints
         };
         let mut keys = shortcuts(hints);
+        let mut info = info;
+        if matches!(screen, Dashboard | Apps | Detail | Containers)
+            && !self.searching
+            && keys.width() <= info.width as usize
+            && self.error.is_none()
+            && self.notice.is_none()
+        {
+            let [note, shortcuts] = Layout::vertical([Length(1), Length(1)]).areas(info);
+            info = note;
+            frame.render_widget(keys, shortcuts);
+            keys = Line::default();
+        }
         let tail = shortcuts(t("general_keys"));
         if keys.width() + tail.width() > area.width as usize {
             let first = hints.split("   ").next().unwrap_or_default();
-            keys = if matches!(screen, Apps | Detail) && !self.searching {
+            keys = if matches!(screen, Dashboard | Apps | Detail) && !self.searching {
                 shortcuts(&format!("{first}   e shell"))
             } else {
                 shortcuts(first)
@@ -565,13 +703,34 @@ impl View {
                 search,
             );
         }
-        let visible = self.visible();
-        let selected = self
-            .page
-            .selection
-            .selected()
-            .and_then(|pos| visible.get(pos).copied());
         let mut note = Line::default();
+        if screen == Infra {
+            let [options, title, rows] =
+                Layout::vertical([Length(1), Length(1), Min(1)]).areas(body);
+            let names = [t("containers"), "CPU", "RAM", t("disk")];
+            let slots = Layout::horizontal([Fill(2), Fill(1), Fill(1), Fill(1)])
+                .spacing(1)
+                .split(options);
+            for (i, &rect) in slots.iter().enumerate() {
+                dialogs::chip(frame, rect, names[i], i == self.page.metric);
+                if !self.searching {
+                    self.buttons.push((
+                        rect,
+                        crate::model::Button::Key(KeyCode::Char(crate::model::INFRA_KEYS[i])),
+                    ));
+                }
+            }
+            let subtitle = if self.page.metric == 0 {
+                t("infra_title").to_owned()
+            } else {
+                format!("↓ {}   ·   {}", names[self.page.metric], t("applications"))
+            };
+            frame.render_widget(Line::from(subtitle).dim(), title);
+            if self.page.metric == 3 {
+                note = Line::from(t("disk_scope")).dim();
+            }
+            body = rows;
+        }
         if screen == Detail {
             self.detail(frame, body, self.app);
         } else {
@@ -603,14 +762,30 @@ impl View {
             }
             if let Some(i) = selected {
                 match screen {
-                    Apps => {
+                    Dashboard | Apps => {
                         if let Some(side) = preview {
                             self.detail(frame, side, i);
                         } else {
-                            note = self.metrics(&self.apps[i]);
+                            note = self.metrics(&self.data.apps[i]);
                         }
                     }
                     Orgs => note = Line::from(format!("ID   {}", clean(&self.orgs[i].id))).dim(),
+                    Projects => {
+                        note =
+                            Line::from(format!("ID   {}", clean(&self.data.projects[i].id))).dim()
+                    }
+                    Team if self.data.members[i].role_name.is_none() => {
+                        note = Line::from(t("team_limited")).dim()
+                    }
+                    Team => note = Line::from(clean(&self.data.members[i].user.email)).dim(),
+                    System => {
+                        note = Line::from(format!(
+                            "litepod v{}   ·   {host}   ·   {}",
+                            env!("CARGO_PKG_VERSION"),
+                            theme()
+                        ))
+                        .dim()
+                    }
                     History => {
                         let run = &self.runs[i];
                         let duration = run
@@ -628,10 +803,24 @@ impl View {
                     _ => {}
                 }
             }
-            if screen == Apps && body.width >= 58 {
+            if matches!(screen, Dashboard | Apps) && body.width >= 58 {
                 let [columns, rest] = Layout::vertical([Length(1), Min(1)]).areas(body);
-                frame.render_widget(Line::from(t("columns")).dim().bold(), columns);
+                let mut titles = String::from(t(if body.width >= 70 {
+                    "dashboard_columns"
+                } else {
+                    "columns"
+                }));
+                if body.width >= 85 {
+                    titles.push_str("  CPU         ");
+                }
+                if body.width >= 101 {
+                    titles.push_str(t("last_deploy"));
+                }
+                frame.render_widget(Line::from(titles).dim().bold(), columns);
                 body = rest;
+            }
+            if screen == Containers {
+                body = self.shell_buttons(frame, body, &visible);
             }
             if visible.is_empty() {
                 let empty = if !self.jobs.is_empty() {
@@ -648,13 +837,21 @@ impl View {
                     t("empty")
                 };
                 frame.render_widget(Line::from(empty).dim(), body);
-            } else {
+            } else if screen == Orgs {
+                self.org_buttons(frame, body, &visible);
+            } else if screen != Containers {
+                let max = (screen == Infra && self.page.metric > 0)
+                    .then(|| self.usage(visible[0]).unwrap_or_default());
                 let rows = visible
                     .iter()
                     .enumerate()
                     .map(|(pos, &i)| {
                         selected_text(
-                            self.row(i, body.width),
+                            if let Some(max) = max {
+                                self.resource_row(i, body.width, max)
+                            } else {
+                                self.row(i, body.width)
+                            },
                             self.page.selection.selected() == Some(pos),
                         )
                     })
@@ -705,7 +902,16 @@ impl View {
         }
         frame.render_widget(Paragraph::new(note).wrap(Wrap { trim: false }), info);
         mark_matches(frame, body, &self.page.query);
+
+        if self.confirm.is_some() {
+            self.links.clear();
+            self.tabs.clear();
+            self.buttons.clear();
+            self.confirm_dialog(frame);
+            return (Rect::default(), 0);
+        }
         if let Some(query) = &self.palette {
+            self.buttons.clear();
             self.links.clear();
             return self.draw_palette(frame, query);
         }
