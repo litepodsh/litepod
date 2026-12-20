@@ -26,7 +26,7 @@ use crate::{
     },
     git::repositories::db::get_conn,
     handler::deployments::is_running_container,
-    podman::podman_metrics::{ContainerIdentity, ContainerMetricState, normalize_stats},
+    podman::podman_metrics::ContainerMetricState,
     servers::runtime::ServerRuntime,
     state::state::SharedState,
 };
@@ -157,6 +157,7 @@ WHERE m.group_id IN (
 pub async fn list_organization_apps(
     state: &SharedState,
     organization_id: &str,
+    disk: bool,
 ) -> Result<Vec<AppSummaryDto>, AppError> {
     let conn = get_conn(state).await;
     let rows = sqlx::query(APPS_SQL)
@@ -172,7 +173,7 @@ pub async fn list_organization_apps(
     let domains = domains_by_application(&conn, organization_id).await?;
     let replicas = replicas_by_application(&conn, organization_id).await?;
     let group_members = group_members(&conn, organization_id).await?;
-    let counts = container_counts(state, &apps, &replicas, &group_members).await;
+    let counts = container_counts(state, &apps, &replicas, &group_members, disk).await;
 
     Ok(apps
         .into_iter()
@@ -223,134 +224,40 @@ pub(crate) struct AppStatsRow {
     pub stats: ApplicationStatsItemDto,
 }
 
-/// Live CPU/memory for every application in the organization, in one request.
-/// Mirrors the single-application `/stats` handler: an application resolves to
-/// a concrete server and its primary container name; running containers carry
-/// usage, everything else reads as `stopped`. One `podman stats` per server,
-/// whatever the application count, so the home overview stops fanning out one
-/// request per application.
+/// Use the same ownership rules as the container list, including Compose services and replicas.
 pub async fn list_organization_apps_stats(
     state: &SharedState,
     organization_id: &str,
 ) -> Result<Vec<AppStatsRow>, AppError> {
-    let conn = get_conn(state).await;
-    let rows = sqlx::query(APPS_SQL)
-        .bind(organization_id)
-        .fetch_all(&conn)
-        .await
-        .map_err(db)?;
-    let apps: Vec<AppRow> = rows
-        .iter()
-        .map(parse_app_row)
-        .collect::<Result<Vec<_>, AppError>>()?;
-
-    // Default `stopped` for every app; running containers overwrite it below.
-    let mut stats = apps
-        .iter()
-        .map(|app| {
-            Some(ApplicationStatsItemDto {
-                application_id: app.application_id.clone(),
-                status: "stopped".into(),
-                cpu_percent: None,
-                mem_usage_bytes: None,
-                mem_limit_bytes: None,
-            })
-        })
-        .collect::<Vec<_>>();
-
-    // Group the apps that target a concrete server by that server, keeping only
-    // the primary container name each one runs under. Group-targeted and
-    // server-less applications stay `stopped`, matching the single-app handler.
-    let mut by_server: HashMap<String, Vec<(usize, String)>> = HashMap::new();
-    for (index, app) in apps.iter().enumerate() {
-        let Some(server_id) = app.server_id.as_deref() else {
-            continue;
-        };
-        let name = runtime_name(state, app);
-        if name.is_empty() {
-            continue;
-        }
-        by_server
-            .entry(server_id.to_string())
-            .or_default()
-            .push((index, name));
-    }
-
-    // The sampler's last snapshot when it is recent; a live read, all servers at
-    // once, only where it has none (first seconds after boot, or a server it skips).
-    let by_server = by_server.into_iter().collect::<Vec<_>>();
-    let snapshots =
-        futures_util::future::join_all(by_server.iter().map(|(server_id, entries)| async move {
-            match crate::metrics_history::latest::fresh(server_id) {
-                Some(snapshot) => snapshot,
-                None => live_snapshot(state, server_id, entries).await,
-            }
-        }))
-        .await;
-    for ((_, entries), snapshot) in by_server.iter().zip(snapshots) {
-        for (index, name) in entries {
-            let Some(metric) = snapshot.metrics.iter().find(|metric| {
-                metric.name == *name && metric.state == ContainerMetricState::Running
-            }) else {
-                continue;
-            };
-            stats[*index] = Some(ApplicationStatsItemDto {
-                application_id: apps[*index].application_id.clone(),
-                status: "running".into(),
-                cpu_percent: metric.cpu_percent,
-                mem_usage_bytes: metric.memory_usage_bytes,
-                mem_limit_bytes: metric.memory_limit_bytes,
-            });
-        }
-    }
-
-    Ok(apps
+    let usage = organization_usage(state, organization_id, true).await?;
+    Ok(usage
+        .applications
         .into_iter()
-        .zip(stats)
-        .map(|(app, stats)| AppStatsRow {
+        .map(|app| AppStatsRow {
             project_id: app.project_id,
             environment_id: app.environment_id,
-            stats: stats.unwrap_or(ApplicationStatsItemDto {
-                application_id: app.application_id,
-                status: "stopped".into(),
-                cpu_percent: None,
-                mem_usage_bytes: None,
-                mem_limit_bytes: None,
-            }),
+            stats: app_stats(app.application_id, &app.containers),
         })
         .collect())
 }
 
-/// One `podman stats` on the server for the given container names. An unreachable
-/// or slow server reads as no stats (every app `stopped`), never as an error.
-async fn live_snapshot(
-    state: &SharedState,
-    server_id: &str,
-    entries: &[(usize, String)],
-) -> crate::podman::podman_metrics::ContainerMetricsSnapshot {
-    let identities = entries
-        .iter()
-        .map(|(_, name)| ContainerIdentity::running(name.clone(), name.clone()))
-        .collect::<Vec<_>>();
-    let read = async {
-        let runtime = ServerRuntime::for_server(state, server_id).await.ok()?;
-        let output = runtime
-            .podman(&[
-                "stats".into(),
-                "--no-stream".into(),
-                "--format".into(),
-                "json".into(),
-            ])
-            .await
-            .ok()?;
-        serde_json::from_str::<serde_json::Value>(&output.stdout).ok()
-    };
-    let value = tokio::time::timeout(std::time::Duration::from_secs(10), read)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(serde_json::Value::Array(Vec::new()));
-    normalize_stats(value, &identities, chrono::Utc::now())
+fn app_stats(application_id: String, containers: &[ContainerUsage]) -> ApplicationStatsItemDto {
+    let running = !containers.is_empty();
+    ApplicationStatsItemDto {
+        application_id,
+        status: if running { "running" } else { "stopped" }.into(),
+        cpu_percent: running
+            .then(|| containers.iter().map(|c| c.cpu_percent).sum())
+            .flatten(),
+        mem_usage_bytes: running
+            .then(|| containers.iter().map(|c| c.memory_bytes).sum())
+            .flatten(),
+        // Adding shared host limits across containers would invent a larger capacity.
+        mem_limit_bytes: match containers {
+            [c] => c.memory_limit_bytes,
+            _ => None,
+        },
+    }
 }
 
 /// Domains per application, with the saved certificate name each one shows in
@@ -506,6 +413,7 @@ pub struct ContainerUsage {
 /// An application and its running containers, on every server it is placed on.
 #[derive(Debug, Clone)]
 pub struct ApplicationUsage {
+    pub application_id: String,
     pub name: String,
     pub project_id: String,
     pub project_name: String,
@@ -614,6 +522,7 @@ pub async fn organization_usage(
                     .collect()
             };
             ApplicationUsage {
+                application_id: app.application_id.clone(),
                 name: app.name.clone(),
                 project_id: app.project_id.clone(),
                 project_name: app.project_name.clone(),
@@ -673,18 +582,19 @@ async fn container_counts(
     apps: &[AppRow],
     replicas: &ReplicasByApplication,
     group_members: &HashMap<String, Vec<String>>,
+    disk: bool,
 ) -> HashMap<String, Option<AppContainersDto>> {
     let servers_by_application = servers_by_application(apps, replicas, group_members);
 
-    let mut listings: HashMap<String, Option<Vec<(String, bool)>>> = HashMap::new();
+    let mut listings = HashMap::new();
     for server_id in servers_by_application
         .values()
         .flatten()
         .collect::<HashSet<_>>()
     {
         listings.insert(
-            server_id.clone(),
-            list_server_containers(state, server_id).await,
+            server_id,
+            list_server_containers(state, server_id, disk).await,
         );
     }
 
@@ -698,12 +608,16 @@ async fn container_counts(
             let mut running = 0i64;
             let mut total = 0i64;
             let mut reachable = !servers.is_empty();
+            let mut writable_bytes = disk.then_some(0u64);
             for server_id in servers {
                 match listings.get(server_id).and_then(Option::as_ref) {
                     Some(list) => {
-                        for (name, is_up) in list {
+                        for (name, is_up, bytes) in list {
                             if belongs_to(name, &runtime_name) {
                                 total += 1;
+                                writable_bytes = writable_bytes
+                                    .zip(*bytes)
+                                    .and_then(|(sum, n)| sum.checked_add(n));
                                 if *is_up {
                                     running += 1;
                                 }
@@ -713,7 +627,11 @@ async fn container_counts(
                     None => reachable = false,
                 }
             }
-            let counts = reachable.then_some(AppContainersDto { running, total });
+            let counts = reachable.then_some(AppContainersDto {
+                running,
+                total,
+                writable_bytes,
+            });
             (app.application_id.clone(), counts)
         })
         .collect()
@@ -751,24 +669,26 @@ fn belongs_to(container_name: &str, runtime_name: &str) -> bool {
 async fn list_server_containers(
     state: &SharedState,
     server_id: &str,
-) -> Option<Vec<(String, bool)>> {
+    disk: bool,
+) -> Option<Vec<(String, bool, Option<u64>)>> {
     let runtime = ServerRuntime::for_server(state, server_id).await.ok()?;
-    let output = runtime
-        .podman(&[
-            "ps".into(),
-            "--all".into(),
-            "--format".into(),
-            "json".into(),
-        ])
-        .await
-        .ok()?;
+    let mut args = vec![
+        "ps".into(),
+        "--all".into(),
+        "--format".into(),
+        "json".into(),
+    ];
+    if disk {
+        args.push("--size".into());
+    }
+    let output = runtime.podman(&args).await.ok()?;
     parse_container_listing(&output.stdout)
 }
 
 /// Podman writes some `ps --format json` fields as a single string and others as
 /// a one-element array depending on version, same as
 /// `compose_standalone::json_string`.
-fn parse_container_listing(stdout: &str) -> Option<Vec<(String, bool)>> {
+fn parse_container_listing(stdout: &str) -> Option<Vec<(String, bool, Option<u64>)>> {
     let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
     let entries = value.as_array().cloned().unwrap_or_else(|| vec![value]);
     Some(
@@ -791,7 +711,13 @@ fn parse_container_listing(stdout: &str) -> Option<Vec<(String, bool)>> {
                         .or_else(|| entry.get("status")),
                 )
                 .unwrap_or("unknown");
-                Some((name, is_running_container(status)))
+                let size = entry.get("Size").or_else(|| entry.get("size"));
+                let writable = size
+                    .and_then(|s| s.get("rwSize").or_else(|| s.get("RwSize")))
+                    .or_else(|| entry.get("SizeRw"))
+                    .or_else(|| entry.get("sizeRw"))
+                    .and_then(crate::podman::podman_metrics::value_as_bytes);
+                Some((name, is_running_container(status), writable))
             })
             .collect(),
     )
@@ -859,7 +785,7 @@ mod tests {
             .await
             .unwrap();
 
-        let apps = list_organization_apps(&state, "organization-a")
+        let apps = list_organization_apps(&state, "organization-a", false)
             .await
             .unwrap();
         assert_eq!(apps.len(), 1);
@@ -882,7 +808,7 @@ mod tests {
         seed_server(&state, "srv-a", "organization-a").await;
         seed_application(&state, "app-a", "Loader", "organization-a", "srv-a").await;
 
-        let apps = list_organization_apps(&state, "organization-a")
+        let apps = list_organization_apps(&state, "organization-a", false)
             .await
             .unwrap();
         assert_eq!(apps.len(), 1);
@@ -905,7 +831,7 @@ mod tests {
         .await
         .unwrap();
 
-        let apps = list_organization_apps(&state, "organization-a")
+        let apps = list_organization_apps(&state, "organization-a", false)
             .await
             .unwrap();
         assert_eq!(apps.len(), 1);
@@ -930,7 +856,7 @@ mod tests {
             .await
             .unwrap();
 
-        let apps = list_organization_apps(&state, "organization-a")
+        let apps = list_organization_apps(&state, "organization-a", false)
             .await
             .unwrap();
         assert_eq!(
@@ -987,21 +913,47 @@ mod tests {
     }
 
     #[test]
+    fn stats_include_services_and_replicas_without_multiplying_host_limits() {
+        let container = |suffix: &str, server: &str| ContainerUsage {
+            name: format!("chatwoot-2a76cc-{suffix}"),
+            server_id: server.into(),
+            memory_bytes: Some(200),
+            cpu_percent: Some(2.5),
+            memory_limit_bytes: Some(1000),
+        };
+        let mut all = [
+            container("web", "a"),
+            container("worker", "a"),
+            container("web", "b"),
+        ];
+        let stats = app_stats("chatwoot".into(), &all);
+        assert_eq!(stats.cpu_percent, Some(7.5));
+        assert_eq!(stats.mem_usage_bytes, Some(600));
+        assert_eq!(stats.mem_limit_bytes, None);
+        all[1].memory_bytes = None;
+        assert_eq!(app_stats("chatwoot".into(), &all).mem_usage_bytes, None);
+        assert_eq!(
+            app_stats("chatwoot".into(), &all[..1]).mem_limit_bytes,
+            Some(1000)
+        );
+    }
+
+    #[test]
     fn podman_listing_accepts_both_field_shapes() {
         let listing = parse_container_listing(
             r#"[
-                { "Names": ["ghost-abc123-95fdbc-ghost"], "State": "running" },
+                { "Names": ["ghost-abc123-95fdbc-ghost"], "State": "running", "Size": {"rwSize": 123, "rootFsSize": 999} },
                 { "Names": "ghost-abc123-95fdbc-db", "Status": "Exited (0) 2 days ago" },
-                { "names": "loader-7f3fbf", "state": "up" }
+                { "names": "loader-7f3fbf", "state": "up", "SizeRw": 456 }
             ]"#,
         )
         .unwrap();
         assert_eq!(
             listing,
             vec![
-                ("ghost-abc123-95fdbc-ghost".to_string(), true),
-                ("ghost-abc123-95fdbc-db".to_string(), false),
-                ("loader-7f3fbf".to_string(), true),
+                ("ghost-abc123-95fdbc-ghost".to_string(), true, Some(123)),
+                ("ghost-abc123-95fdbc-db".to_string(), false, None),
+                ("loader-7f3fbf".to_string(), true, Some(456)),
             ]
         );
         assert_eq!(parse_container_listing("  "), None);

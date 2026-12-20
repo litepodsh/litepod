@@ -49,6 +49,9 @@ pub struct AppSummaryDomainDto {
 pub struct AppContainersDto {
     pub running: i64,
     pub total: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Writable container layers, excluding shared images and mounted volumes.
+    pub writable_bytes: Option<u64>,
 }
 
 /// Live resource usage for one application, keyed for the org-wide stats batch.
