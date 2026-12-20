@@ -516,9 +516,14 @@
 		};
 	});
 
+	const currentContainer = $derived(
+		containerStatus?.container_name && containerStatus.status !== 'not_found'
+			? containerStatus
+			: null,
+	);
 	const hasMetricContainers = $derived(
 		metricContainerIds(
-			containerStatus,
+			currentContainer,
 			source?.deploy_type === 'compose' ? composeServiceStatuses : [],
 		).length > 0,
 	);
@@ -1011,7 +1016,7 @@
 		if (!application || !environment || !projectDetail) return;
 		const current = application;
 		const compose = source?.deploy_type === 'compose';
-		const total = compose ? composeServiceStatuses.length : containerStatus ? 1 : 0;
+		const total = compose ? composeServiceStatuses.length : currentContainer ? 1 : 0;
 		const running = compose
 			? composeServiceStatuses.filter((service) => isRunning(service.status)).length
 			: hasRunningContainer
@@ -2978,6 +2983,7 @@
 						environmentId={environment.id}
 						{applicationId}
 						onRefresh={() => refreshRuntimeStatus(source?.deploy_type)}
+						onDeploy={deploy}
 						onComposeStart={handleComposeStart}
 						onComposeStop={handleComposeStop}
 						onOpenTerminal={(name) => selectTab('terminal', name)}

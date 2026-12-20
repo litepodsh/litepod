@@ -417,7 +417,7 @@
 										</span>
 										<span class="block h-0.5 overflow-hidden rounded-full bg-muted">
 											<i
-												class="block h-full rounded-full {row.tone
+												class="lp-chart-bar block h-full rounded-full {row.tone
 													? toneDot(row.tone)
 													: 'bg-primary'}"
 												style="width: {(row.value / top) * 100}%"></i>

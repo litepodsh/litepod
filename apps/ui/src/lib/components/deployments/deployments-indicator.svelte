@@ -10,8 +10,7 @@
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import LiveTimer from '#lib/components/live-timer.svelte';
-	import { listOrganizations } from '#lib/clients/organization-client.js';
-	import { resolveSelectedOrganization } from '#lib/utils/selected-organization.js';
+	import SidebarWidgets from '#lib/components/shell/sidebar-widgets.svelte';
 	import {
 		listDeploymentQueue,
 		streamDeploymentQueueEvents,
@@ -20,7 +19,19 @@
 	import { invalidateOnboarding } from '#lib/state/onboarding.svelte.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
-	let orgId = $state<string | null>(null);
+	let {
+		orgId,
+		onNavigate,
+		showWidgets = true,
+		hideLocal = false,
+	}: {
+		orgId: string;
+		onNavigate: () => void;
+		showWidgets?: boolean;
+		hideLocal?: boolean;
+	} = $props();
+	let revision = $state(0);
+	const queueHref = $derived(`/organizations/${encodeURIComponent(orgId)}/deployment-queue`);
 	let jobs = $state<DeploymentJobDto[]>([]);
 	let dismissedIds = $state<Set<string>>(new Set());
 
@@ -28,7 +39,6 @@
 	const visibleJobs = $derived(activeJobs.filter((job) => !dismissedIds.has(job.id)));
 
 	async function refresh() {
-		if (!orgId) return;
 		try {
 			jobs = await listDeploymentQueue(orgId, 50);
 		} catch {
@@ -48,34 +58,21 @@
 	}
 
 	onMount(() => {
-		let disposed = false;
-		let events: EventSource | null = null;
 		const update = () => void refresh();
-		const terminal = () => {
-			void refresh();
+		const resync = () => {
+			update();
+			revision++;
+		};
+		update();
+		const events = streamDeploymentQueueEvents();
+		events.addEventListener('open', resync);
+		events.addEventListener('resync', resync);
+		events.addEventListener('status', update);
+		events.addEventListener('terminal', () => {
+			resync();
 			invalidateOnboarding();
-		};
-
-		void (async () => {
-			try {
-				orgId = resolveSelectedOrganization(await listOrganizations())?.id ?? null;
-			} catch {
-				orgId = null;
-			}
-			if (!orgId) return;
-			if (disposed) return;
-			void refresh();
-			events = streamDeploymentQueueEvents();
-			events.addEventListener('open', update);
-			events.addEventListener('resync', update);
-			events.addEventListener('status', update);
-			events.addEventListener('terminal', terminal);
-		})();
-
-		return () => {
-			disposed = true;
-			events?.close();
-		};
+		});
+		return () => events.close();
 	});
 </script>
 
@@ -117,14 +114,13 @@
 							</a>
 						{/each}
 					</div>
-					{#if orgId}
-						<a
-							href={`/organizations/${encodeURIComponent(orgId)}/deployment-queue`}
-							class="hover:bg-accent text-muted-foreground flex items-center justify-between border-t px-3 py-2 text-xs">
-							{t('common.deployments.view_queue')}
-							<ArrowRightIcon class="size-3.5" />
-						</a>
-					{/if}
+					<a
+						href={queueHref}
+						onclick={onNavigate}
+						class="hover:bg-accent text-muted-foreground flex items-center justify-between border-t px-3 py-2 text-xs">
+						{t('common.deployments.view_queue')}
+						<ArrowRightIcon class="size-3.5" />
+					</a>
 				</Popover.Content>
 			</Popover.Root>
 			<button
@@ -136,4 +132,8 @@
 			</button>
 		</div>
 	</div>
+{/if}
+
+{#if showWidgets}
+	<SidebarWidgets {orgId} {onNavigate} {hideLocal} {revision} />
 {/if}

@@ -6,6 +6,7 @@
 	import CommandPalette from '#lib/components/custom/command-palette.svelte';
 	import { UpdateOverlay } from '#lib/components/update/index.js';
 	import OnboardingDock from '#lib/components/onboarding/onboarding-dock.svelte';
+	import ServerTerminalDock from '#lib/components/servers/server-terminal-dock.svelte';
 	import AppSidebar from '#lib/components/shell/app-sidebar.svelte';
 	import { sidebarSide } from '#lib/state/sidebar-side.svelte.js';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
@@ -103,6 +104,7 @@
 
 <CommandPalette />
 <UpdateOverlay />
+<ServerTerminalDock />
 <Sidebar.Provider
 	bind:open={sidebarOpen}
 	class={sidebarSide.current === 'right' ? 'flex-row-reverse' : ''}>

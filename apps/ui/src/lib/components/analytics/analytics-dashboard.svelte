@@ -227,7 +227,7 @@
 								<td class="py-2">
 									<span class="block h-1.5 overflow-hidden rounded-[3px] bg-muted">
 										<i
-											class="block h-full rounded-[3px] bg-primary"
+											class="lp-chart-bar block h-full rounded-[3px] bg-primary"
 											style="width: {((row.avg_ms ?? 0) / slowest) * 100}%"></i>
 									</span>
 								</td>
@@ -270,7 +270,7 @@
 							<td class="py-2">
 								<span class="block h-1.5 overflow-hidden rounded-[3px] bg-muted">
 									<i
-										class="block h-full rounded-[3px] bg-primary"
+										class="lp-chart-bar block h-full rounded-[3px] bg-primary"
 										style="width: {(row.requests / top) * 100}%"></i>
 								</span>
 							</td>

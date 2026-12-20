@@ -3403,6 +3403,15 @@ export async function listDeploymentQueue(
 	return response.data ?? [];
 }
 
+export type DeploymentHour = { succeeded: number; failed: number };
+
+export async function getDeploymentActivity(organizationId: string) {
+	const response = await api<DeploymentHour[]>(
+		`/api/v1/organizations/${encodeURIComponent(organizationId)}/deployment-queue/activity`,
+	);
+	return response.data;
+}
+
 export async function getDeploymentQueueJob(jobId: string): Promise<DeploymentJobDto> {
 	const response = await api<DeploymentJobDto>(
 		`/api/v1/deployment-queue/${encodeURIComponent(jobId)}`,

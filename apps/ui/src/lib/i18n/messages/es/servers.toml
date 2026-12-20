@@ -192,6 +192,19 @@ tab_overview = "Resumen"
 tab_terminal = "Terminal"
 terminal_desc = "Abre una shell en el host desde el navegador."
 
+[dock]
+close = "Cerrar shell"
+close_confirm = "¿Cerrar esta shell? Lo que esté corriendo en ella se detendrá."
+enlarge = "Agrandar"
+minimize = "Minimizar"
+new_shell = "Nueva shell"
+open_page = "Abrir en la página del servidor"
+open_shell = "Abrir shell"
+restore = "Mostrar terminales"
+session_label = "{name} · {number}"
+shrink = "Reducir"
+title = "Terminales"
+
 [helper]
 explanation = "El script que litepod instaló en este servidor es la v{installed}; este litepod necesita la v{latest}. Algunas funciones, como la autenticación básica en dominios, no funcionarán hasta actualizarlo. Actualizar solo reemplaza ese script."
 failed = "No se pudo actualizar el script del servidor"
@@ -344,3 +357,9 @@ failed = "No se pudo crear el archivo swap"
 manual = "Lo hago yo"
 manual_hint = "Ejecuta esto en el servidor por SSH y luego haz una comprobación de estado:"
 title = "Sin swap configurado"
+
+[terminal]
+reconnect_failed = "No se pudo reconectar. La shell se cerró en el servidor."
+reconnecting = "Se perdió la conexión. Reconectando a la misma shell en {seconds} s (intento {attempt} de {max})…"
+reconnecting_now = "Reconectando a la misma shell (intento {attempt} de {max})…"
+shell_ended = "Esta shell terminó"

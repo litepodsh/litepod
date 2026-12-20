@@ -173,7 +173,7 @@
 											</span>
 											<span class="block h-0.5 overflow-hidden rounded-full bg-muted">
 												<i
-													class="block h-full rounded-full bg-primary"
+													class="lp-chart-bar block h-full rounded-full bg-primary"
 													style="width: {(row.requests / top) * 100}%"></i>
 											</span>
 										</li>

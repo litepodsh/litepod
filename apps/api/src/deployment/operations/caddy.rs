@@ -482,14 +482,16 @@ pub(super) fn apply_app_domain_to_config(
     // While a Railpack-built page serves the domain, an `errors` route on the same
     // host covers the companion dying behind it. Any other state removes it.
     let errors_id = maintenance::errors_route_id(id);
+    let has_errors_id = |route: &serde_json::Value| {
+        route.get("@id").and_then(serde_json::Value::as_str) == Some(errors_id.as_str())
+    };
+    let mut errors_slot = None;
     if let Some(errors) = server
         .get_mut("errors")
         .and_then(|errors| errors.get_mut("routes"))
         .and_then(serde_json::Value::as_array_mut)
     {
-        errors.retain(|route| {
-            route.get("@id").and_then(serde_json::Value::as_str) != Some(errors_id.as_str())
-        });
+        errors_slot = take_matching(errors, has_errors_id);
     }
     // shortcut: no companion-death fallback on path routes, add a path matcher to errors_route if users hit it
     // A gRPC client cannot read an HTML page: maintenance answers it with a gRPC status instead.
@@ -505,14 +507,17 @@ pub(super) fn apply_app_domain_to_config(
             .or_insert_with(|| serde_json::json!([]))
             .as_array_mut()
             .ok_or_else(|| AppError::InternalError("Caddy error routes are invalid".into()))?;
-        errors.push(maintenance::errors_route(id, hostname, page));
+        let index = errors_slot.unwrap_or(errors.len()).min(errors.len());
+        errors.insert(index, maintenance::errors_route(id, hostname, page));
     }
     let routes = server
         .entry("routes")
         .or_insert_with(|| serde_json::json!([]))
         .as_array_mut()
         .ok_or_else(|| AppError::InternalError("Caddy routes are invalid".into()))?;
-    routes.retain(|route| route.get("@id").and_then(serde_json::Value::as_str) != Some(id));
+    let slot = take_matching(routes, |route| {
+        route.get("@id").and_then(serde_json::Value::as_str) == Some(id)
+    });
     // Caddy evaluates handlers in array order. When basicauth is enabled the
     // `authentication` handler must run before the `reverse_proxy` so the
     // upstream is never dialed for an unauthenticated request. When disabled
@@ -541,13 +546,16 @@ pub(super) fn apply_app_domain_to_config(
     }
     // Caddy evaluates routes in order. The bootstrap Caddyfile installs
     // litepod's catch-all UI/API proxy first, so application host routes must be
-    // prepended or they will never be reached.
+    // prepended or they will never be reached. A route that already exists keeps
+    // its slot: moving it to the front on every reconcile flips the order of two
+    // relay routes back and forth, the config never compares equal, and each
+    // `/load` makes Caddy drop every open WebSocket (terminals cut every 30s).
     let mut matcher = serde_json::json!({ "host": [hostname] });
     if let Some(path) = path {
         matcher["path"] = serde_json::json!([path, format!("{path}/*")]);
     }
     routes.insert(
-        0,
+        slot.unwrap_or(0).min(routes.len()),
         serde_json::json!({
             "@id": id,
             "match": [matcher],
@@ -582,15 +590,16 @@ pub(super) fn apply_app_domain_to_config(
         .ok_or_else(|| {
             AppError::InternalError("Caddy TLS connection policies are invalid".into())
         })?;
-    conn_policies.retain(|policy| {
+    let slot = take_matching(conn_policies, |policy| {
         policy
             .get("match")
             .and_then(|m| m.get("sni"))
             .and_then(serde_json::Value::as_array)
-            .is_none_or(|values| !values.iter().any(|value| value.as_str() == Some(hostname)))
+            .is_some_and(|values| values.iter().any(|value| value.as_str() == Some(hostname)))
     });
     if https {
-        conn_policies.push(serde_json::json!({ "match": { "sni": [hostname] } }));
+        let index = slot.unwrap_or(conn_policies.len()).min(conn_policies.len());
+        conn_policies.insert(index, serde_json::json!({ "match": { "sni": [hostname] } }));
     }
 
     // The HTTP->HTTPS redirect is not Caddy's: `http_redirect` writes it.
@@ -605,9 +614,10 @@ pub(super) fn apply_app_domain_to_config(
         .or_insert_with(|| serde_json::json!([]))
         .as_array_mut()
         .ok_or_else(|| AppError::InternalError("Caddy HTTPS skip list is invalid".into()))?;
-    skipped_hosts.retain(|host| host.as_str() != Some(hostname));
+    let slot = take_matching(skipped_hosts, |host| host.as_str() == Some(hostname));
     if !https {
-        skipped_hosts.push(serde_json::Value::String(hostname.into()));
+        let index = slot.unwrap_or(skipped_hosts.len()).min(skipped_hosts.len());
+        skipped_hosts.insert(index, serde_json::Value::String(hostname.into()));
     }
     let remove_automatic_https = automatic_https.is_empty()
         || (automatic_https.len() == 1
@@ -638,18 +648,18 @@ pub(super) fn apply_app_domain_to_config(
     // policies matching the same host ("cannot apply more than one automation
     // policy to host: …"), so a stale policy left by an earlier delete would
     // otherwise wedge every future `/load`.
-    policies.retain(|policy| {
+    let slot = take_matching(policies, |policy| {
         let same_id =
             policy.get("@id").and_then(serde_json::Value::as_str) == Some(tls_policy_id.as_str());
         let claims_host = policy
             .get("subjects")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|subjects| subjects.iter().any(|s| s.as_str() == Some(hostname)));
-        !same_id && !claims_host
+        same_id || claims_host
     });
     if https {
         policies.insert(
-            0,
+            slot.unwrap_or(0).min(policies.len()),
             serde_json::json!({ "@id": tls_policy_id, "subjects": [hostname] }),
         );
     }
@@ -806,6 +816,20 @@ pub(super) fn prune_orphans_in_config(
 
 /// Longest path prefix first, so `/api/v2` wins over `/api` and both over the
 /// host's root. Stable: routes without a path keep their relative order.
+/// Removes every entry `matches` accepts and returns where the first one sat,
+/// so a re-apply puts an unchanged entry back in the same place. Re-adding at
+/// the front or back instead reorders entries of different routes on each
+/// reconcile, the config never compares equal, and every `/load` makes Caddy
+/// drop all open WebSockets.
+fn take_matching(
+    list: &mut Vec<serde_json::Value>,
+    matches: impl Fn(&serde_json::Value) -> bool,
+) -> Option<usize> {
+    let index = list.iter().position(&matches);
+    list.retain(|entry| !matches(entry));
+    index
+}
+
 fn sort_path_routes_first(routes: &mut [serde_json::Value]) {
     routes.sort_by_key(|route| {
         std::cmp::Reverse(

@@ -182,7 +182,15 @@
 	</Sidebar.Content>
 
 	<Sidebar.Footer>
-		<DeploymentsIndicator />
+		{#if organizationId}
+			{#key organizationId}
+				<DeploymentsIndicator
+					orgId={organizationId}
+					onNavigate={closeOnPhone}
+					showWidgets={sidebar.isMobile || sidebar.open}
+					hideLocal={isCloud && !isSysadmin} />
+			{/key}
+		{/if}
 		<UserMenu {user} {systemVersion} />
 	</Sidebar.Footer>
 	<Sidebar.Rail />

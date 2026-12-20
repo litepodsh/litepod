@@ -72,6 +72,7 @@
 		environmentId,
 		applicationId,
 		onRefresh,
+		onDeploy,
 		onComposeStart,
 		onComposeStop,
 		onOpenTerminal,
@@ -90,6 +91,7 @@
 		environmentId: string;
 		applicationId: string;
 		onRefresh: () => Promise<void>;
+		onDeploy: () => Promise<void>;
 		onComposeStart: () => Promise<void>;
 		onComposeStop: () => Promise<void>;
 		onMetrics: (name: string) => void;
@@ -104,7 +106,7 @@
 					status: s.status,
 					ports: s.ports ?? [],
 				}))
-			: containerStatus?.container_name
+			: containerStatus?.container_name && containerStatus.status !== 'not_found'
 				? [
 						{
 							containerName: containerStatus.container_name,
@@ -649,6 +651,15 @@
 				{deployType === 'compose'
 					? t('projects.application_containers.empty_compose')
 					: t('projects.application_containers.empty_container')}
+				{#if !isCompose && containerStatus?.status === 'not_found' && allowedHere('app.deploy')}
+					<Button
+						class="mx-auto mt-3 flex"
+						size="sm"
+						disabled={busy}
+						onclick={() => void onDeploy()}>
+						<RefreshCwIcon />{t('projects.environment.redeploy')}
+					</Button>
+				{/if}
 			</div>
 		{:else}
 			<ul class="divide-y">

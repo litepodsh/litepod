@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     dtos::{deployment::DeploymentRunActorDto, response::AppError},
     git::repositories::db::get_conn,
+    security::authz::{Permission, PermissionSet, Target},
     state::state::SharedState,
 };
 
@@ -379,6 +380,50 @@ pub async fn list_for_organization(
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?;
     rows.iter().map(|row| row_to_job(state, row)).collect()
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct DeploymentHour {
+    succeeded: i64,
+    failed: i64,
+}
+
+pub async fn activity_for_organization(
+    state: &SharedState,
+    organization_id: &str,
+    permissions: &PermissionSet,
+) -> Result<[DeploymentHour; 24], AppError> {
+    let now = now_ms();
+    let rows = sqlx::query_as::<_, (String, String, i64, i64, i64)>(
+        "SELECT p.id, e.id, (?2 - d.finished_at) / 3600000 AS hours_ago,
+                SUM(d.status = 'succeeded'), SUM(d.status = 'failed')
+         FROM deployment_activity d
+         JOIN environments e ON e.id = d.environment_id
+         JOIN projects p ON p.id = e.project_id
+         WHERE p.organization_id = ?1 AND d.finished_at > ?2 - 86400000 AND d.finished_at <= ?2
+         GROUP BY p.id, e.id, hours_ago",
+    )
+    .bind(organization_id)
+    .bind(now)
+    .fetch_all(&get_conn(state).await)
+    .await
+    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+
+    let mut hours = [DeploymentHour::default(); 24];
+    for (project_id, environment_id, hours_ago, succeeded, failed) in rows {
+        if permissions.allows(
+            Permission::AppRead,
+            Target::Environment {
+                project_id: &project_id,
+                environment_id: &environment_id,
+            },
+        ) {
+            let hour = &mut hours[23 - hours_ago as usize];
+            hour.succeeded += succeeded;
+            hour.failed += failed;
+        }
+    }
+    Ok(hours)
 }
 
 /// A second authorization path, separate from `security::authz::extract`: queue routes are
@@ -1318,6 +1363,47 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
         }
+    }
+
+    #[tokio::test]
+    async fn activity_counts_only_visible_results_in_the_last_24_hours() {
+        let (state, path) = test_state().await;
+        for (status, age) in [
+            ("succeeded", 23),
+            ("failed", 0),
+            ("canceled", 0),
+            ("failed", 24),
+        ] {
+            let job = queue_job(&state, "application-1").await;
+            sqlx::query("UPDATE deployment_jobs SET status = ?1, finished_at = ?2 WHERE id = ?3")
+                .bind(status)
+                .bind(now_ms() - age * 3_600_000)
+                .bind(job.id)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        sqlx::query(
+            "DELETE FROM application_deployment_runs WHERE application_id = 'application-1'",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let admin = PermissionSet::for_base_role(1);
+        let hours = activity_for_organization(&state, "organization-1", &admin)
+            .await
+            .unwrap();
+        assert_eq!(hours[0].succeeded, 1);
+        assert_eq!(hours[23].failed, 1);
+        assert_eq!(hours.iter().map(|h| h.succeeded + h.failed).sum::<i64>(), 2);
+        let denied = PermissionSet::default();
+        for (org, permissions) in [("organization-1", &denied), ("other", &admin)] {
+            let hours = activity_for_organization(&state, org, permissions)
+                .await
+                .unwrap();
+            assert!(hours.iter().all(|h| h.succeeded + h.failed == 0));
+        }
+        cleanup(path);
     }
 
     #[tokio::test]

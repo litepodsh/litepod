@@ -299,6 +299,18 @@ pub async fn list_queue_for_organization_handler(
         .collect::<Vec<_>>()))
 }
 
+pub async fn queue_activity_handler(
+    State(state): State<SharedState>,
+    RequireOrg(org, _): RequireOrg<perm::OrgRead>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(deployment::queue::activity_for_organization(
+        &state,
+        &org.organization_id,
+        &org.permissions,
+    )
+    .await?))
+}
+
 pub async fn get_queue_handler(
     State(state): State<SharedState>,
     Path(job_id): Path<String>,

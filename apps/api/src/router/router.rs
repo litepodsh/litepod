@@ -596,6 +596,10 @@ pub fn create_router(state: SharedState) -> Router {
             get(deployments::list_queue_for_organization_handler),
         )
         .route(
+            "/api/v1/organizations/{organization_id}/deployment-queue/activity",
+            get(deployments::queue_activity_handler),
+        )
+        .route(
             "/api/v1/organizations/{organization_id}/scheduled-tasks/{task_id}",
             get(scheduled_tasks::get_scheduled_task_handler)
                 .patch(scheduled_tasks::update_scheduled_task_handler)

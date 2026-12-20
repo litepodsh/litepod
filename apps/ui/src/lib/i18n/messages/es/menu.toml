@@ -76,6 +76,10 @@ move_right = "Mover barra lateral a la derecha"
 nav = "Navegación"
 resize = "Cambiar tamaño de la barra lateral"
 toggle = "Alternar barra lateral"
+widget = "Widget de la barra lateral"
+widget_cpu = "Uso de CPU de los contenedores sobre la capacidad del servidor"
+widget_server = "Recursos del servidor"
+widget_traffic = "Tráfico HTTP"
 
 [tabs]
 admin = "Administración"

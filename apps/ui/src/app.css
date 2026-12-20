@@ -448,6 +448,14 @@
 	corner-shape: superellipse(1.3);
 }
 
+/* A one-pixel dot in each 2×2 tile, with a solid tip even on very short bars. */
+@utility lp-chart-bar {
+	mask:
+		linear-gradient(to right, #0003, #0006 calc(100% - 2px), #000 calc(100% - 2px)),
+		conic-gradient(#000 25%, transparent 0) 0 0 / 2px 2px;
+	mask-origin: fill-box;
+}
+
 /* The icon squircle as a mask, so it holds in every browser and not only where
    `corner-shape` is supported. Same curve as LITEPOD_TILE (superellipse 4). Use
    it on square things such as avatars; it clips borders and shadows with it. */

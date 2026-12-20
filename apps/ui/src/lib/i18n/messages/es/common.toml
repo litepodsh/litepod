@@ -105,7 +105,13 @@ monthly = "Mensualmente el día {day} a las {time} UTC"
 
 [deployments]
 deploying = "desplegando"
+failed_count = "{count} fallidos"
+failed_one = "1 fallido"
 in_progress = "Despliegues en curso"
+multiple = "despliegues"
+single = "despliegue"
+success_count = "{count} correctos"
+success_one = "1 correcto"
 view_queue = "Ver cola de despliegues"
 
 [home]

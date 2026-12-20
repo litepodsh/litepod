@@ -350,7 +350,7 @@
 	{@const tone = relative ? 'ok' : utilizationTone(percent)}
 	<span class="lp-well block h-1.5 overflow-hidden rounded-full bg-muted">
 		<i
-			class="block h-full rounded-full motion-safe:transition-[width] motion-safe:duration-300"
+			class="lp-chart-bar block h-full rounded-full motion-safe:transition-[width] motion-safe:duration-300"
 			style="width: {percent}%; background: {tone === 'ok'
 				? 'var(--muted-foreground)'
 				: toneFill(tone)}"></i>
