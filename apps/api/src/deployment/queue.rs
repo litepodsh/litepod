@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::utils::now_ms;
 use futures_util::FutureExt;
 use serde::Serialize;
 use sqlx::Row;
@@ -69,10 +69,6 @@ impl Default for QueueRuntime {
             log_filters: Default::default(),
         }
     }
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -1251,7 +1247,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

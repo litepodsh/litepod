@@ -1,7 +1,7 @@
 use std::io;
 use std::path::Path;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -117,7 +117,7 @@ async fn finish(
         "UPDATE backup_history SET status = ?1, finished_at = ?2, size_bytes = ?3, s3_key = ?4, error_message = ?5 WHERE id = ?6",
     )
     .bind(status)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(size_bytes)
     .bind(s3_key)
     .bind(error_message)
@@ -139,7 +139,7 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
         "UPDATE backup_history SET status = 'failed', error_message = ?1, finished_at = ?2 WHERE status = 'running'",
     )
     .bind(MESSAGE)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?;
@@ -165,7 +165,7 @@ pub async fn start(
     })?;
 
     let id = Uuid::now_v7().to_string();
-    let started_at = Utc::now().timestamp_millis();
+    let started_at = crate::utils::now_ms();
     insert_running(state, &id, started_at, triggered_by, created_by.as_deref()).await?;
     let record = get(state, &id).await?.ok_or(AppError::ResourceNotFound)?;
 
@@ -200,7 +200,7 @@ pub async fn start(
             &triggered_by_bg,
             size_bytes,
             s3_key.as_deref(),
-            Some(Utc::now().timestamp_millis() - started_at),
+            Some(crate::utils::now_ms() - started_at),
             error_message.as_deref(),
         )
         .await;
@@ -263,7 +263,7 @@ async fn upload_snapshot(
     .map_err(|error| AppError::InternalError(format!("Backup tar build panicked: {error}")))??;
 
     let bucket = s3_client::client(config)?;
-    let stamp = Utc::now().format("%Y-%m-%dT%H-%M-%SZ").to_string();
+    let stamp = Timestamp::now().strftime("%Y-%m-%dT%H-%M-%SZ").to_string();
     let s3_key = format!("backups/{stamp}_{id}.tar");
     let reader = io::Cursor::new(tar_bytes);
     let mut reader = tokio::io::BufReader::new(reader);
@@ -433,7 +433,7 @@ fn build_backup_metadata(backup_id: &str) -> Result<Vec<u8>, serde_json::Error> 
     let metadata = BackupMetadata {
         schema: 1,
         backup_id: backup_id.to_string(),
-        created_at: Utc::now().to_rfc3339(),
+        created_at: Timestamp::now().to_string(),
         litepod_version: std::env::var("LITEPOD_VERSION")
             .unwrap_or_else(|_| api_version.to_string()),
         litepod_git_sha: std::env::var("LITEPOD_GIT_SHA").unwrap_or_else(|_| "unknown".to_string()),

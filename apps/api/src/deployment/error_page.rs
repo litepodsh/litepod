@@ -182,7 +182,7 @@ pub async fn update(
     .bind(application_id)
     .bind(enabled)
     .bind(page_html.as_deref())
-    .bind(chrono::Utc::now().timestamp())
+    .bind(jiff::Timestamp::now().as_second())
     .execute(&conn)
     .await
     .map_err(db)?;

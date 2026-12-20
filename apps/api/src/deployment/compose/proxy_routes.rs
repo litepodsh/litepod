@@ -3,7 +3,6 @@ use crate::{
     dtos::{deployment::ComposeProxyRouteDto, response::AppError},
     state::state::SharedState,
 };
-use chrono::Utc;
 use sqlx::Row;
 
 fn row(row: &sqlx::sqlite::SqliteRow) -> Result<ComposeProxyRouteDto, AppError> {
@@ -60,7 +59,7 @@ pub async fn upsert(
     if !domain_exists {
         return Err(AppError::ResourceNotFound);
     }
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     crate::git::repositories::db::retry_on_stale_snapshot(|| async {
         sqlx::query("INSERT INTO application_compose_proxy_routes (domain_id, application_id, service, container_port, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5) ON CONFLICT(domain_id) DO UPDATE SET application_id = excluded.application_id, service = excluded.service, container_port = excluded.container_port, updated_at = excluded.updated_at")
             .bind(domain_id)

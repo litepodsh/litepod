@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -107,7 +106,7 @@ async fn finish(
         "UPDATE restore_history SET status = ?1, finished_at = ?2, error_message = ?3 WHERE id = ?4",
     )
     .bind(status)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(error_message)
     .bind(id)
     .execute(&conn)
@@ -123,7 +122,7 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
         "UPDATE restore_history SET status = 'failed', error_message = ?1, finished_at = ?2 WHERE status = 'running'",
     )
     .bind(MESSAGE)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?;
@@ -167,7 +166,7 @@ pub async fn start(
     tracing::warn!(backup_id, s3_key = %s3_key, "starting restore — this backup's S3 key will not be visible in history once the restore completes");
 
     let id = Uuid::now_v7().to_string();
-    let started_at = Utc::now().timestamp_millis();
+    let started_at = crate::utils::now_ms();
     insert_running(state, &id, backup_id, started_at, created_by.as_deref()).await?;
     let record = get(state, &id).await?.ok_or(AppError::ResourceNotFound)?;
 

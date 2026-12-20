@@ -1,6 +1,5 @@
 use std::{collections::HashMap, str::FromStr};
 
-use chrono::Utc;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -260,7 +259,7 @@ pub async fn list_monitorable(state: &SharedState) -> Result<Vec<ServerRecord>, 
 pub async fn mark_checked(state: &SharedState, id: &str) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("UPDATE servers SET last_checked_at = ?1 WHERE id = ?2")
-        .bind(Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .bind(id)
         .execute(&conn)
         .await
@@ -351,7 +350,7 @@ pub async fn insert_pending(
             "A remote server must belong to an organization".into(),
         ));
     }
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO servers (id, kind, name, ssh_host, ssh_port, ssh_user, private_key_encrypted, ingress_mode, podman_mode, state, public_address, organization_id, created_at, updated_at, role, reverse_ssh, require_pq_kex, ssh_fallback_keys) VALUES (?1, 'ssh', ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'needs_verification', ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15)",
@@ -391,7 +390,7 @@ pub async fn update_name(
         "UPDATE servers SET name = ?1, updated_at = ?2 WHERE id = ?3 AND kind IN ('ssh', 'local')",
     )
     .bind(name)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
     .await
@@ -417,7 +416,7 @@ pub async fn set_geo(
     .bind(geo.and_then(|geo| geo.country.clone()))
     .bind(geo.and_then(|geo| geo.asn.clone()))
     .bind(geo.and_then(|geo| geo.timezone.clone()))
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
     .await
@@ -437,7 +436,7 @@ pub async fn confirm_host_key(
         .bind(fingerprint)
         .bind(known_hosts_line)
         .bind(selected_key)
-        .bind(Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .bind(id)
         .execute(&conn)
         .await
@@ -458,7 +457,7 @@ pub async fn set_host_key_known_hosts(
         "UPDATE servers SET host_key_known_hosts = ?1, updated_at = ?2 WHERE id = ?3 AND kind = 'ssh' AND host_key_known_hosts IS NULL",
     )
     .bind(known_hosts_line)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
     .await
@@ -510,7 +509,7 @@ pub async fn set_facts_and_state(
     )
     .bind(facts_json)
     .bind(next.as_str())
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
     .await
@@ -530,7 +529,7 @@ pub async fn set_state_error(
         "UPDATE servers SET state = ?1, last_checked_at = ?2, last_error_code = ?3, last_error_message = ?4, updated_at = ?2 WHERE id = ?5",
     )
     .bind(next.as_str())
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(code)
     .bind(message)
     .bind(id)
@@ -546,7 +545,7 @@ pub async fn set_state(state: &SharedState, id: &str, next: ServerState) -> Resu
         "UPDATE servers SET state = ?1, last_error_code = NULL, last_error_message = NULL, updated_at = ?2 WHERE id = ?3",
     )
     .bind(next.as_str())
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
     .await
@@ -602,7 +601,7 @@ pub async fn create_job(
 ) -> Result<ServerJobRecord, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let id = Uuid::now_v7().to_string();
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query(
         "INSERT INTO server_jobs (id, server_id, kind, status, actor_user_id, phase, created_at) VALUES (?1, ?2, ?3, 'queued', ?4, 'queued', ?5)",
     )
@@ -660,7 +659,7 @@ pub async fn list_jobs(
 pub async fn fail_interrupted_jobs(state: &SharedState) -> Result<u64, AppError> {
     const MESSAGE: &str = "Setup was interrupted because litepod restarted";
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let jobs = sqlx::query(
         "UPDATE server_jobs SET status = 'failed', phase = 'failed', error_code = 'interrupted', error_message = ?1, finished_at = ?2 WHERE status IN ('queued', 'running')",
     )
@@ -720,7 +719,7 @@ pub async fn start_job(state: &SharedState, id: &str, phase: &str) -> Result<(),
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("UPDATE server_jobs SET status = 'running', phase = ?1, started_at = ?2 WHERE id = ?3 AND status = 'queued'")
         .bind(phase)
-        .bind(Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .bind(id)
         .execute(&conn)
         .await
@@ -761,7 +760,7 @@ pub async fn finish_job(
     .bind(phase)
     .bind(code)
     .bind(message)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
     .await
@@ -903,7 +902,7 @@ pub async fn delete(state: &SharedState, id: &str) -> Result<(), AppError> {
 }
 
 pub async fn ensure_local(state: &SharedState) -> Result<(), AppError> {
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("INSERT OR IGNORE INTO servers (id, kind, name, ingress_mode, state, created_at, updated_at) VALUES ('local', 'local', 'Local server', 'central', 'ready', ?1, ?1)")
         .bind(now)

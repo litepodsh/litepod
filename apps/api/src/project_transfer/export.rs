@@ -57,7 +57,7 @@ pub async fn export(
     Ok(ProjectArchive {
         format: FORMAT.into(),
         version: VERSION,
-        exported_at: chrono::Utc::now().timestamp_millis(),
+        exported_at: crate::utils::now_ms(),
         edition: if state.is_cloud {
             "cloud"
         } else {

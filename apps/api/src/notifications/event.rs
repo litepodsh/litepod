@@ -10,6 +10,7 @@
 //! replayed minutes later by the worker, so it must be self-contained and must
 //! never carry a credential.
 
+use crate::utils::now_ms;
 use serde::{Deserialize, Serialize};
 
 /// What happened. The string form is the value stored in
@@ -190,10 +191,6 @@ pub fn human_duration(millis: i64) -> String {
         return format!("{minutes}m {seconds}s");
     }
     format!("{}h {}m", minutes / 60, minutes % 60)
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 // ── Builders ──────────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     response::IntoResponse,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::{
@@ -56,7 +56,7 @@ pub async fn application_network_probe_handler(
     if source.deploy_type != "compose" {
         return Ok(ok(ApplicationNetworkProbeDto {
             pairs: Vec::new(),
-            observed_at: Utc::now().to_rfc3339(),
+            observed_at: Timestamp::now().to_string(),
         }));
     }
     let runtime = ServerRuntime::for_application(&state, application_id).await?;
@@ -140,6 +140,6 @@ pub async fn application_network_probe_handler(
 
     Ok(ok(ApplicationNetworkProbeDto {
         pairs,
-        observed_at: Utc::now().to_rfc3339(),
+        observed_at: Timestamp::now().to_string(),
     }))
 }

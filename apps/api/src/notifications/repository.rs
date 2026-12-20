@@ -1,7 +1,7 @@
 //! All SQL for `notification_providers`, `notification_subscriptions` and
 //! `notification_deliveries`.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use serde::Serialize;
 use sqlx::Row;
 
@@ -13,10 +13,6 @@ use super::provider::{ProviderConfig, ProviderKind};
 
 fn db(error: impl std::fmt::Display) -> AppError {
     AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 /// Internal shape: carries the encrypted blob. Never serialized to a client.

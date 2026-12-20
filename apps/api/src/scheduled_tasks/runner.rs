@@ -218,7 +218,7 @@ async fn execute_local_ephemeral(
         }
     }
     let container = podman.containers().get(&name);
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1, container_name = ?2 WHERE id = ?3 AND status = 'queued'").bind(now).bind(name.clone()).bind(execution_id.clone()).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
     sqlx::query("UPDATE scheduled_task_executions SET image = ?1 WHERE id = ?2")
         .bind(image.clone())
@@ -392,7 +392,7 @@ async fn execute_remote_ephemeral(
         .await?;
         return Ok(());
     }
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1, container_name = ?2 WHERE id = ?3 AND status = 'queued'").bind(now).bind(name.clone()).bind(execution_id.clone()).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
     sqlx::query("UPDATE scheduled_task_executions SET image = ?1 WHERE id = ?2")
         .bind(image.clone())
@@ -565,7 +565,7 @@ async fn execute_application_exec(
     timeout_seconds: i64,
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(&state).await;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1 WHERE id = ?2 AND status = 'queued'")
         .bind(now)
         .bind(execution_id.clone())
@@ -1089,7 +1089,7 @@ async fn execute_remote_shell(
         return Ok(());
     }
     let conn = crate::git::repositories::db::get_conn(&state).await;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1 WHERE id = ?2 AND status = 'queued'").bind(now).bind(execution_id.clone()).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
     let pid_path = format!("/tmp/litepod-{execution_id}.pid");
     let code_path = format!("/tmp/litepod-{execution_id}.code");
@@ -1302,7 +1302,7 @@ async fn wait_until_stopped(container: &podman_api::api::Container, timeout_seco
 /// outside a container is orphaned.
 pub async fn reconcile_on_startup(state: &SharedState) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query("UPDATE scheduled_task_executions SET status = 'interrupted', finished_at = ?1, error = ?2 WHERE status = 'queued' OR (status = 'running' AND runner IN ('litepod_api', 'remote_shell'))").bind(now).bind("Execution was interrupted by an API restart").execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
     sqlx::query("UPDATE scheduled_tasks SET active_execution_id = NULL, updated_at = ?1 WHERE active_execution_id IN (SELECT id FROM scheduled_task_executions WHERE status NOT IN ('queued', 'running'))").bind(now).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
     Ok(())
@@ -1312,7 +1312,7 @@ pub async fn reconcile_on_startup(state: &SharedState) -> Result<(), AppError> {
 /// stalled log stream would otherwise leave them running forever.
 pub async fn reconcile_running(state: &SharedState) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let rows = sqlx::query("SELECT id, runner, server_id, container_name, started_at, timeout_seconds FROM scheduled_task_executions WHERE status = 'running' AND started_at IS NOT NULL AND started_at < ?1")
         .bind(now - 120_000)
         .fetch_all(&conn)
@@ -1588,7 +1588,7 @@ async fn execute_litepod_api(
     timeout_seconds: i64,
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(&state).await;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1 WHERE id = ?2 AND status = 'queued'").bind(now).bind(execution_id.clone()).execute(&conn).await.map_err(|error| AppError::DatabaseError(error.to_string()))?;
     let mut child = match Command::new(&shell)
         .arg("-c")
@@ -1791,7 +1791,7 @@ impl LiveLog {
         .bind(sequence)
         .bind(Self::STREAMS[stream])
         .bind(&line.text)
-        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .execute(&self.conn)
         .await;
     }
@@ -1931,7 +1931,7 @@ async fn finish(
     error: Option<String>,
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     // a canceled or replaced execution already reached a terminal state: keep it
     let changed = sqlx::query("UPDATE scheduled_task_executions SET status = ?1, finished_at = ?2, error = ?3 WHERE id = ?4 AND status IN ('queued', 'running')")
         .bind(status)

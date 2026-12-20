@@ -15,5 +15,7 @@ pub fn build(config: &AssistantConfig, model: &str) -> Result<CompletionModelBox
         .http_client(super::http_client()?)
         .build()
         .map_err(|error| AppError::ValidationError(error.to_string()))?;
-    Ok(rig::agent::ModelHandle::new(client.completion_model(model)))
+    Ok(rig_agent::agent::ModelHandle::new(
+        client.completion_model(model),
+    ))
 }

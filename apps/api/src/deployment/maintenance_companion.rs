@@ -14,7 +14,7 @@
 
 use std::{ffi::OsString, time::Duration};
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -29,10 +29,6 @@ const BUILD_MEMORY_MIB: i64 = 1024;
 
 fn db(error: sqlx::Error) -> AppError {
     AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 /// The companion of `parent_id`, if one exists.

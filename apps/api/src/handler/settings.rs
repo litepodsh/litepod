@@ -3,7 +3,6 @@ use axum::{
     extract::{Path, State},
     response::IntoResponse,
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -427,7 +426,7 @@ pub async fn update_server_domain_handler(
     .bind(&domain)
     .bind(email)
     .bind(request.https as i64)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&mut *tx)
     .await
     .map_err(|error| AppError::DatabaseError(error.to_string()))?;
@@ -465,7 +464,7 @@ pub async fn import_installed_https_domain(
          VALUES (1, ?1, '', 1, ?2) ON CONFLICT(id) DO NOTHING",
     )
     .bind(domain)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await
     .map_err(|error| AppError::DatabaseError(error.to_string()))?;

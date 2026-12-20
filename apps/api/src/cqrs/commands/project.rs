@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::utils::now_ms;
 use uuid::Uuid;
 
 use crate::dtos::project::{
@@ -49,10 +49,6 @@ pub(crate) async fn ready_deployment_server(
     let facts = serde_json::from_str::<crate::servers::setup::ServerFacts>(&server.facts_json)
         .unwrap_or_default();
     Ok(server_summary(&server, &facts))
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 /// Resolves an application's placement to exactly one of a single server or a

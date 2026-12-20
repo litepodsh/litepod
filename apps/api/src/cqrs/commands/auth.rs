@@ -501,15 +501,10 @@ pub(crate) async fn create_session(
     // useful there. The token is a bearer credential and gets 256 CSPRNG bits.
     let token = security::generate_token();
     // SSO sessions last as long as their connection says; password ones 3 days.
-    let lifetime = sso.map_or(chrono::Duration::days(3), |s| {
-        chrono::Duration::minutes(s.ttl_minutes)
+    let lifetime = sso.map_or(jiff::SignedDuration::from_hours(3 * 24), |s| {
+        jiff::SignedDuration::from_mins(s.ttl_minutes)
     });
-    let expires_at = chrono::Utc::now()
-        .naive_utc()
-        .checked_add_signed(lifetime)
-        .expect("valid timestamp")
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
+    let expires_at = crate::utils::sqlite_timestamp(jiff::Timestamp::now() + lifetime);
 
     match sso {
         Some(sso) => {

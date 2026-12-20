@@ -189,12 +189,15 @@ pub async fn finish(
         .iter()
         .flatten()
         .filter_map(|s| s.authn_instant)
-        .max();
+        .max()
+        .and_then(|at| {
+            jiff::Timestamp::new(at.timestamp(), at.timestamp_subsec_nanos() as i32).ok()
+        });
     match gate(
         &login,
         &identity.email,
         authenticated_at,
-        chrono::Utc::now(),
+        jiff::Timestamp::now(),
     ) {
         Gate::Refuse => return Err(AppError::ValidationError(REAUTH_REFUSED.into())),
         Gate::Reauth => {
@@ -330,7 +333,7 @@ pub(crate) mod tests {
                 groups,
                 tamper,
                 sha1,
-                chrono::Utc::now(),
+                std::time::SystemTime::now(),
             )
         }
 
@@ -342,7 +345,7 @@ pub(crate) mod tests {
             groups: &[&str],
             tamper: bool,
             sha1: bool,
-            authn_instant: chrono::DateTime<chrono::Utc>,
+            authn_instant: std::time::SystemTime,
         ) -> String {
             let mut response = build_response_template(
                 &self.cert,
@@ -355,7 +358,7 @@ pub(crate) mod tests {
             );
             let assertion = response.assertion.as_mut().unwrap();
             for statement in assertion.authn_statements.iter_mut().flatten() {
-                statement.authn_instant = Some(authn_instant);
+                statement.authn_instant = Some(authn_instant.into());
             }
             for confirmation in assertion
                 .subject
@@ -369,7 +372,9 @@ pub(crate) mod tests {
                     .subject_confirmation_data
                     .as_mut()
                     .unwrap()
-                    .not_on_or_after = Some(chrono::Utc::now() + chrono::Duration::minutes(5));
+                    .not_on_or_after = Some(
+                    (std::time::SystemTime::now() + std::time::Duration::from_secs(300)).into(),
+                );
             }
             let attribute = |name: &str, values: &[&str]| Attribute {
                 friendly_name: None,
@@ -550,7 +555,7 @@ pub(crate) mod tests {
             &[],
             false,
             false,
-            chrono::Utc::now() - chrono::Duration::hours(1),
+            std::time::SystemTime::now() - std::time::Duration::from_secs(3600),
         );
         let err = finish(&state, &stale, &relay_of(&url), BASE).await.err();
         assert!(

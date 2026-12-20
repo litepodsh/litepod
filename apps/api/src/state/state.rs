@@ -38,7 +38,7 @@ pub struct PendingExec {
 }
 
 pub struct AppState {
-    pub started_at: chrono::DateTime<chrono::Local>,
+    pub started_at: jiff::ZonedDateTime,
     pub db: sqlx::SqlitePool,
     #[allow(dead_code)] // exposed for telemetry dashboards that aren't shipped yet.
     pub caddy_url: String,

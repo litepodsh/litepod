@@ -15,7 +15,6 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -188,7 +187,7 @@ pub async fn save(
         .await
         .map_err(|error| AppError::ValidationError(format!("A test search failed: {error}")))?;
 
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let encrypted = match &key {
         Some(key) => Some(
             security::encrypt_data(key, &security::get_encryption_key())
@@ -233,7 +232,7 @@ pub async fn set_enabled(
     )
     .bind(organization_id)
     .bind(i64::from(enabled))
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await
     .map_err(database)?

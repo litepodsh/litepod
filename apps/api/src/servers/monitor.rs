@@ -11,8 +11,6 @@
 
 use std::{collections::HashMap, ffi::OsString, sync::Arc, time::Duration};
 
-use chrono::Utc;
-
 use crate::{
     deployment::compose_standalone::json_string,
     dtos::response::AppError,
@@ -416,7 +414,7 @@ pub(crate) async fn reconcile_containers(
                      WHERE application_id = ?3 AND status = ?4 AND updated_at = ?5",
                 )
                 .bind(desired.clone())
-                .bind(Utc::now().timestamp_millis())
+                .bind(crate::utils::now_ms())
                 .bind(application_id.clone())
                 .bind(status.clone())
                 .bind(updated_at)
@@ -434,7 +432,7 @@ pub(crate) async fn reconcile_containers(
                 )
                 .bind(desired.clone())
                 .bind(last_error)
-                .bind(Utc::now().timestamp_millis())
+                .bind(crate::utils::now_ms())
                 .bind(application_id.clone())
                 .bind(status.clone())
                 .bind(updated_at)
@@ -616,7 +614,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

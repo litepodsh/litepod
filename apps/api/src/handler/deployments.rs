@@ -5,7 +5,6 @@ use axum::{
     http::header,
     response::{IntoResponse, Response},
 };
-use chrono::DateTime;
 use futures_util::Stream;
 use sqlx::Row;
 use std::{convert::Infallible, ffi::OsString, pin::Pin, time::Duration};
@@ -1638,7 +1637,7 @@ pub async fn workspace_download_handler(
 fn parse_log_line(line: &str) -> (String, Option<String>) {
     if let Some(space_pos) = line.find(' ') {
         let candidate = &line[..space_pos];
-        if DateTime::parse_from_rfc3339(candidate).is_ok() {
+        if crate::utils::parse_rfc3339(candidate).is_some() {
             return (
                 line[space_pos + 1..].to_string(),
                 Some(candidate.to_string()),
@@ -2186,7 +2185,7 @@ pub async fn get_stats_handler(
                 &container_name,
                 &container_name,
             )],
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         )
         .metrics
         .into_iter()

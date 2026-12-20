@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::utils::now_ms;
 
 use crate::{
     dtos::{
@@ -7,10 +7,6 @@ use crate::{
     },
     state::state::SharedState,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<SourceConfigDto, AppError> {
     use sqlx::Row;
@@ -684,7 +680,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

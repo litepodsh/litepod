@@ -1,4 +1,3 @@
-use chrono::Utc;
 use sqlx::Row;
 
 use crate::{dtos::response::AppError, state::state::SharedState};
@@ -101,7 +100,7 @@ pub async fn insert(
     name: &str,
     description: &str,
 ) -> Result<ServerGroupRecord, AppError> {
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO server_groups (id, organization_id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
@@ -139,7 +138,7 @@ pub async fn update(
     )
     .bind(name)
     .bind(description)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .bind(organization_id)
     .execute(&conn)
@@ -266,7 +265,7 @@ pub async fn replace_members(
         .execute(&mut *tx)
         .await
         .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     for server_id in server_ids {
         sqlx::query(
             "INSERT INTO server_group_members (group_id, server_id, created_at) VALUES (?1, ?2, ?3)",

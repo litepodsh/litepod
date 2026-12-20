@@ -12,7 +12,6 @@ use std::{
     time::Instant,
 };
 
-use chrono::Utc;
 use sqlx::Row;
 
 use crate::{
@@ -115,7 +114,7 @@ async fn relay_endpoint(
                     .into(),
             ));
         };
-        let now = Utc::now().timestamp_millis();
+        let now = crate::utils::now_ms();
         match sqlx::query(
             "INSERT INTO application_relay_endpoints (application_id, server_id, relay_port, container_port, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
         )

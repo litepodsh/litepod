@@ -6,13 +6,13 @@
 //! share the route `/api/v1/webhooks/git/{provider_id}` — the handler looks up
 //! `provider_type` to pick the right signature scheme.
 
+use crate::utils::now_ms;
 use axum::{
     body::Bytes,
     extract::{Path, State},
     http::HeaderMap,
     response::IntoResponse,
 };
-use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -22,10 +22,6 @@ use crate::{
     git::git_providers::{bitbucket_oauth, github_app, gitlab_oauth},
     state::state::SharedState,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// GitHub caps payloads at 25 MB; anything past this is not a delivery we should be parsing.
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;

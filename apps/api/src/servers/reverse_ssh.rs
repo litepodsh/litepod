@@ -2,7 +2,6 @@
 //! authenticates the actual server, including its independently pinned host key.
 use std::{sync::Arc, time::Duration};
 
-use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
 use russh::{
     keys::{
@@ -325,7 +324,7 @@ async fn issue_command(
     }
     let token = hex::encode(rand::random::<[u8; 24]>());
     let updated = sqlx::query("UPDATE servers SET tunnel_token_hash = ?, tunnel_expires_at = ? WHERE id = ? AND reverse_ssh = 1 AND tunnel_key IS NULL")
-        .bind(hash(&token)).bind(Utc::now().timestamp() + 600).bind(&server.id).execute(&state.db).await?;
+        .bind(hash(&token)).bind(jiff::Timestamp::now().as_second() + 600).bind(&server.id).execute(&state.db).await?;
     if updated.rows_affected() == 0 {
         return Ok(None);
     }
@@ -351,7 +350,7 @@ async fn authorize(
 ) -> Result<Option<(String, i64)>, sqlx::Error> {
     let digest = hash(token);
     sqlx::query("UPDATE servers SET tunnel_key = ?, tunnel_expires_at = NULL WHERE reverse_ssh = 1 AND tunnel_token_hash = ? AND tunnel_key IS NULL AND tunnel_expires_at > ?")
-        .bind(key).bind(&digest).bind(Utc::now().timestamp()).execute(db).await?;
+        .bind(key).bind(&digest).bind(jiff::Timestamp::now().as_second()).execute(db).await?;
     sqlx::query_as("SELECT id, ssh_port FROM servers WHERE reverse_ssh = 1 AND tunnel_token_hash = ? AND tunnel_key = ?")
         .bind(digest).bind(key).fetch_optional(db).await
 }

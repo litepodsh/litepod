@@ -16,7 +16,7 @@
 //! `BasicAuthUserDto` reports only `has_password: bool` so the UI can show
 //! "Set password" without ever rendering the hash.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -42,10 +42,6 @@ const MAX_REALM_LEN: usize = 64;
 pub(crate) struct BasicAuthPayload {
     pub realm: String,
     pub accounts: Vec<(String, String)>,
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 pub(crate) fn validate_username(username: &str) -> Result<(), AppError> {

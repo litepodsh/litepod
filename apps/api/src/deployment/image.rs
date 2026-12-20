@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use futures_util::StreamExt;
 use podman_api::{
     Podman,
@@ -22,10 +22,6 @@ use crate::{
     git::repositories::db::get_conn,
     state::state::SharedState,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 async fn log_stage(
     state: &SharedState,

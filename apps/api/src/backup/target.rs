@@ -12,7 +12,6 @@
 //! every run row. Falling back to the global config when a policy names no
 //! target is self-hosted only: on cloud that config is the operator's bucket.
 
-use chrono::Utc;
 use sqlx::Row;
 use zeroize::Zeroize;
 
@@ -339,7 +338,7 @@ pub async fn create(
     created_by: Option<&str>,
 ) -> Result<S3TargetDto, AppError> {
     validate(req, true)?;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let id = uuid::Uuid::now_v7().to_string();
     let mut secret_bytes = req.secret_access_key.as_bytes().to_vec();
     let sealed =
@@ -440,7 +439,7 @@ pub async fn update(
             }
         };
 
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let result = sqlx::query(
         "UPDATE backup_s3_targets SET name = ?1, endpoint_url = ?2, bucket = ?3, region = ?4, \
          access_key_id = ?5, wrapped_dek = ?6, dek_nonce = ?7, ciphertext = ?8, nonce = ?9, updated_at = ?10 \

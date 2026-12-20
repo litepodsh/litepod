@@ -13,7 +13,6 @@ use std::{
 };
 
 use base64::Engine;
-use chrono::Utc;
 use sqlx::Row;
 
 use super::{image_tag, remote_docker_build, remote_railpack_build, stream_podman_step};
@@ -279,7 +278,7 @@ pub async fn save(
     .bind(server_id)
     .bind(repository)
     .bind(delivery)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(application_id)
     .execute(&conn)
     .await

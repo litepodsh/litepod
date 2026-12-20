@@ -1,5 +1,3 @@
-use chrono::Utc;
-
 use crate::{dtos::response::AppError, state::state::SharedState};
 
 use super::{OnboardingAction, OnboardingPreferences, TASK_KEYS};
@@ -70,7 +68,7 @@ pub async fn apply(
             validate_task(&task)?;
             preferences.manual_tasks.retain(|value| value != &task);
         }
-        OnboardingAction::Dismiss => preferences.dismissed_at = Some(Utc::now().timestamp_millis()),
+        OnboardingAction::Dismiss => preferences.dismissed_at = Some(crate::utils::now_ms()),
         OnboardingAction::Reset => unreachable!(),
     }
     state

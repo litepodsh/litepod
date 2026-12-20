@@ -16,7 +16,7 @@
 //!   carrying the reason in `blocked`. Hiding it would leave the user hunting
 //!   for something that is right there in the provider's own list.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use uuid::Uuid;
@@ -31,10 +31,6 @@ use crate::{
     state::state::SharedState,
     utils::security,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// One model, as the picker shows it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]

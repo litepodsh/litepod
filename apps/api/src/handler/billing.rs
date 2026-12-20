@@ -5,7 +5,6 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -217,7 +216,7 @@ pub async fn admin_assign_external_record_handler(
         record.subscription_status.as_str(),
         "past_due" | "paused" | "canceled" | "cancelled"
     )
-    .then(|| entitlement::grace_deadline(chrono::Utc::now().timestamp_millis()));
+    .then(|| entitlement::grace_deadline(crate::utils::now_ms()));
     repository::upsert_account(
         &state,
         &request.user_id,
@@ -401,7 +400,7 @@ pub async fn update_server_quantity_handler(
     .await
     {
         Ok(_) => {
-            let now = Utc::now().timestamp_millis();
+            let now = crate::utils::now_ms();
             repository::set_purchased_server_quantity(&state, &user.user_id, request.quantity, now)
                 .await?;
             repository::record_quantity_sync_attempt(

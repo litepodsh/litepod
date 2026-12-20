@@ -83,8 +83,10 @@ fn is_fresh(path: &Path) -> bool {
 
 /// This month's file, or last month's early in a month before DB-IP published.
 async fn download(target: &Path) -> Result<(), String> {
-    let now = chrono::Utc::now().date_naive();
-    let last_month = now - chrono::Months::new(1);
+    let now = jiff::tz::Offset::UTC
+        .to_datetime(jiff::Timestamp::now())
+        .date();
+    let last_month = now - jiff::Span::new().months(1);
     // A large file: its own, longer timeout than `utils::http::client()`.
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
@@ -93,7 +95,7 @@ async fn download(target: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let mut response = None;
     for month in [now, last_month] {
-        let url = format!("{DOWNLOAD_URL}-{}.mmdb.gz", month.format("%Y-%m"));
+        let url = format!("{DOWNLOAD_URL}-{}.mmdb.gz", month.strftime("%Y-%m"));
         let reply = client.get(&url).send().await.map_err(|e| e.to_string())?;
         if reply.status().is_success() {
             response = Some(reply);

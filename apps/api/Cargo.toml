@@ -25,9 +25,10 @@ base64 = "0.22.1"
 bcrypt = "0.16"
 bytes = "1"
 clap = { version = "4.5", features = ["derive"] }
-chrono = { version = "0.4.45", features = ["serde"] }
+# Samael's clock skew setting takes chrono::Duration.
+chrono = { version = "0.4.45", default-features = false, optional = true }
 cookie = "0.18.1"
-croner = "3.0.1"
+croner = { version = "5.1", default-features = false, features = ["std", "jiff"] }
 dotenvy = "0.15.7"
 futures-util = "0.3.32"
 git2 = { version = "0.21", features = ["https", "ssh"] }
@@ -35,6 +36,7 @@ governor = "0.7"
 hmac = "0.13.0"
 hex = "0.4"
 ipnet = "2"
+jiff = { version = "1.1", features = ["serde"] }
 jsonwebtoken = { version = "10.4.0", features = ["aws_lc_rs"] }
 libc = "0.2"
 metrics = "0.24.6"
@@ -57,10 +59,10 @@ sentry = { version = "0.49", features = ["tracing"] }
 sentry-tower = { version = "0.49", features = ["http", "axum", "axum-matched-path"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
-serde_yaml = "0.9"
+serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 similar = "2"
 sha2 = "0.11.0"
-sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "chrono", "uuid"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "uuid"] }
 tokio = { version = "1.52.3", features = ["full"] }
 # gRPC client for the template catalog (`templates.v1.CatalogService`); messages
 # are hand-written prost structs, so no protoc/build.rs is needed.
@@ -82,7 +84,7 @@ zip = "9.0.5"
 sevenz-rust2 = { version = "0.21", features = ["compress"] }
 totp-rs = { version = "5.7.2", features = ["gen_secret", "otpauth"] }
 openssl = { version = "0.10.81", features = ["vendored"] }
-utoipa = { version = "5.5.0", features = ["axum_extras", "uuid", "chrono", "debug"] }
+utoipa = { version = "5.5.0", features = ["axum_extras", "uuid", "debug"] }
 utoipa-scalar = { version = "0.3.0", features = ["axum"] }
 tower = { version = "0.5.3", features = ["util"] }
 uuid = { version = "1.23.4", features = ["v4", "v7", "serde"] }
@@ -91,7 +93,9 @@ thiserror = "1"
 rust-s3 = { version = "0.38", default-features = false, features = ["tokio-rustls-tls"] }
 redis = { version = "1.6", features = ["tokio-comp", "connection-manager"] }
 portable-pty = "0.9.0"
-rig = { version = "=0.42.0", default-features = false, features = ["reqwest", "agent", "derive", "rustls"] }
+# Depend on the two Rig crates we use, without locking optional vector stores and local inference.
+rig = { package = "rig-core", version = "=0.42.0" }
+rig-agent = "=0.42.0"
 openidconnect = "4"
 hickory-resolver = "0.26"
 samael = { version = "0.0.22", optional = true }
@@ -112,4 +116,4 @@ syn = { version = "2", features = ["full", "visit"] }
 [features]
 # SAML 2.0 SSO (spec 3, phase 7). Off by default: `samael` needs native libxml2 +
 # xmlsec1 (macOS: `brew install libxmlsec1 pkgconf`; Debian: `libxmlsec1-dev pkg-config`).
-saml = ["dep:samael"]
+saml = ["dep:samael", "dep:chrono"]

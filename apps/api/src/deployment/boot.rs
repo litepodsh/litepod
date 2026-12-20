@@ -48,7 +48,7 @@ pub async fn set_policy(
     let changed =
         sqlx::query("UPDATE applications SET boot_policy = ?1, updated_at = ?2 WHERE id = ?3")
             .bind(policy)
-            .bind(chrono::Utc::now().timestamp_millis())
+            .bind(crate::utils::now_ms())
             .bind(application_id)
             .execute(&conn)
             .await

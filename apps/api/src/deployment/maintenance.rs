@@ -30,7 +30,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -86,10 +86,6 @@ struct MaintenanceRow {
     enabled: bool,
     page: Option<String>,
     site_id: Option<String>,
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 fn db(error: sqlx::Error) -> AppError {

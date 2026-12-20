@@ -30,7 +30,7 @@ mod tests {
     /// when more than the cap is seeded.
     async fn seed_messages(state: &crate::state::state::SharedState, count: usize) -> String {
         let conn = crate::git::repositories::db::get_conn(state).await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = crate::utils::now_ms();
         sqlx::query(
             "INSERT INTO assistant_conversations \
              (id, organization_id, user_id, title, created_at, updated_at) \
@@ -71,7 +71,7 @@ mod tests {
 
         // Four rows covering every variant the loader must handle:
         // user text, assistant text only, assistant tool_calls, tool result.
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = crate::utils::now_ms();
         sqlx::query(
             "INSERT INTO assistant_messages \
              (id, conversation_id, role, content, created_at) \

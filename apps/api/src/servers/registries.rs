@@ -1,7 +1,6 @@
 //! Container registry logins saved once per organization. Build servers push with
 //! them and deploy servers pull with them, matched by the image's registry host.
 
-use chrono::Utc;
 use sqlx::Row;
 
 use crate::{
@@ -70,7 +69,7 @@ pub async fn save(
     let key = crate::utils::security::get_encryption_key();
     let encrypted = crate::utils::security::encrypt_data(&request.password, &key)
         .map_err(AppError::InternalError)?;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO registry_credentials (id, organization_id, registry, username, password_encrypted, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \

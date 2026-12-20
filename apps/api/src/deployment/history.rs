@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -17,10 +17,6 @@ const FINISHED_RUN: &str = "status IN ('succeeded', 'failed', 'canceled') AND NO
     SELECT 1 FROM deployment_jobs j WHERE j.run_id = application_deployment_runs.id
     AND j.status IN ('queued', 'building', 'deploying')
 )";
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 pub async fn start(
     state: &SharedState,
@@ -944,7 +940,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         crate::migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

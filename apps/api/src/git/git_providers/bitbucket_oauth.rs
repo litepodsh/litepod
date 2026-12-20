@@ -17,14 +17,10 @@
 //! (GitLab's webhook model is a plain shared-secret string compare instead,
 //! which is why `gitlab_oauth` carries its own `verify_webhook`.)
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 
 use crate::{dtos::response::AppError, state::state::SharedState, utils::security};
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 const AUTHORIZE_URL: &str = "https://bitbucket.org/site/oauth2/authorize";
 const TOKEN_URL: &str = "https://bitbucket.org/site/oauth2/access_token";
@@ -701,7 +697,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     response::IntoResponse,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::{
@@ -125,7 +125,7 @@ pub async fn application_networks_handler(
         containers,
         networks,
         findings,
-        observed_at: Utc::now().to_rfc3339(),
+        observed_at: Timestamp::now().to_string(),
     }))
 }
 

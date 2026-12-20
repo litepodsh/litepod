@@ -9,6 +9,7 @@ pub mod provision;
 pub mod saml;
 pub mod scim;
 
+use jiff::Timestamp;
 use sqlx::{Row, SqliteConnection};
 
 use crate::dtos::response::AppError;
@@ -229,12 +230,12 @@ pub enum Gate {
 pub fn gate(
     login: &LoginState,
     email: &str,
-    authenticated_at: Option<chrono::DateTime<chrono::Utc>>,
-    now: chrono::DateTime<chrono::Utc>,
+    authenticated_at: Option<Timestamp>,
+    now: Timestamp,
 ) -> Gate {
     if login.forced {
         let fresh = authenticated_at.is_some_and(|at| {
-            let age = (now - at).num_seconds();
+            let age = now.duration_since(at).as_secs();
             (-REAUTH_SKEW_SECS..=REAUTH_MAX_AGE_SECS).contains(&age)
         });
         return if fresh { Gate::Proceed } else { Gate::Refuse };
@@ -363,10 +364,10 @@ mod tests {
 
     #[test]
     fn gate_decides_reauth_and_refuses_stale_forced_logins() {
-        let now = chrono::Utc::now();
-        let fresh = Some(now - chrono::Duration::seconds(30));
-        let stale = Some(now - chrono::Duration::minutes(10));
-        let future = Some(now + chrono::Duration::minutes(5));
+        let now = Timestamp::now();
+        let fresh = Some(now - std::time::Duration::from_secs(30));
+        let stale = Some(now - std::time::Duration::from_secs(600));
+        let future = Some(now + std::time::Duration::from_secs(300));
         let ana = "ana@contoso.com";
 
         // Not forced: only a mismatch triggers re-auth; case and spaces do not.

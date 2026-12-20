@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::utils::now_ms;
 use uuid::Uuid;
 
 use super::{bitbucket_oauth, gitea_oauth, github_app, gitlab_oauth};
@@ -14,10 +14,6 @@ use crate::{
     state::state::SharedState,
     utils::security,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// `oauth2` sends the token as basic auth `oauth2:<token>` (Gitea/Forgejo OAuth2 apps);
 /// `token` sends it in the provider's token header;
@@ -1063,7 +1059,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

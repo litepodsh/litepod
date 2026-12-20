@@ -19,7 +19,7 @@ async fn enqueue_deploy(
     application_id: &str,
     actor: &AuthUser,
 ) -> Result<deployment::queue::DeploymentJobDto, AppError> {
-    let since = chrono::Utc::now().timestamp_millis();
+    let since = crate::utils::now_ms();
     let job = deployment::enqueue_for_application(
         state,
         application_id,

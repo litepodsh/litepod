@@ -1,5 +1,4 @@
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,7 +32,7 @@ pub fn verify_signature(
     let timestamp = webhook_timestamp
         .parse::<i64>()
         .map_err(|_| AppError::WebhookVerificationFailed)?;
-    if (Utc::now().timestamp() - timestamp).abs() > 300 {
+    if (jiff::Timestamp::now().as_second() - timestamp).abs() > 300 {
         return Err(AppError::WebhookVerificationFailed);
     }
     let mut signed = format!("{webhook_id}.{webhook_timestamp}.").into_bytes();
@@ -69,9 +68,7 @@ fn string(value: &Value, pointer: &str) -> Option<String> {
 }
 
 fn timestamp(value: &Value, pointer: &str) -> Option<i64> {
-    string(value, pointer)
-        .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
-        .map(|value| value.timestamp_millis())
+    Some(crate::utils::parse_rfc3339(value.pointer(pointer)?.as_str()?)?.as_millisecond())
 }
 
 fn billing_period_start(data: &Value) -> Option<i64> {
@@ -143,7 +140,7 @@ pub async fn project_account(
         "past_due" | "unpaid" | "paused" | "canceled"
     );
     let grace_until = needs_grace
-        .then(|| period_ends_at.unwrap_or_else(|| Utc::now().timestamp_millis()))
+        .then(|| period_ends_at.unwrap_or_else(crate::utils::now_ms))
         .map(entitlement::grace_deadline);
     // The remote unit count is always authoritative, whether the change came
     // from our own quantity update, the customer portal or a pull-sync fetch.
@@ -181,8 +178,7 @@ pub async fn process(
 ) -> Result<(), AppError> {
     let event_type = string(&payload, "/type")
         .ok_or_else(|| AppError::ValidationError("Polar webhook omitted type".into()))?;
-    let occurred_at =
-        timestamp(&payload, "/timestamp").unwrap_or_else(|| Utc::now().timestamp_millis());
+    let occurred_at = timestamp(&payload, "/timestamp").unwrap_or_else(crate::utils::now_ms);
     match repository::event_outcome(state, event_id).await? {
         Some(BillingEventOutcome::Processed) => return Ok(()),
         Some(_) => {}
@@ -359,7 +355,7 @@ mod tests {
     fn validates_standard_webhooks_signature() {
         let key = b"0123456789abcdef0123456789abcdef";
         let secret = format!("whsec_{}", BASE64.encode(key));
-        let ts = Utc::now().timestamp().to_string();
+        let ts = jiff::Timestamp::now().as_second().to_string();
         let body = br#"{"type":"subscription.updated"}"#;
         let header = format!("v1,bm90LXRoaXM= {}", sign(key, "msg_1", &ts, body));
         assert!(verify_signature(&secret, "msg_1", &ts, &header, body).is_ok());
@@ -371,7 +367,7 @@ mod tests {
     #[test]
     fn validates_legacy_polar_secret_signature() {
         let secret = "whsec_legacy-polar-secret";
-        let ts = Utc::now().timestamp().to_string();
+        let ts = jiff::Timestamp::now().as_second().to_string();
         let body = br#"{"type":"order.paid"}"#;
         let header = sign(secret.as_bytes(), "msg_1", &ts, body);
         assert!(verify_signature(secret, "msg_1", &ts, &header, body).is_ok());
@@ -380,7 +376,7 @@ mod tests {
     #[test]
     fn rejects_stale_timestamp() {
         let secret = "whsec_legacy-polar-secret";
-        let ts = (Utc::now().timestamp() - 600).to_string();
+        let ts = (jiff::Timestamp::now().as_second() - 600).to_string();
         let header = sign(secret.as_bytes(), "msg_1", &ts, b"{}");
         assert!(verify_signature(secret, "msg_1", &ts, &header, b"{}").is_err());
     }

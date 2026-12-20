@@ -4,6 +4,7 @@
 //! visible stop rather than a hang, and the transcript records everything that
 //! happened, including tool failures.
 
+use crate::utils::now_ms;
 use futures_util::Stream;
 use serde::Serialize;
 use sqlx::Row;
@@ -120,10 +121,6 @@ pub struct ConversationDto {
     pub title: String,
     pub messages: Vec<MessageDto>,
     pub actions: Vec<ActionDto>,
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 /// Reuses the conversation when one is named, otherwise starts one owned by

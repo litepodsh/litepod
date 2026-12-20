@@ -1,8 +1,4 @@
-use chrono::Utc;
-
-pub(super) fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
+pub(super) use crate::utils::now_ms;
 
 pub(super) const REMOVE_VOLUMES_WARNING: &str =
     "WARNING: Removing Compose runtime and Compose-managed volumes";

@@ -133,7 +133,7 @@ pub async fn upsert(
     } else {
         req.path.trim().to_string()
     };
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO application_health_checks (application_id, enabled, protocol, path, port, interval_seconds, timeout_seconds, unhealthy_threshold, restart_on_unhealthy, consecutive_failures, last_status, created_at, updated_at) \
@@ -174,7 +174,7 @@ pub fn spawn(state: SharedState) {
 
 async fn tick(state: &SharedState) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM application_health_checks \
          WHERE enabled = 1 AND (last_checked_at IS NULL OR last_checked_at + (interval_seconds * 1000) <= ?1)"
@@ -194,7 +194,7 @@ async fn tick(state: &SharedState) -> Result<(), AppError> {
 }
 
 async fn run_one(state: &SharedState, conn: &sqlx::SqlitePool, check: HealthCheckRow) {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let (healthy, error) = match checker::probe(state, &check).await {
         Ok(result) => result,
         Err(error) => (false, Some(error.to_string())),

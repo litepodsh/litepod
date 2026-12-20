@@ -8,6 +8,7 @@
 //! move. Copying volumes stops the source first, so no write lands after the
 //! copy; a failed move starts it again.
 
+use crate::utils::now_ms;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::Duration;
@@ -54,10 +55,6 @@ pub struct ApplicationMoveDto {
 
 fn db(error: sqlx::Error) -> AppError {
     AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 /// The application's latest move, finished or not.

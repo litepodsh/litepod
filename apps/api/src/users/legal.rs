@@ -7,7 +7,6 @@
 //! can be shown later. Self-hosted installs have no hosted service to agree
 //! to, so none of this applies there.
 
-use chrono::Utc;
 use uuid::Uuid;
 
 use crate::dtos::response::AppError;
@@ -48,7 +47,7 @@ pub async fn record(
     .bind(Uuid::now_v7().to_string())
     .bind(user_id)
     .bind(LEGAL_VERSION)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(acceptance.ip.as_deref())
     .bind(acceptance.user_agent.as_deref())
     .execute(&conn)

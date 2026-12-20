@@ -264,7 +264,7 @@ pub async fn set_backup_before_update(state: &SharedState, enabled: bool) -> Res
         "UPDATE backup_s3_targets SET backup_before_update = ?1, updated_at = ?2 WHERE is_default = 1",
     )
     .bind(i64::from(enabled))
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await
     .map_err(|e| AppError::DatabaseError(e.to_string()))?
@@ -336,8 +336,8 @@ pub async fn save(
     .bind(enc.dek_nonce)
     .bind(enc.ciphertext)
     .bind(enc.nonce)
-    .bind(chrono::Utc::now().timestamp_millis())
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
+    .bind(crate::utils::now_ms())
     .bind(req.schedule_enabled as i64)
     .bind(req.schedule_interval.clone())
     .bind(req.schedule_time.clone())

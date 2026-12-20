@@ -429,7 +429,7 @@ pub struct ApplicationUsage {
 #[derive(Debug, Clone)]
 pub struct ServerUsage {
     pub server_id: String,
-    pub observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub observed_at: Option<jiff::Timestamp>,
     pub unowned: Vec<ContainerUsage>,
 }
 

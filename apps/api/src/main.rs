@@ -410,7 +410,7 @@ async fn async_main(sentry_kind: Option<&'static str>) {
         .filter(|value| !value.trim().is_empty());
 
     let shared_state: SharedState = std::sync::Arc::new(AppState {
-        started_at: chrono::Local::now(),
+        started_at: jiff::ZonedDateTime::now(),
         db: db_pool,
         caddy_url,
         caddy_admin_url,

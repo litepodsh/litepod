@@ -68,10 +68,7 @@ pub async fn is_systemd_managed(container: &str, podman_socket: &str) -> bool {
 }
 
 /// When the container last started, or `None` if it is missing or not running.
-pub async fn container_started_at(
-    container: &str,
-    podman_socket: &str,
-) -> Option<chrono::DateTime<chrono::Utc>> {
+pub async fn container_started_at(container: &str, podman_socket: &str) -> Option<jiff::Timestamp> {
     let info = client(podman_socket)
         .ok()?
         .containers()
@@ -83,7 +80,8 @@ pub async fn container_started_at(
     if state.running != Some(true) {
         return None;
     }
-    state.started_at
+    let started = state.started_at?;
+    jiff::Timestamp::new(started.timestamp(), started.timestamp_subsec_nanos() as i32).ok()
 }
 
 /// Split the tag off an image reference. Only the segment after the last `/`
@@ -250,7 +248,7 @@ where
 
     // 4. move the running container out of the way, then create + start
     // the replacement under the original name.
-    let old_name = format!("{container}-old-{}", chrono::Utc::now().timestamp());
+    let old_name = format!("{container}-old-{}", jiff::Timestamp::now().as_second());
     podman
         .containers()
         .get(container)

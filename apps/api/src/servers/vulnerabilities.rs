@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use utoipa::ToSchema;
@@ -291,10 +291,6 @@ fn parse_report(output: &str) -> Report {
 
 fn database_error(error: sqlx::Error) -> AppError {
     AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 pub async fn get(state: &SharedState, server_id: &str) -> Result<VulnerabilityScanDto, AppError> {

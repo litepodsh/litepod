@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{apply, check, core, pin};
@@ -47,7 +47,8 @@ pub struct UpdateState {
     /// True when `latest_version` is strictly newer than `current_version`.
     pub update_available: bool,
     /// ISO-8601 timestamp of the last manifest check attempt.
-    pub last_check_at: Option<DateTime<Utc>>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub last_check_at: Option<Timestamp>,
     /// True only when the most recent attempt fetched a valid channel entry
     /// and both versions could be compared.
     pub last_check_succeeded: bool,
@@ -216,7 +217,7 @@ pub async fn detect_once(state: &SharedState) -> bool {
             let mut s = state.update_state.write().await;
             s.channel = channel;
             s.update_available = false;
-            s.last_check_at = Some(Utc::now());
+            s.last_check_at = Some(Timestamp::now());
             s.last_check_succeeded = false;
             s.latest_digest = None;
             s.last_check_note = format!("manifest lookup failed for {}: {error}", channel.as_str());
@@ -229,7 +230,7 @@ pub async fn detect_once(state: &SharedState) -> bool {
         Err(error) => {
             let mut snapshot = state.update_state.write().await;
             snapshot.channel = channel;
-            snapshot.last_check_at = Some(Utc::now());
+            snapshot.last_check_at = Some(Timestamp::now());
             snapshot.last_check_succeeded = false;
             snapshot.last_check_note = error.to_string();
             snapshot.update_available = false;
@@ -244,7 +245,7 @@ pub async fn detect_once(state: &SharedState) -> bool {
         Err(error) => {
             let mut snapshot = state.update_state.write().await;
             snapshot.channel = channel;
-            snapshot.last_check_at = Some(Utc::now());
+            snapshot.last_check_at = Some(Timestamp::now());
             snapshot.last_check_succeeded = false;
             snapshot.last_check_note = error.to_string();
             snapshot.update_available = false;
@@ -257,7 +258,7 @@ pub async fn detect_once(state: &SharedState) -> bool {
         Err(error) => {
             let mut snapshot = state.update_state.write().await;
             snapshot.channel = channel;
-            snapshot.last_check_at = Some(Utc::now());
+            snapshot.last_check_at = Some(Timestamp::now());
             snapshot.last_check_succeeded = false;
             snapshot.last_check_note = error.to_string();
             snapshot.update_available = false;
@@ -283,7 +284,7 @@ pub async fn detect_once(state: &SharedState) -> bool {
         s.current_version = current;
         s.latest_version = latest;
         s.update_available = false;
-        s.last_check_at = Some(Utc::now());
+        s.last_check_at = Some(Timestamp::now());
         s.last_check_succeeded = false;
         s.latest_digest = None;
         s.last_check_note = note;
@@ -304,7 +305,7 @@ pub async fn detect_once(state: &SharedState) -> bool {
         s.latest_digest = app_digest.clone();
         s.core_services = core_services;
         s.update_available = needs_update;
-        s.last_check_at = Some(Utc::now());
+        s.last_check_at = Some(Timestamp::now());
         s.last_check_succeeded = true;
         s.last_check_note = if needs_update {
             format!(
@@ -349,7 +350,7 @@ pub async fn apply_now(
     let record = pin::Pin {
         pinned_tag: target.clone(),
         channel,
-        applied_at: Utc::now(),
+        applied_at: Timestamp::now(),
     };
     apply::pull_and_recreate(
         &state.container_name,
@@ -406,7 +407,7 @@ pub async fn apply_release(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::{UpdateChannel, UpdateState, initialize_update_state, pin, pin_differs_from_boot};
 
@@ -442,7 +443,7 @@ mod tests {
             let old_pin = pin::Pin {
                 pinned_tag: "v0.1.56".into(),
                 channel: UpdateChannel::Stable,
-                applied_at: Utc::now(),
+                applied_at: Timestamp::now(),
             };
             if failure != "env_without_pin" {
                 pin::write(&dir, &old_pin).unwrap();
@@ -584,7 +585,7 @@ mod tests {
         let pin = pin::Pin {
             pinned_tag: "v0.1.22".into(),
             channel: UpdateChannel::Stable,
-            applied_at: Utc::now(),
+            applied_at: Timestamp::now(),
         };
         let mut update_state = UpdateState::default();
 

@@ -11,7 +11,7 @@
 use std::ffi::OsString;
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use sqlx::Row;
 use tokio::io::{AsyncRead, AsyncWriteExt};
 
@@ -75,7 +75,7 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
         "UPDATE volume_backups SET status = 'failed', finished_at = ?1, \
          error_message = 'Backup was interrupted because litepod restarted' WHERE status = 'running'",
     )
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await
     .map_err(db_err)?;
@@ -149,7 +149,7 @@ async fn read_policy(
     )
     .bind(application_id)
     .bind(volume_name)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await
     .map_err(db_err)?;
@@ -236,7 +236,7 @@ pub async fn set_policy(
     .bind(req.cron_expression.trim())
     .bind(req.retention_count)
     .bind(next_run_at)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(updated_by)
     .bind(target_id)
     .bind(application_id)
@@ -263,7 +263,7 @@ async fn claim_run(
     group_id: Option<&str>,
 ) -> Result<VolumeBackupDto, AppError> {
     let id = uuid::Uuid::now_v7().to_string();
-    let started_at = Utc::now().timestamp_millis();
+    let started_at = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     let inserted = sqlx::query(
         "INSERT INTO volume_backups (id, application_id, volume_name, mount_path, compose_service, status, triggered_by, started_at, s3_target_id, group_id) \
@@ -308,7 +308,7 @@ async fn finish_run(
     outcome: &Result<(i64, String), AppError>,
 ) {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let finished_at = Utc::now().timestamp_millis();
+    let finished_at = crate::utils::now_ms();
     let query = match outcome {
         Ok((size, key)) => sqlx::query(
             "UPDATE volume_backups SET status = 'succeeded', finished_at = ?1, size_bytes = ?2, s3_key = ?3 WHERE id = ?4",
@@ -341,7 +341,7 @@ async fn export_and_upload(
             Some(volume) => volume.name,
             None => volume_label(volume_name).to_string(),
         };
-    let s3_key = object_key(&application_name, &label, Utc::now(), backup_id);
+    let s3_key = object_key(&application_name, &label, Timestamp::now(), backup_id);
     let config = crate::backup::target::resolve(state, &organization_id, s3_target_id).await?;
     // Plain PUT, no x-amz-meta-* headers: RustFS rejects rust-s3's signature
     // once custom headers are added. The key itself names app, volume and time.
@@ -392,7 +392,7 @@ fn key_segment(value: &str) -> String {
 fn object_key(
     application_name: &str,
     volume_label: &str,
-    now: chrono::DateTime<Utc>,
+    now: Timestamp,
     backup_id: &str,
 ) -> String {
     let app = key_segment(application_name);
@@ -400,7 +400,7 @@ fn object_key(
     let short_id = &backup_id[backup_id.len().saturating_sub(6)..];
     format!(
         "volumes/{app}/{volume}/{app}_{volume}_{}_{short_id}.tar",
-        now.format("%Y-%m-%d_%H-%M-%SZ")
+        now.strftime("%Y-%m-%d_%H-%M-%SZ")
     )
 }
 
@@ -515,10 +515,10 @@ pub async fn remove_backup(
 // Restore
 // ---------------------------------------------------------------------------
 
-fn default_restore_name(source: &str, now: chrono::DateTime<Utc>) -> String {
+fn default_restore_name(source: &str, now: Timestamp) -> String {
     // Leave room for the suffix inside the 100-character volume name limit.
     let base: String = source.chars().take(70).collect();
-    format!("{base}-restore-{}", now.format("%Y%m%d-%H%M%S"))
+    format!("{base}-restore-{}", now.strftime("%Y%m%d-%H%M%S"))
 }
 
 async fn download(
@@ -679,7 +679,7 @@ async fn restore_to_new_volume(
         .unwrap_or_else(|| volume_name.to_string());
     let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
         Some(name) => managed_volumes::normalize_name(name)?,
-        None => default_restore_name(&display, Utc::now()),
+        None => default_restore_name(&display, Timestamp::now()),
     };
     ensure_name_free(state, application_id, &name).await?;
     let mut tar = download(state, application_id, row).await?;
@@ -1415,7 +1415,6 @@ async fn notify(
 mod tests {
     use super::*;
     use crate::testing::{cleanup_database, seed_application, test_state_for};
-    use chrono::TimeZone;
 
     #[tokio::test]
     #[ignore = "requires PODMAN_SOCKET and a local Podman engine"]
@@ -1637,7 +1636,7 @@ mod tests {
 
     #[test]
     fn object_keys_are_readable_and_dated() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 20, 3, 4, 5).unwrap();
+        let now = "2026-11-20T03:04:05Z".parse().unwrap();
         assert_eq!(
             object_key(
                 "forgejo-postgres-bx69y31c",
@@ -1654,7 +1653,7 @@ mod tests {
 
     #[test]
     fn default_restore_name_fits_the_volume_name_limit() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 20, 3, 4, 5).unwrap();
+        let now = "2026-11-20T03:04:05Z".parse().unwrap();
         assert_eq!(
             default_restore_name("uploads", now),
             "uploads-restore-20261120-030405"

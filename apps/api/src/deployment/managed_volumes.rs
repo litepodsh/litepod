@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use podman_api::{Podman, models, opts::VolumeCreateOpts};
 use uuid::Uuid;
 
@@ -20,10 +20,6 @@ use crate::{
 struct ManagedVolumeRecord {
     dto: ManagedVolumeDto,
     podman_name: String,
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 pub(crate) fn normalize_name(value: &str) -> Result<String, AppError> {

@@ -7,7 +7,7 @@
 //! row) and the `run` half (recreate the Caddy container for a previously
 //! uploaded artifact) that the worker calls after claiming the job.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use futures_util::StreamExt;
 use podman_api::{
     Podman, models,
@@ -21,10 +21,6 @@ use crate::{
     git::repositories::db::get_conn,
     state::state::SharedState,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// Pulls `image` if Podman doesn't already have it locally. `containers().create`
 /// (unlike the `podman run` CLI used on the SSH/remote path below) never pulls

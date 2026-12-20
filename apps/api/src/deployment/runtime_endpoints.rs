@@ -4,8 +4,6 @@
 //! `127.0.0.1:<host_port>` target used by a server-local Caddy instance or by
 //! litepod's private relay. Local applications deliberately have no row here.
 
-use chrono::Utc;
-
 use crate::{dtos::response::AppError, state::state::SharedState};
 
 pub const REMOTE_PORT_MIN: i64 = 42_000;
@@ -195,7 +193,7 @@ pub async fn ensure_remote(
                 REMOTE_PORT_MIN, REMOTE_PORT_MAX
             )));
         };
-        let now = Utc::now().timestamp_millis();
+        let now = crate::utils::now_ms();
         match sqlx::query(
             "INSERT INTO application_runtime_endpoints (application_id, server_id, host_port, container_port, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
         )

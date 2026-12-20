@@ -542,7 +542,7 @@ async fn apply(
                         &catalog.template_id,
                         catalog.icon_url.as_deref(),
                         catalog.primary_port,
-                        chrono::Utc::now().timestamp_millis(),
+                        crate::utils::now_ms(),
                     )
                     .await
                     .map_err(AppError::DatabaseError)?;

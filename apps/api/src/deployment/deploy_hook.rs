@@ -4,15 +4,11 @@
 //! token in the URL is the credential. Only its SHA-256 digest is stored, so the URL is shown
 //! once, when it is created or rotated; rotating revokes a leaked URL.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 
 use crate::utils::security::digest_token as digest;
 use crate::{dtos::response::AppError, state::state::SharedState};
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// 32 random bytes, base64url — the whole security of the endpoint rests on this being unguessable.
 fn generate_token() -> String {

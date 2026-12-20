@@ -10,7 +10,7 @@
 //! via `X-Gitea-Signature`, `webhooks::handle_gitea`); this module only adds
 //! the OAuth connect flow and token access for git operations.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -68,10 +68,6 @@ struct StateEntry {
     provider_id: String,
     purpose: String,
     created_at: i64,
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 fn client() -> Result<reqwest::Client, AppError> {

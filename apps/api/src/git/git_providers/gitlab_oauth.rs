@@ -8,15 +8,11 @@
 //! `X-Gitlab-Token` header (no HMAC). The user pastes the same secret into their GitLab
 //! webhook settings, and the backend compares it constant-time on every delivery.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{dtos::response::AppError, state::state::SharedState, utils::security};
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// Refresh the access token this far before expiry so a clone never starts with one about
 /// to die. GitLab's default access-token lifetime is 2 hours.
@@ -773,7 +769,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

@@ -107,12 +107,12 @@ fn metadata(pem: &str) -> Result<(Vec<String>, String), AppError> {
             "Certificate must contain DNS subject alternative names",
         ));
     }
-    let date = chrono::NaiveDateTime::parse_from_str(
-        &certificate.not_after().to_string(),
+    let date = jiff::civil::DateTime::strptime(
         "%b %e %H:%M:%S %Y GMT",
+        certificate.not_after().to_string(),
     )
     .map_err(|_| invalid("Invalid certificate expiry date"))?;
-    Ok((domains, date.and_utc().to_rfc3339()))
+    Ok((domains, format!("{date}+00:00")))
 }
 pub async fn load_settings(state: &SharedState, id: &str) -> Result<CertificateSettings, AppError> {
     let row = sqlx::query(
@@ -427,7 +427,7 @@ pub async fn create_handler(
     let label = name(input.name.as_deref().unwrap_or_default())?;
     let saved = pair(&input, &Default::default())?;
     let id = uuid::Uuid::now_v7().to_string();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query("INSERT INTO https_certificates (id,name,certificate_pem,encrypted_private_key,created_at,updated_at) VALUES (?,?,?,?,?,?)").bind(&id).bind(&label).bind(&saved.certificate_pem).bind(&saved.encrypted_private_key).bind(now).bind(now).execute(&state.db).await.map_err(db)?;
     let _ = crate::security::security_events::record(
         &state,
@@ -473,7 +473,7 @@ async fn persist(
     label: &str,
     saved: &CertificateSettings,
 ) -> Result<(), AppError> {
-    sqlx::query("UPDATE https_certificates SET name=?,certificate_pem=?,encrypted_private_key=?,updated_at=? WHERE id=?").bind(label).bind(&saved.certificate_pem).bind(&saved.encrypted_private_key).bind(chrono::Utc::now().timestamp_millis()).bind(id).execute(&state.db).await.map_err(db)?;
+    sqlx::query("UPDATE https_certificates SET name=?,certificate_pem=?,encrypted_private_key=?,updated_at=? WHERE id=?").bind(label).bind(&saved.certificate_pem).bind(&saved.encrypted_private_key).bind(crate::utils::now_ms()).bind(id).execute(&state.db).await.map_err(db)?;
     Ok(())
 }
 pub async fn update_handler(

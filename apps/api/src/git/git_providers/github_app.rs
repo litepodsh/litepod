@@ -5,7 +5,7 @@
 //! what clones and lists repositories. Tokens are cached in `github_apps` so restarts do not
 //! re-mint (GitHub rate-limits token creation).
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -14,10 +14,6 @@ use crate::{
     state::state::SharedState,
     utils::security,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// Refresh this far before expiry so a clone never starts with a token about to die.
 const TOKEN_SKEW_MS: i64 = 300_000;
@@ -404,7 +400,7 @@ fn app_jwt(app_id: i64, pem: &str) -> Result<String, AppError> {
         exp: i64,
         iss: String,
     }
-    let now = Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let key = jsonwebtoken::EncodingKey::from_rsa_pem(pem.as_bytes())
         .map_err(|e| AppError::InternalError(format!("Invalid GitHub App private key: {e}")))?;
     jsonwebtoken::encode(
@@ -505,8 +501,8 @@ pub async fn installation_token(
     let expires_ms = payload
         .get("expires_at")
         .and_then(|v| v.as_str())
-        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-        .map(|v| v.timestamp_millis())
+        .and_then(crate::utils::parse_rfc3339)
+        .map(|v| v.as_millisecond())
         .unwrap_or_else(|| now_ms() + 3_600_000);
 
     let encrypted = security::encrypt_data(&token, &key).map_err(AppError::InternalError)?;

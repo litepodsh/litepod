@@ -90,7 +90,7 @@ async fn test_state_configured(
     migrations::run(&db).await;
 
     let state = Arc::new(AppState {
-        started_at: chrono::Local::now(),
+        started_at: jiff::ZonedDateTime::now(),
         db,
         caddy_url: String::new(),
         caddy_admin_url: String::new(),

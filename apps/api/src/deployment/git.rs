@@ -6,7 +6,7 @@ use std::{
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use futures_util::StreamExt;
 use podman_api::Podman;
 
@@ -21,10 +21,6 @@ pub mod build_server;
 pub mod compose;
 mod containerfile;
 pub mod railpack;
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 fn image_tag(application_id: &str) -> String {
     format!("litepod-app-{application_id}:latest")

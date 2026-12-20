@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -50,10 +50,6 @@ const OWN_COLUMNS: &[&str] = &[
 
 fn db(error: sqlx::Error) -> AppError {
     AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 /// A pull request event, already normalized across providers.

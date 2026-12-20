@@ -8,8 +8,8 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use governor::clock::{Clock, DefaultClock};
+use jiff::Timestamp;
 
 use crate::dtos::response::ApiResponse;
 use crate::state::state::SharedState;
@@ -333,11 +333,14 @@ pub async fn login_ban_middleware(
                 .login_attempts
                 .get(&ip)
                 .and_then(|entry| entry.banned_until)
-                .filter(|banned_until| *banned_until > Utc::now())
+                .filter(|banned_until| *banned_until > Timestamp::now())
             {
                 let mut response =
                     too_many_requests("Too many failed login attempts, try again later");
-                let retry_after = (banned_until - Utc::now()).num_seconds().max(1) as u64;
+                let retry_after = banned_until
+                    .duration_since(Timestamp::now())
+                    .as_secs()
+                    .max(1) as u64;
                 response
                     .headers_mut()
                     .insert(RETRY_AFTER.clone(), HeaderValue::from(retry_after));
@@ -399,7 +402,8 @@ pub async fn login_ban_middleware(
     } else if response.status() == StatusCode::UNAUTHORIZED {
         entry.failed_count += 1;
         if entry.failed_count >= max_attempts {
-            entry.banned_until = Some(Utc::now() + chrono::Duration::minutes(ban_minutes));
+            entry.banned_until =
+                Some(Timestamp::now() + jiff::SignedDuration::from_mins(ban_minutes));
         }
     }
     response

@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -24,10 +24,6 @@ pub const CENTRAL_SERVER_ID: &str = "local";
 
 const SELECT_COLUMNS: &str =
     "id, server_id, host, kind, target, https, redirect_status, created_at, updated_at";
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 pub fn route_id(id: &str) -> String {
     format!("litepod-manual-{id}")

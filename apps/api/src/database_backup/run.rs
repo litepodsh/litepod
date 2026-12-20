@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use sqlx::Row;
 
 use crate::database_backup::engine::Engine;
@@ -127,7 +127,7 @@ pub async fn get_policy(
     application_id: &str,
 ) -> Result<DatabaseBackupPolicyDto, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     // INSERT OR IGNORE then SELECT keeps the read path single-code even for a
     // brand-new application.
     sqlx::query(
@@ -192,7 +192,7 @@ pub async fn set_policy(
         ));
     }
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let next_run_at = if req.enabled {
         Some(crate::scheduled_tasks::next_run_at(&req.cron_expression)?)
     } else {
@@ -247,7 +247,7 @@ pub async fn request_run(
     let engine = Engine::from_kind(kind.as_deref())?;
 
     let id = uuid::Uuid::now_v7().to_string();
-    let started_at = Utc::now().timestamp_millis();
+    let started_at = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO database_backups \
@@ -292,7 +292,7 @@ async fn execute_run(
 ) {
     let outcome = perform_backup(&state, &application_id).await;
     let conn = crate::git::repositories::db::get_conn(&state).await;
-    let finished_at = Utc::now().timestamp_millis();
+    let finished_at = crate::utils::now_ms();
     match outcome {
         Ok((size_bytes, s3_key)) => {
             sqlx::query(
@@ -379,7 +379,7 @@ async fn perform_backup(
     let s3_config =
         crate::backup::target::resolve(state, &organization_id, target_id.as_deref()).await?;
     let bucket = crate::backup::s3::client(&s3_config)?;
-    let stamp = Utc::now().format("%Y-%m-%dT%H-%M-%SZ");
+    let stamp = Timestamp::now().strftime("%Y-%m-%dT%H-%M-%SZ");
     let s3_key = format!("databases/{application_id}/{stamp}.{}", engine.extension());
 
     // The dump's stdout goes straight into the S3 upload, so neither the API

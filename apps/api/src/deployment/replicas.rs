@@ -3,8 +3,6 @@
 //! server; this table records the per-replica outcome so the UI can show
 //! "2 of 3 running" instead of a single binary status.
 
-use chrono::Utc;
-
 use crate::{dtos::response::AppError, state::state::SharedState};
 
 pub const STATUS_NOT_DEPLOYED: &str = "not_deployed";
@@ -52,7 +50,7 @@ pub async fn reconcile(
         .begin()
         .await
         .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     for server_id in server_ids {
         sqlx::query(
             "INSERT OR IGNORE INTO application_replicas (application_id, server_id, status, container_name, updated_at) VALUES (?1, ?2, 'not_deployed', '', ?3)",
@@ -101,7 +99,7 @@ pub async fn set_status(
     last_error: Option<&str>,
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query(
         "UPDATE application_replicas SET status = ?1, last_error = ?2, deployed_at = CASE WHEN ?1 = 'running' THEN ?3 ELSE deployed_at END, updated_at = ?3 WHERE application_id = ?4 AND server_id = ?5",
     )

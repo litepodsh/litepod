@@ -1,4 +1,4 @@
-use chrono::Utc;
+pub(super) use crate::utils::now_ms;
 use podman_api::{
     models,
     opts::{ContainerCreateOpts, ContainerCreateOptsBuilder, ContainerRestartPolicy},
@@ -197,10 +197,6 @@ pub(crate) fn managed_container_builder(
         .name(name)
         .image(image)
         .restart_policy(policy)
-}
-
-pub(super) fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 pub(super) fn short_application_suffix(application_id: &str) -> &str {

@@ -1,8 +1,8 @@
 use super::runner;
-use std::str::FromStr;
+use crate::utils::now_ms;
 
-use chrono::{Local, Utc};
-use croner::Cron;
+use croner::{Cron, parser::CronParser};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -120,10 +120,6 @@ pub async fn assert_no_local_scheduled_tasks(state: &SharedState) -> Result<(), 
     )))
 }
 
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
 // Scheduled tasks run code on a host, so they are an admin-level capability
 // inside the organization. That gate now lives in the route signature: every
 // handler in `handler::scheduled_tasks` takes `RequireOrg<perm::ScheduledTaskManage>`,
@@ -210,9 +206,7 @@ pub fn validate_request(
             "Timeout must be between 1 second and 24 hours".into(),
         ));
     }
-    Cron::from_str(&req.cron_expression).map_err(|_| {
-        AppError::ValidationError("Cron must be a valid five-field expression".into())
-    })?;
+    parse_cron(&req.cron_expression)?;
     match req.runner.as_str() {
         "ephemeral"
             if req
@@ -300,12 +294,19 @@ async fn application_belongs_to_organization(
     Ok(row.is_some())
 }
 
+fn parse_cron(expression: &str) -> Result<Cron, AppError> {
+    // Keep accepting saved step expressions such as 5/5 from Croner 3.
+    CronParser::builder()
+        .sloppy_ranges(true)
+        .build()
+        .parse(expression)
+        .map_err(|_| AppError::ValidationError("Cron must be a valid five-field expression".into()))
+}
+
 pub fn next_run_at(expression: &str) -> Result<i64, AppError> {
-    let cron = Cron::from_str(expression).map_err(|_| {
-        AppError::ValidationError("Cron must be a valid five-field expression".into())
-    })?;
-    cron.find_next_occurrence(&Local::now(), false)
-        .map(|next| next.with_timezone(&Utc).timestamp_millis())
+    parse_cron(expression)?
+        .find_next_occurrence(&ZonedDateTime::now(), false)
+        .map(|next| next.timestamp().as_millisecond())
         .map_err(|_| AppError::ValidationError("Cron has no future occurrence".into()))
 }
 
@@ -1016,6 +1017,16 @@ mod tests {
             compose_service: None,
             folder: None,
         }
+    }
+
+    #[test]
+    fn saved_step_schedule_runs_in_local_time_and_skips_the_current_tick() {
+        let start: ZonedDateTime = "2026-01-01T01:05:00-07:00[-07:00]".parse().unwrap();
+        let next = parse_cron("5/5 1 * * *")
+            .unwrap()
+            .find_next_occurrence(&start, false)
+            .unwrap();
+        assert_eq!(next.timestamp().to_string(), "2026-01-01T08:10:00Z");
     }
 
     #[test]

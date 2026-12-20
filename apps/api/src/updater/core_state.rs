@@ -1,5 +1,5 @@
 use super::{check::CoreServiceTargets, stack_env::PreviousCoreTags};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,7 @@ pub struct CoreUpdateJournal {
     pub previous_tags: PreviousCoreTags,
     pub phase: CoreUpdatePhase,
     pub error: Option<String>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 fn path(dir: &Path) -> PathBuf {
     dir.join("core-update-state.json")

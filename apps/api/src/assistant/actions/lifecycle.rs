@@ -1,3 +1,4 @@
+pub(super) use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -8,10 +9,6 @@ use crate::{
 
 use super::apply::*;
 use super::types::*;
-
-pub(super) fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 /// The row every write tool writes. Kept in one place so a new tool cannot
 /// forget the expiry, the owner or the route.

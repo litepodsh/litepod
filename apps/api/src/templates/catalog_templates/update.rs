@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, TextDiff};
 use utoipa::ToSchema;
@@ -462,7 +461,7 @@ pub async fn apply(
         &latest.template.id,
         latest.icon_url.as_deref(),
         primary,
-        Utc::now().timestamp_millis(),
+        crate::utils::now_ms(),
     )
     .await
     .map_err(AppError::DatabaseError)?;

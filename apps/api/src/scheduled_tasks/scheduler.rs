@@ -36,7 +36,7 @@ pub fn spawn(state: SharedState) {
 
 async fn tick(state: &SharedState) -> Result<(), crate::dtos::response::AppError> {
     use sqlx::Row;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT id, organization_id, cron_expression FROM scheduled_tasks WHERE enabled = 1 AND next_run_at <= ?1")
         .bind(now)

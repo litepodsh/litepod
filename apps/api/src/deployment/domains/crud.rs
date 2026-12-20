@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use chrono::Utc;
+pub(super) use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -14,10 +14,6 @@ use super::caddy_sync::*;
 use super::validate::*;
 
 static DOMAIN_WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-pub(super) fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// Validates a requested domain pin: when set, it must be one of the
 /// application's target servers (its single server, or a member of its group).

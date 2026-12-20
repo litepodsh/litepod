@@ -686,7 +686,7 @@ fn to_samples(
                 )
             });
             Sample {
-                ts_ms: metric.observed_at.timestamp_millis(),
+                ts_ms: metric.observed_at.as_millisecond(),
                 organization_id: owner
                     .map(|owner| owner.organization_id.clone())
                     .or_else(|| server_organization_id.map(str::to_owned)),
@@ -801,7 +801,7 @@ async fn sample_host(server: &repository::ServerRecord) -> Result<HostSample, Ap
     latest::store_host(
         &server.id,
         latest::HostSnapshot {
-            observed_at: chrono::Utc::now(),
+            observed_at: jiff::Timestamp::now(),
             mem_used_bytes: memory.map(|(used, _)| used),
             mem_total_bytes: memory.map(|(_, total)| total),
             swap_used_bytes: swap.map(|(used, _)| used),
@@ -810,7 +810,7 @@ async fn sample_host(server: &repository::ServerRecord) -> Result<HostSample, Ap
         },
     );
     Ok(HostSample {
-        ts_ms: chrono::Utc::now().timestamp_millis(),
+        ts_ms: crate::utils::now_ms(),
         organization_id: server.organization_id.clone(),
         server_id: server.id.clone(),
         disk_used_bytes: disk.map(|(used, _)| used),
@@ -873,7 +873,7 @@ async fn retention_tick(state: SharedState) -> Result<(), AppError> {
     .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
     .collect::<Result<Vec<(String, i64)>, sqlx::Error>>()?;
     let default_days = default_retention_days();
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     let deleted =
         with_db(move |conn| apply_retention(conn, &overrides, default_days, now_ms)).await?;
     if deleted > 0 {
@@ -1005,7 +1005,7 @@ pub async fn application_history_handler(
 ) -> Result<impl IntoResponse, AppError> {
     let application_id = app.application_id;
     let window = query.window()?;
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     Ok(ok(with_db(move |conn| {
         history(conn, Scope::Application(&application_id), window, now_ms)
     })
@@ -1023,7 +1023,7 @@ pub async fn server_history_handler(
         .await?
         .ok_or(AppError::ResourceNotFound)?;
     let window = query.window()?;
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     Ok(ok(with_db(move |conn| {
         history(conn, Scope::Server(&server_id), window, now_ms)
     })
@@ -1103,7 +1103,6 @@ pub async fn update_retention_handler(
 mod tests {
     use super::*;
     use crate::podman::podman_metrics::ContainerMetric;
-    use chrono::{TimeZone, Utc};
 
     const NOW: i64 = 1_790_000_000_000;
     const MINUTE: i64 = 60_000;
@@ -1432,7 +1431,7 @@ mod tests {
 
     #[test]
     fn samples_map_running_containers_to_their_application() {
-        let at = Utc.timestamp_millis_opt(NOW).unwrap();
+        let at = jiff::Timestamp::from_millisecond(NOW).unwrap();
         let metric = |name: &str, state: ContainerMetricState| ContainerMetric {
             id: name.into(),
             name: name.into(),

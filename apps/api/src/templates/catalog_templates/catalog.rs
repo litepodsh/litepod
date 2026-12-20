@@ -5,7 +5,6 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::Utc;
 use rand::RngExt;
 use serde::Deserialize;
 use url::Url;
@@ -520,7 +519,7 @@ pub async fn create_application(
             &decoded.template.id,
             decoded.icon_url.as_deref(),
             primary_port,
-            Utc::now().timestamp_millis(),
+            crate::utils::now_ms(),
         )
         .await
         .map_err(AppError::DatabaseError)?;
