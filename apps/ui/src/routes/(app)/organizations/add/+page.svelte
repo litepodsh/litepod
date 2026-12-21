@@ -4,7 +4,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { createOrganization } from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { ORGANIZATION_ICON_MAP } from '#lib/utils/organization-icons.js';
 	import OrganizationIcon from '#lib/components/organization-icon.svelte';
 	import ColorPicker from '#lib/components/color-picker.svelte';
@@ -52,7 +52,7 @@
 			// Full-load nav so the header's org switcher refetches its organization list.
 			window.location.assign('/home');
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.add.create_failed'));
+			toastError(err, t('organizations.add.create_failed'));
 			loading = false;
 		}
 	}

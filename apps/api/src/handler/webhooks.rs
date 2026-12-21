@@ -201,14 +201,11 @@ async fn trigger_push_deploys(
     .bind(branch)
     .bind(repo_full_name)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     let mut application_ids = Vec::new();
     for row in &rows {
-        let watch_paths: Option<String> = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let watch_paths: Option<String> = row.try_get(1)?;
         let watch_paths = watch_paths
             .as_deref()
             .map(str::trim)
@@ -226,10 +223,7 @@ async fn trigger_push_deploys(
         if !eligible {
             continue;
         }
-        application_ids.push(
-            row.try_get::<String, _>(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        );
+        application_ids.push(row.try_get::<String, _>(0)?);
     }
 
     let mut triggered = 0usize;

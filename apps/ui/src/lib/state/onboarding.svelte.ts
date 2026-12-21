@@ -1,3 +1,4 @@
+import { getErrorMessage } from '#lib/utils/error-message.js';
 import {
 	applyOnboardingAction,
 	getOnboarding,
@@ -40,8 +41,7 @@ export async function loadOnboarding(organizationId: string | null, retain = fal
 		onboardingState.summary = summary;
 	} catch (error) {
 		if (version !== requestVersion) return;
-		onboardingState.error =
-			error instanceof Error ? error.message : 'Could not load getting started.';
+		onboardingState.error = getErrorMessage(error, 'Could not load getting started.');
 		onboardingState.stale = !!onboardingState.summary;
 	} finally {
 		if (version === requestVersion) onboardingState.loading = false;
@@ -56,8 +56,7 @@ export async function runOnboardingAction(action: OnboardingAction) {
 		onboardingState.summary = await applyOnboardingAction(organizationId, action);
 		onboardingState.stale = false;
 	} catch (error) {
-		onboardingState.error =
-			error instanceof Error ? error.message : 'Could not save this preference.';
+		onboardingState.error = getErrorMessage(error, 'Could not save this preference.');
 		throw error;
 	}
 }

@@ -29,8 +29,7 @@ async fn local_railpack_caches(
          FROM applications a WHERE a.server_id = 'local' OR a.build_server_id = 'local'",
     )
     .fetch_all(&state.db)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(rows
         .into_iter()
         .map(|(id, busy)| (cache_name(&id), busy))

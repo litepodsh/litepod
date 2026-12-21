@@ -91,7 +91,7 @@
 	import { relativeTime } from '#lib/utils/relative-time.js';
 	import { serverGroups } from '#lib/utils/server-visibility.js';
 	import { renderTerminalText } from '#lib/utils/terminal-text.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import RunnerCards, { RUNNER_ICON } from './runner-cards.svelte';
@@ -164,7 +164,7 @@
 			})
 			.catch((error) => {
 				contextLoaded = null;
-				toast.error(error instanceof Error ? error.message : t('organizations.tasks.load_failed'));
+				toastError(error, t('organizations.tasks.load_failed'));
 			});
 		return contextLoaded;
 	}
@@ -242,7 +242,7 @@
 			);
 			applicationOptionsLoaded = true;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('organizations.tasks.load_failed'));
+			toastError(error, t('organizations.tasks.load_failed'));
 		} finally {
 			applicationOptionsLoading = false;
 		}
@@ -332,7 +332,7 @@
 			onSaved?.(task, !editing);
 			open = false;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('organizations.tasks.save_failed'));
+			toastError(error, t('organizations.tasks.save_failed'));
 		} finally {
 			saving = false;
 		}
@@ -384,7 +384,7 @@
 		} catch (error) {
 			if (!controller.signal.aborted) {
 				testRun = null;
-				toast.error(error instanceof Error ? error.message : t('organizations.tasks.test_failed'));
+				toastError(error, t('organizations.tasks.test_failed'));
 			}
 		} finally {
 			if (testController === controller) {

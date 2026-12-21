@@ -27,33 +27,15 @@ const COLUMNS: &str = "id, started_at, finished_at, status, size_bytes, s3_key, 
 fn row_to_record(row: &sqlx::sqlite::SqliteRow) -> Result<BackupRecordDto, AppError> {
     use sqlx::Row;
     Ok(BackupRecordDto {
-        id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        started_at: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        finished_at: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        status: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        size_bytes: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        s3_key: row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        error_message: row
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        triggered_by: row
-            .try_get(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        created_by: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        id: row.try_get(0)?,
+        started_at: row.try_get(1)?,
+        finished_at: row.try_get(2)?,
+        status: row.try_get(3)?,
+        size_bytes: row.try_get(4)?,
+        s3_key: row.try_get(5)?,
+        error_message: row.try_get(6)?,
+        triggered_by: row.try_get(7)?,
+        created_by: row.try_get(8)?,
     })
 }
 
@@ -63,8 +45,7 @@ pub async fn list(state: &SharedState) -> Result<Vec<BackupRecordDto>, AppError>
         "SELECT {COLUMNS} FROM backup_history ORDER BY started_at DESC"
     )))
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(row_to_record).collect()
 }
 
@@ -75,8 +56,7 @@ pub async fn get(state: &SharedState, id: &str) -> Result<Option<BackupRecordDto
     )))
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     else {
         return Ok(None);
     };
@@ -99,8 +79,7 @@ async fn insert_running(
     .bind(triggered_by)
     .bind(created_by)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -123,8 +102,7 @@ async fn finish(
     .bind(error_message)
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -141,8 +119,7 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
     .bind(MESSAGE)
     .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -288,10 +265,7 @@ pub(crate) async fn dump_db_to_sql(state: &SharedState) -> Result<Vec<u8>, AppEr
     use std::io::Write;
 
     let pool = crate::git::repositories::db::get_conn(state).await;
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let mut tx = pool.begin().await?;
     let mut out = Vec::new();
     out.extend_from_slice(b"PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
 
@@ -303,19 +277,12 @@ pub(crate) async fn dump_db_to_sql(state: &SharedState) -> Result<Vec<u8>, AppEr
             WHEN 'trigger' THEN 3 WHEN 'view' THEN 4 ELSE 5 END, name",
     )
     .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     for row in &rows {
-        let obj_type: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let name: String = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let sql: String = row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let obj_type: String = row.try_get(0)?;
+        let name: String = row.try_get(1)?;
+        let sql: String = row.try_get(2)?;
 
         writeln!(out, "{};", sql)
             .map_err(|e| AppError::InternalError(format!("dump write: {e}")))?;
@@ -327,9 +294,7 @@ pub(crate) async fn dump_db_to_sql(state: &SharedState) -> Result<Vec<u8>, AppEr
 
     out.extend_from_slice(b"COMMIT;\n");
     // Read-only: rolling back just releases the snapshot.
-    tx.rollback()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    tx.rollback().await?;
     Ok(out)
 }
 
@@ -344,35 +309,26 @@ async fn dump_table_data(
     let escaped = name.replace('"', "\"\"");
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT * FROM \"{escaped}\"")))
         .fetch_all(&mut *conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     for row in &rows {
         let count = row.columns().len();
         let mut values = Vec::with_capacity(count);
         for i in 0..count {
-            let raw = row
-                .try_get_raw(i)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            let raw = row.try_get_raw(i)?;
             values.push(if raw.is_null() {
                 "NULL".to_string()
             } else {
                 match raw.type_info().name() {
                     "INTEGER" | "BOOLEAN" => {
-                        let value: i64 = row
-                            .try_get(i)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                        let value: i64 = row.try_get(i)?;
                         value.to_string()
                     }
                     "REAL" | "FLOAT" | "DOUBLE" => {
-                        let value: f64 = row
-                            .try_get(i)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                        let value: f64 = row.try_get(i)?;
                         format!("{value}")
                     }
                     "BLOB" => {
-                        let value: Vec<u8> = row
-                            .try_get(i)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                        let value: Vec<u8> = row.try_get(i)?;
                         format_sql_blob(&value)
                     }
                     // TEXT, and anything else SQLite's dynamic typing hands
@@ -380,9 +336,7 @@ async fn dump_table_data(
                     // a guarantee) — decode as text, matching turso's own
                     // fallback behavior for unrecognized value kinds.
                     _ => {
-                        let value: String = row
-                            .try_get(i)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                        let value: String = row.try_get(i)?;
                         format!("'{}'", value.replace('\'', "''"))
                     }
                 }

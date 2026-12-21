@@ -9,6 +9,7 @@ use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
+use super::oauth::{StateEntry, put_state, take_state};
 use crate::{
     dtos::{git_provider::GitRepositoryDto, response::AppError},
     state::state::SharedState,
@@ -19,7 +20,6 @@ use crate::{
 const TOKEN_SKEW_MS: i64 = 300_000;
 /// GitHub rejects app JWTs with a lifetime over 10 minutes.
 const JWT_TTL_SECONDS: i64 = 540;
-const NONCE_TTL_MS: i64 = 600_000;
 
 const APP_COLUMNS: &str =
     "app_id, slug, owner_login, owner_type, html_url, api_base, web_base, installation_id, status";
@@ -38,16 +38,6 @@ pub struct GithubApp {
     pub status: String,
 }
 
-/// CSRF nonce payload parked in `AppState::oauth_states` between our redirect and GitHub's.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct StateEntry {
-    organization_id: String,
-    user_id: String,
-    provider_id: String,
-    purpose: String,
-    created_at: i64,
-}
-
 fn client() -> Result<reqwest::Client, AppError> {
     reqwest::Client::builder()
         .user_agent("litepod")
@@ -56,50 +46,6 @@ fn client() -> Result<reqwest::Client, AppError> {
         .read_timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| AppError::InternalError(format!("HTTP client build failed: {e}")))
-}
-
-/// Random 32-byte base64url nonce. Single use, consumed by the matching callback.
-fn nonce() -> String {
-    use rand::Rng;
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    URL_SAFE_NO_PAD.encode(bytes)
-}
-
-fn put_state(state: &SharedState, entry: &StateEntry) -> Result<String, AppError> {
-    let token = nonce();
-    let encoded =
-        serde_json::to_string(entry).map_err(|e| AppError::InternalError(e.to_string()))?;
-    let mut guard = state
-        .oauth_states
-        .lock()
-        .map_err(|_| AppError::InternalError("State lock poisoned".into()))?;
-    // Prune on write so abandoned flows cannot accumulate.
-    let cutoff = now_ms() - NONCE_TTL_MS;
-    guard.retain(|_, value| {
-        serde_json::from_str::<StateEntry>(value).is_ok_and(|entry| entry.created_at >= cutoff)
-    });
-    guard.insert(token.clone(), encoded);
-    Ok(token)
-}
-
-fn take_state(state: &SharedState, token: &str, purpose: &str) -> Result<StateEntry, AppError> {
-    let mut guard = state
-        .oauth_states
-        .lock()
-        .map_err(|_| AppError::InternalError("State lock poisoned".into()))?;
-    let raw = guard.remove(token).ok_or_else(|| {
-        AppError::ValidationError("This link has expired or was already used — start again".into())
-    })?;
-    let entry: StateEntry =
-        serde_json::from_str(&raw).map_err(|e| AppError::InternalError(e.to_string()))?;
-    if entry.purpose != purpose || entry.created_at < now_ms() - NONCE_TTL_MS {
-        return Err(AppError::ValidationError(
-            "This link has expired or was already used — start again".into(),
-        ));
-    }
-    Ok(entry)
 }
 
 /// GitHub has to reach this host, so loopback only makes sense while developing. The URL comes
@@ -133,29 +79,20 @@ pub async fn get(
     .bind(provider_id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ProviderNotFound)?;
-    let read = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let read =
+        |index: usize| -> Result<String, AppError> { row.try_get(index).map_err(AppError::from) };
     Ok(GithubApp {
         git_provider_id: provider_id.to_string(),
-        app_id: row
-            .try_get::<Option<i64>, _>(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        slug: row
-            .try_get::<Option<String>, _>(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        app_id: row.try_get::<Option<i64>, _>(0)?,
+        slug: row.try_get::<Option<String>, _>(1)?,
         owner_login: read(2)?,
         owner_type: read(3)?,
         html_url: read(4)?,
         api_base: read(5)?,
         web_base: read(6)?,
-        installation_id: row
-            .try_get::<Option<i64>, _>(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        installation_id: row.try_get::<Option<i64>, _>(7)?,
         status: read(8)?,
     })
 }
@@ -223,16 +160,15 @@ pub async fn begin_manifest(
     .bind(if organization.is_some() { "organization" } else { "user" })
     .bind(timestamp)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     let token = put_state(
         state,
-        &StateEntry {
+        StateEntry {
             organization_id: organization_id.into(),
-            user_id: user_id.into(),
+            _user_id: user_id.into(),
             provider_id: provider_id.clone(),
-            purpose: "manifest".into(),
+            purpose: "manifest",
             created_at: timestamp,
         },
     )?;
@@ -332,15 +268,13 @@ pub async fn complete_manifest(
     .bind(now_ms())
     .bind(entry.provider_id.clone())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     sqlx::query("UPDATE git_providers SET username = ?1, updated_at = ?2 WHERE id = ?3")
         .bind(slug)
         .bind(now_ms())
         .bind(entry.provider_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     Ok(entry.provider_id)
 }
@@ -359,11 +293,11 @@ pub async fn install_url(
         .ok_or_else(|| AppError::ValidationError("Finish creating the GitHub App first".into()))?;
     let token = put_state(
         state,
-        &StateEntry {
+        StateEntry {
             organization_id: organization_id.into(),
-            user_id: user_id.into(),
+            _user_id: user_id.into(),
             provider_id: provider_id.into(),
-            purpose: "install".into(),
+            purpose: "install",
             created_at: now_ms(),
         },
     )?;
@@ -387,8 +321,7 @@ pub async fn complete_install(
     .bind(now_ms())
     .bind(entry.provider_id.clone())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(entry.provider_id)
 }
 
@@ -400,7 +333,7 @@ fn app_jwt(app_id: i64, pem: &str) -> Result<String, AppError> {
         exp: i64,
         iss: String,
     }
-    let now = jiff::Timestamp::now().as_second();
+    let now = crate::utils::now_secs();
     let key = jsonwebtoken::EncodingKey::from_rsa_pem(pem.as_bytes())
         .map_err(|e| AppError::InternalError(format!("Invalid GitHub App private key: {e}")))?;
     jsonwebtoken::encode(
@@ -427,17 +360,15 @@ pub async fn installation_token(
     )
     .bind(provider_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ProviderNotFound)?;
-    let db = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
-    let app_id: Option<i64> = row.try_get(0).map_err(db)?;
-    let installation_id: Option<i64> = row.try_get(1).map_err(db)?;
-    let private_key_encrypted: String = row.try_get(2).map_err(db)?;
-    let cached: Option<String> = row.try_get(3).map_err(db)?;
-    let expires_at: Option<i64> = row.try_get(4).map_err(db)?;
-    let api_base: String = row.try_get(5).map_err(db)?;
-    let status: String = row.try_get(6).map_err(db)?;
+    let app_id: Option<i64> = row.try_get(0)?;
+    let installation_id: Option<i64> = row.try_get(1)?;
+    let private_key_encrypted: String = row.try_get(2)?;
+    let cached: Option<String> = row.try_get(3)?;
+    let expires_at: Option<i64> = row.try_get(4)?;
+    let api_base: String = row.try_get(5)?;
+    let status: String = row.try_get(6)?;
 
     if status != "ready" {
         return Err(AppError::ValidationError(
@@ -514,8 +445,7 @@ pub async fn installation_token(
     .bind(now_ms())
     .bind(provider_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(token)
 }
 
@@ -576,12 +506,9 @@ pub async fn webhook_secret(state: &SharedState, provider_id: &str) -> Result<St
         sqlx::query("SELECT webhook_secret_encrypted FROM github_apps WHERE git_provider_id = ?1")
             .bind(provider_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
             .ok_or(AppError::WebhookVerificationFailed)?;
-    let encrypted: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let encrypted: String = row.try_get(0)?;
     if encrypted.is_empty() {
         return Err(AppError::WebhookVerificationFailed);
     }

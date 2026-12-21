@@ -20,7 +20,7 @@
 	import { endSupportView } from '#lib/clients/admin-users-client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import type { SystemVersion } from '#lib/clients/system-client.js';
 	import { restoreAssistant } from '#lib/state/assistant.svelte.js';
 	import { resolveSelectedOrganization } from '#lib/utils/selected-organization.js';
@@ -91,7 +91,7 @@
 			await endSupportView();
 			window.location.replace(`/admin/users/${encodeURIComponent(userId)}`);
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('operations.users.support_failed'));
+			toastError(error, t('operations.users.support_failed'));
 			endingSupport = false;
 		}
 	}

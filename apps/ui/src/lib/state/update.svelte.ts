@@ -1,3 +1,4 @@
+import { getErrorMessage } from '#lib/utils/error-message.js';
 import {
 	applyUpdate,
 	getSystemVersion,
@@ -125,9 +126,7 @@ function createUpdateStore() {
 		try {
 			info = await resolveTarget();
 		} catch (error) {
-			stopWithMessage(
-				error instanceof Error ? error.message : t('common.update.state_read_failed'),
-			);
+			stopWithMessage(getErrorMessage(error, t('common.update.state_read_failed')));
 			return;
 		}
 
@@ -169,7 +168,7 @@ function createUpdateStore() {
 			}
 		} catch (error) {
 			notifySystemUpdateChanged();
-			stopWithMessage(error instanceof Error ? error.message : t('common.update.install_failed'));
+			stopWithMessage(getErrorMessage(error, t('common.update.install_failed')));
 		}
 	}
 

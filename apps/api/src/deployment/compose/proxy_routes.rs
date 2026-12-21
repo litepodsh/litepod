@@ -7,18 +7,10 @@ use sqlx::Row;
 
 fn row(row: &sqlx::sqlite::SqliteRow) -> Result<ComposeProxyRouteDto, AppError> {
     Ok(ComposeProxyRouteDto {
-        domain_id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        application_id: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        service: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        container_port: row
-            .try_get::<i64, _>(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))? as u16,
+        domain_id: row.try_get(0)?,
+        application_id: row.try_get(1)?,
+        service: row.try_get(2)?,
+        container_port: row.try_get::<i64, _>(3)? as u16,
     })
 }
 pub async fn list(
@@ -26,7 +18,7 @@ pub async fn list(
     application_id: &str,
 ) -> Result<Vec<ComposeProxyRouteDto>, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let rows = sqlx::query("SELECT domain_id, application_id, service, container_port FROM application_compose_proxy_routes WHERE application_id = ?1 ORDER BY domain_id").bind(application_id).fetch_all(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let rows = sqlx::query("SELECT domain_id, application_id, service, container_port FROM application_compose_proxy_routes WHERE application_id = ?1 ORDER BY domain_id").bind(application_id).fetch_all(&conn).await?;
     let mut out = Vec::new();
     for item in &rows {
         out.push(row(item)?);
@@ -52,8 +44,7 @@ pub async fn upsert(
                 .bind(domain_id)
                 .bind(application_id)
                 .fetch_optional(&conn)
-                .await
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                .await?;
         row.is_some()
     };
     if !domain_exists {
@@ -69,10 +60,10 @@ pub async fn upsert(
             .bind(now)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
-    let fetched = sqlx::query("SELECT domain_id, application_id, service, container_port FROM application_compose_proxy_routes WHERE domain_id = ?1").bind(domain_id).fetch_optional(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let fetched = sqlx::query("SELECT domain_id, application_id, service, container_port FROM application_compose_proxy_routes WHERE domain_id = ?1").bind(domain_id).fetch_optional(&conn).await?;
     row(&fetched.ok_or(AppError::ResourceNotFound)?)
 }
 /// Stores a route and applies what can be applied without downtime.
@@ -151,7 +142,6 @@ pub async fn delete_by_domain(
     .bind(application_id)
     .bind(domain_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDate } from '#lib/utils/date-time.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import TotpInput from '#lib/components/custom/totp-input.svelte';
 	import SettingsSection from '#lib/components/projects/settings-section.svelte';
@@ -115,10 +116,6 @@
 	}
 
 	/** SQLite stores UTC without a zone marker. */
-	function formatDate(value: string) {
-		return new Date(value.replace(' ', 'T') + 'Z').toLocaleDateString();
-	}
-
 	async function refreshProfile() {
 		try {
 			profile = await getAccount();

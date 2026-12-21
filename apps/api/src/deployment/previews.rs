@@ -48,10 +48,6 @@ const OWN_COLUMNS: &[&str] = &[
     "updated_at",
 ];
 
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 /// A pull request event, already normalized across providers.
 #[derive(Debug)]
 pub struct PullRequestEvent {
@@ -83,14 +79,13 @@ pub(super) async fn settings(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(match row {
         Some(row) => Settings {
-            enabled: row.try_get::<i64, _>(0).map_err(db)? != 0,
-            max_previews: row.try_get(1).map_err(db)?,
-            auth_username: row.try_get(2).map_err(db)?,
-            auth_password_hash: row.try_get(3).map_err(db)?,
+            enabled: row.try_get::<i64, _>(0)? != 0,
+            max_previews: row.try_get(1)?,
+            auth_username: row.try_get(2)?,
+            auth_password_hash: row.try_get(3)?,
         },
         None => Settings {
             enabled: false,
@@ -131,8 +126,7 @@ pub async fn on_pull_request(
     .bind(event.open)
     .bind(event.number)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let matched = parents.len();
     for parent in parents {
         let state = state.clone();
@@ -164,7 +158,7 @@ async fn find(
     .bind(number)
     .fetch_optional(&conn)
     .await
-    .map_err(db)
+    .map_err(AppError::from)
 }
 
 async fn upsert(
@@ -186,8 +180,7 @@ async fn upsert(
             .bind(&id)
             .bind(branch)
             .execute(&crate::git::repositories::db::get_conn(state).await)
-            .await
-            .map_err(db)?;
+            .await?;
             id
         }
         None => {
@@ -197,8 +190,7 @@ async fn upsert(
                 )
                 .bind(parent_id)
                 .fetch_one(&conn)
-                .await
-                .map_err(db)?;
+                .await?;
             if count >= settings.max_previews {
                 tracing::info!(%parent_id, number, count, "previews: limit reached, not creating");
                 return Ok(());
@@ -229,14 +221,12 @@ async fn create(
     let parent_name: String = sqlx::query_scalar("SELECT name FROM applications WHERE id = ?1")
         .bind(parent_id)
         .fetch_one(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     // Read from the schema so a column added later is copied without touching this.
     let columns: Vec<String> =
         sqlx::query_scalar("SELECT name FROM pragma_table_info('applications')")
             .fetch_all(&conn)
-            .await
-            .map_err(db)?;
+            .await?;
     let copied = columns
         .iter()
         .filter(|column| !OWN_COLUMNS.contains(&column.as_str()))
@@ -259,8 +249,7 @@ async fn create(
         .bind(number)
         .bind(now_ms())
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let addressed = async {
         super::ensure_deployment(state, &id).await?;
         add_domain(state, parent_id, &id, number).await
@@ -358,8 +347,7 @@ async fn teardown(state: &SharedState, preview_id: &str) -> Result<(), AppError>
     )
     .bind(preview_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?
+    .await?
     .flatten();
     let Some(number) = number else { return Ok(()) };
     super::queue::cancel_for_preview(state, preview_id).await?;
@@ -368,8 +356,7 @@ async fn teardown(state: &SharedState, preview_id: &str) -> Result<(), AppError>
     sqlx::query("DELETE FROM applications WHERE id = ?1 AND preview_of IS NOT NULL")
         .bind(preview_id)
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     Ok(())
 }
 
@@ -381,8 +368,7 @@ pub async fn teardown_all(state: &SharedState, parent_id: &str) -> Result<(), Ap
     )
     .bind(parent_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     for id in ids {
         teardown(state, &id).await?;
     }
@@ -442,7 +428,7 @@ pub(crate) async fn parent(
         .bind(application_id)
         .fetch_optional(&conn)
         .await
-        .map_err(db)
+        .map_err(AppError::from)
         .map(Option::flatten)
 }
 
@@ -483,8 +469,7 @@ async fn masked_variables(
     .bind(application_id)
     .bind(scope)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(names
         .iter()
         .map(|name| format!("{name}={}", super::MASK))
@@ -503,7 +488,7 @@ async fn save_variables(
     let parsed = super::parse_environment_content(content)?;
     let key = security::get_encryption_key();
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let mut tx = conn.begin().await.map_err(db)?;
+    let mut tx = conn.begin().await?;
     let kept: Vec<&str> = parsed.iter().map(|(name, _)| name.as_str()).collect();
     let existing: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM application_preview_variables WHERE application_id = ?1 AND scope = ?2",
@@ -511,8 +496,7 @@ async fn save_variables(
     .bind(application_id)
     .bind(scope)
     .fetch_all(&mut *tx)
-    .await
-    .map_err(db)?;
+    .await?;
     for name in existing
         .iter()
         .filter(|name| !kept.contains(&name.as_str()))
@@ -522,8 +506,7 @@ async fn save_variables(
             .bind(scope)
             .bind(name)
             .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+            .await?;
     }
     for (name, value) in &parsed {
         if value == super::MASK && existing.contains(name) {
@@ -540,10 +523,9 @@ async fn save_variables(
         .bind(encrypted)
         .bind(now_ms())
         .execute(&mut *tx)
-        .await
-        .map_err(db)?;
+        .await?;
     }
-    tx.commit().await.map_err(db)
+    tx.commit().await.map_err(AppError::from)
 }
 
 pub async fn get(
@@ -559,11 +541,10 @@ pub async fn get(
     )
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let mut previews = Vec::new();
     for row in &rows {
-        let id: String = row.try_get(0).map_err(db)?;
+        let id: String = row.try_get(0)?;
         let domain = super::domains::list(state, &id)
             .await?
             .into_iter()
@@ -571,13 +552,10 @@ pub async fn get(
         previews.push(PreviewDto {
             url: domain.map(|domain| domain.url),
             id,
-            number: row.try_get(1).map_err(db)?,
-            branch: row
-                .try_get::<Option<String>, _>(2)
-                .map_err(db)?
-                .unwrap_or_default(),
-            created_at: row.try_get(3).map_err(db)?,
-            status: row.try_get(4).map_err(db)?,
+            number: row.try_get(1)?,
+            branch: row.try_get::<Option<String>, _>(2)?.unwrap_or_default(),
+            created_at: row.try_get(3)?,
+            status: row.try_get(4)?,
         });
     }
     Ok(PreviewSettingsDto {
@@ -601,8 +579,7 @@ pub async fn save(
         sqlx::query_as("SELECT deploy_type, preview_of FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(db)?
+            .await?
             .ok_or(AppError::ApplicationNotFound)?;
     if deploy_type != "git" || preview_of.is_some() {
         return Err(AppError::ValidationError(
@@ -654,8 +631,7 @@ pub async fn save(
     .bind(&hash)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     save_variables(state, application_id, "runtime", &request.runtime_variables).await?;
     save_variables(state, application_id, "build", &request.build_variables).await?;
     if request.enabled {
@@ -665,8 +641,7 @@ pub async fn save(
         )
         .bind(application_id)
         .fetch_all(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
         for domain in domains {
             super::reconcile_domain_route(state, &domain).await?;
         }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import MemoryStickIcon from '@lucide/svelte/icons/memory-stick';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -45,7 +46,7 @@
 				showManual = true;
 			}
 		} catch (caught) {
-			failure = caught instanceof Error ? caught.message : t('servers.swap.failed');
+			failure = getErrorMessage(caught, t('servers.swap.failed'));
 		} finally {
 			creating = false;
 		}

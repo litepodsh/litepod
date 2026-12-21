@@ -8,7 +8,7 @@
 		type ResourceNetworkLinkDto,
 	} from '#lib/clients/project-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import DatabaseNetworkSwitches from './database-network-switches.svelte';
 
 	let { organizationId, projectId, environmentId, applicationId, name, href, onClose, onChange }: {
@@ -48,7 +48,7 @@
 			onChange();
 			toast.success(t('projects.environment.network_saved'));
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.environment.network_save_failed'));
+			toastError(error, t('projects.environment.network_save_failed'));
 		}
 	}
 </script>

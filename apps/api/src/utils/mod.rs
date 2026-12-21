@@ -3,6 +3,10 @@ pub mod http;
 pub mod security;
 pub mod totp;
 
+pub(crate) fn now_secs() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
 pub(crate) fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }

@@ -352,8 +352,7 @@ async fn store_message(
     .bind(tool_arguments)
     .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(|error| crate::dtos::response::AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -367,8 +366,7 @@ async fn touch_conversation(
         .bind(crate::utils::now_ms())
         .bind(conversation_id)
         .execute(&conn)
-        .await
-        .map_err(|error| crate::dtos::response::AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 

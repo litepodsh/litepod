@@ -1741,12 +1741,8 @@ pub(crate) async fn container_names(
         sqlx::query("SELECT container_name FROM application_deployments WHERE application_id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            .map(|row| {
-                row.try_get::<String, _>(0)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))
-            })
+            .await?
+            .map(|row| row.try_get::<String, _>(0).map_err(AppError::from))
             .transpose()?;
     Ok(name.into_iter().filter(|name| !name.is_empty()).collect())
 }
@@ -1773,16 +1769,8 @@ pub(crate) async fn log_targets(
         )
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        .map(|row| {
-            Ok::<_, AppError>((
-                row.try_get::<String, _>(0)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                row.try_get::<String, _>(1)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            ))
-        })
+        .await?
+        .map(|row| Ok::<_, AppError>((row.try_get::<String, _>(0)?, row.try_get::<String, _>(1)?)))
         .transpose()?;
         let mut resolved = Vec::new();
         if let Some((container_name, recorded_status)) = target {

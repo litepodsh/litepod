@@ -76,11 +76,7 @@ async fn load_resources(
         .fetch_optional(&conn)
         .await?
     };
-    let project_id: Option<String> = project
-        .as_ref()
-        .map(|row| row.try_get(0))
-        .transpose()
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let project_id: Option<String> = project.as_ref().map(|row| row.try_get(0)).transpose()?;
 
     let application = if let Some(application_id) = &preferences.guided_application_id {
         sqlx::query(

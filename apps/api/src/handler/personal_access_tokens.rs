@@ -74,9 +74,7 @@ pub async fn list_tokens_handler(
     Extension(auth_user): Extension<AuthUser>,
 ) -> Result<impl IntoResponse, AppError> {
     require_session_auth(&auth_user)?;
-    let rows = tokens::list_for_user(&state, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let rows = tokens::list_for_user(&state, &auth_user.user_id).await?;
     Ok(ok(rows.into_iter().map(to_dto).collect::<Vec<_>>()))
 }
 
@@ -133,8 +131,7 @@ pub async fn create_token_handler(
         expires_at.as_deref(),
         None,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
 
     tracing::info!(user_id = %auth_user.user_id, token_id = %id, name, "personal_access_token.created");
     let _ = crate::security::security_events::record(
@@ -172,9 +169,7 @@ pub async fn revoke_token_handler(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     require_session_auth(&auth_user)?;
-    let affected = tokens::revoke_for_user(&state, &id, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let affected = tokens::revoke_for_user(&state, &id, &auth_user.user_id).await?;
     if affected == 0 {
         return Err(AppError::ResourceNotFound);
     }
@@ -201,9 +196,7 @@ pub async fn revoke_all_tokens_handler(
     Extension(auth_user): Extension<AuthUser>,
 ) -> Result<impl IntoResponse, AppError> {
     require_session_auth(&auth_user)?;
-    let affected = tokens::revoke_all_for_user(&state, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let affected = tokens::revoke_all_for_user(&state, &auth_user.user_id).await?;
     tracing::info!(user_id = %auth_user.user_id, count = affected, "personal_access_token.revoked_all");
     let _ = crate::security::security_events::record(
         &state,

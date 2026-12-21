@@ -153,8 +153,7 @@ pub async fn confirm(
         .bind(hashed)
         .bind(record.user_id.as_str())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     // Everything, with no exception for the caller: a reset is the response to a
     // possible compromise, and the intruder's session is indistinguishable here.

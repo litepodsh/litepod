@@ -79,7 +79,7 @@ export async function listAuditLogs(
 }
 
 /** `from`/`to` are `YYYY-MM-DD HH:MM:SS` (SQLite's own `datetime()` format) — see
- *  `formatSqliteDate` in audit-logs-panel.svelte for how the UI builds them. */
+ *  `formatSqliteDate` in utils/date-time.ts for how the UI builds them. */
 export function exportAuditLogsUrl(
 	organizationId: string,
 	options: { from?: string; to?: string } = {},

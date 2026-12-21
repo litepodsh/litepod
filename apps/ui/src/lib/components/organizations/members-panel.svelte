@@ -16,7 +16,7 @@
 		updateMemberRole,
 		type OrganizationMemberDto,
 	} from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -55,7 +55,7 @@
 				}),
 			);
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.members.toggle_failed'));
+			toastError(err, t('organizations.members.toggle_failed'));
 		} finally {
 			togglingBusy = false;
 			toggling = null;
@@ -83,9 +83,7 @@
 		} catch (err) {
 			// Refused (e.g. last admin): put the select back.
 			select.value = String(member.role_id);
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.members.role_change_failed'),
-			);
+			toastError(err, t('organizations.members.role_change_failed'));
 		}
 	}
 
@@ -106,7 +104,7 @@
 			members = members.filter((x) => x.user_id !== member.user_id);
 			toast.success(t('organizations.members.removed', { name: member.name || member.email }));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.members.remove_failed'));
+			toastError(err, t('organizations.members.remove_failed'));
 		} finally {
 			removingId = null;
 			confirmMember = null;

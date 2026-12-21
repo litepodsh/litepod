@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import type { DomainInput } from '#lib/clients/project-client.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -208,7 +209,7 @@
 	} from '#lib/utils/application-tab-loaders.js';
 	import { environmentApplicationsHref, resolveEnvironment } from '#lib/utils/environment-route.js';
 	import { queueEventAction } from '#lib/utils/deployment-queue-events.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { invalidateOnboarding } from '#lib/state/onboarding.svelte.js';
 	import { allowed } from '#lib/state/permissions.svelte.js';
 	import { isRunning } from '#lib/utils/container-status.js';
@@ -585,7 +586,7 @@
 				applicationId,
 			);
 		} catch (caught) {
-			networkError = caught instanceof Error ? caught.message : 'Could not load network topology';
+			networkError = getErrorMessage(caught, 'Could not load network topology');
 			throw caught;
 		}
 	}
@@ -603,9 +604,7 @@
 				applicationId,
 			));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : 'Could not load the database resources',
-			);
+			toastError(caught, 'Could not load the database resources');
 		} finally {
 			resourceLinksLoading = false;
 		}
@@ -631,7 +630,7 @@
 					));
 			toast.success('Redeploy the application to apply the network change.');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not change the network link');
+			toastError(caught, 'Could not change the network link');
 		}
 	}
 
@@ -686,7 +685,7 @@
 			if (value === 'deployment') await deferredTabs.refresh(value);
 			else await deferredTabs.load(value);
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : `Could not load ${value}`);
+			toastError(caught, `Could not load ${value}`);
 		} finally {
 			refreshingTab = false;
 		}
@@ -709,7 +708,7 @@
 		try {
 			await deferredTabs.load('domains');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not load domains');
+			toastError(caught, 'Could not load domains');
 		}
 	}
 
@@ -983,7 +982,7 @@
 				});
 		} catch (caught) {
 			if (gen !== generation) return;
-			error = caught instanceof Error ? caught.message : 'Failed to load application';
+			error = getErrorMessage(caught, 'Failed to load application');
 		} finally {
 			if (gen === generation) {
 				loading = false;
@@ -1148,7 +1147,7 @@
 			else if (value === 'general') await refreshGeneral();
 			else if (value === 'advanced') await refreshAdvanced();
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : `Could not refresh ${value}`);
+			toastError(caught, `Could not refresh ${value}`);
 		} finally {
 			refreshingTab = false;
 		}
@@ -1210,9 +1209,7 @@
 		try {
 			await loadDeploymentRun(runId);
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.queue.output_load_failed'),
-			);
+			toastError(caught, t('organizations.queue.output_load_failed'));
 		}
 	}
 
@@ -1305,9 +1302,7 @@
 			startDeploymentEvents(job);
 			toast.success(t('projects.deployment_replicas.retry_queued'));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('projects.deployment_replicas.retry_failed'),
-			);
+			toastError(caught, t('projects.deployment_replicas.retry_failed'));
 		}
 	}
 
@@ -1432,9 +1427,7 @@
 				await Promise.all([refreshDeploymentRuns(), refreshDeployment(), refreshRuntimeStatus()]);
 			}
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : 'Could not reconnect to deployment output',
-			);
+			toastError(caught, 'Could not reconnect to deployment output');
 		}
 	}
 
@@ -1451,7 +1444,7 @@
 			);
 			toast.success('Artifact saved and ready to deploy');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Artifact upload failed');
+			toastError(caught, 'Artifact upload failed');
 		} finally {
 			busy = false;
 		}
@@ -1470,7 +1463,7 @@
 			);
 			toast.success('Source ZIP saved and ready to deploy');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Source upload failed');
+			toastError(caught, 'Source upload failed');
 		} finally {
 			busy = false;
 		}
@@ -1488,7 +1481,7 @@
 			);
 			toast.success('Artifact removed');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Artifact removal failed');
+			toastError(caught, 'Artifact removal failed');
 		} finally {
 			busy = false;
 		}
@@ -1560,7 +1553,7 @@
 			toast.success(`Added user ${user.username}`);
 			return user;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not add user');
+			toastError(caught, 'Could not add user');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1575,7 +1568,7 @@
 			basicAuth = await getBasicAuth(organizationId, projectId, environment.id, applicationId);
 			toast.success('User removed');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not remove user');
+			toastError(caught, 'Could not remove user');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1612,7 +1605,7 @@
 			invalidateOnboarding();
 			return saved;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not add domain');
+			toastError(caught, 'Could not add domain');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1652,7 +1645,7 @@
 			toast.success('Domain saved');
 			return saved;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not save domain');
+			toastError(caught, 'Could not save domain');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1667,7 +1660,7 @@
 			await refreshAndPromptIfStale(null);
 			toast.success('Domain deleted');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not delete domain');
+			toastError(caught, 'Could not delete domain');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1706,7 +1699,7 @@
 			await refreshDomains();
 			toast.success('Domain generated');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not generate domain');
+			toastError(caught, 'Could not generate domain');
 		} finally {
 			busy = false;
 		}
@@ -1737,7 +1730,7 @@
 			toast.success('Environment saved');
 			return saved;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not save environment');
+			toastError(caught, 'Could not save environment');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1776,7 +1769,7 @@
 			);
 			return variables.map((variable) => `${variable.name}=${variable.value}`).join('\n');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not reveal environment');
+			toastError(caught, 'Could not reveal environment');
 			throw caught;
 		}
 	}
@@ -1894,7 +1887,7 @@
 			await refreshDeployment();
 			toast.success('Source saved');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not save source');
+			toastError(caught, 'Could not save source');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1918,11 +1911,7 @@
 			await refreshDeployment();
 			toast.success(t('projects.application_advanced.runtime_saved'));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('projects.application_advanced.runtime_save_failed'),
-			);
+			toastError(caught, t('projects.application_advanced.runtime_save_failed'));
 			throw caught;
 		} finally {
 			busy = false;
@@ -1942,9 +1931,7 @@
 			);
 			toast.success(t('projects.health_check.saved'));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('projects.health_check.save_failed'),
-			);
+			toastError(caught, t('projects.health_check.save_failed'));
 			throw caught;
 		} finally {
 			busy = false;
@@ -1965,7 +1952,7 @@
 			// Replacing the entire source also resets unsaved edits in the form.
 			if (source) source.clean_build = saved.clean_build;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not update clean build');
+			toastError(caught, 'Could not update clean build');
 			throw caught;
 		} finally {
 			busy = false;
@@ -1989,7 +1976,7 @@
 			deployHook = await rotateDeployHook(organizationId, projectId, environment.id, applicationId);
 			if (rotated) toast.success('Deploy URL rotated — the old one no longer works');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not rotate the deploy URL');
+			toastError(caught, 'Could not rotate the deploy URL');
 		} finally {
 			busy = false;
 		}
@@ -1999,7 +1986,7 @@
 		try {
 			return await listGitRepositories(organizationId, providerId);
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not load repositories');
+			toastError(caught, 'Could not load repositories');
 			return [];
 		}
 	}
@@ -2008,7 +1995,7 @@
 		try {
 			return await listGitBranches(organizationId, providerId, repoUrl);
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not load branches');
+			toastError(caught, 'Could not load branches');
 			return [];
 		}
 	}
@@ -2017,7 +2004,7 @@
 		try {
 			return await listPublicGitBranches(organizationId, repoUrl);
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not load branches');
+			toastError(caught, 'Could not load branches');
 			return [];
 		}
 	}
@@ -2030,7 +2017,7 @@
 			await refreshRuntimeStatus();
 			toast.success('Application stopped');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not stop application');
+			toastError(caught, 'Could not stop application');
 		} finally {
 			busy = false;
 		}
@@ -2044,7 +2031,7 @@
 			await refreshRuntimeStatus();
 			toast.success('Application started');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not start application');
+			toastError(caught, 'Could not start application');
 		} finally {
 			busy = false;
 		}
@@ -2059,7 +2046,7 @@
 			await refreshRuntimeStatus();
 			toast.success('Application restarted');
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not restart application');
+			toastError(caught, 'Could not restart application');
 		} finally {
 			busy = false;
 		}
@@ -2078,9 +2065,7 @@
 			await refreshRuntimeStatus();
 			toast.success('Application runtime deleted');
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : 'Could not delete application runtime',
-			);
+			toastError(caught, 'Could not delete application runtime');
 		} finally {
 			busy = false;
 		}
@@ -2108,7 +2093,7 @@
 			toast.success('Compose file saved');
 			return saved;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Failed to save compose file');
+			toastError(caught, 'Failed to save compose file');
 			throw caught;
 		} finally {
 			busy = false;
@@ -2128,7 +2113,7 @@
 		} catch (caught) {
 			return {
 				valid: false,
-				errors: [{ message: caught instanceof Error ? caught.message : 'Validation failed' }],
+				errors: [{ message: getErrorMessage(caught, 'Validation failed') }],
 			};
 		}
 	}
@@ -2182,7 +2167,7 @@
 			toast.success('Compose services stopped');
 			await refreshRuntimeStatus();
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Stop failed');
+			toastError(caught, 'Stop failed');
 		} finally {
 			busy = false;
 		}
@@ -2196,7 +2181,7 @@
 			toast.success('Compose services started');
 			await refreshRuntimeStatus();
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Start failed');
+			toastError(caught, 'Start failed');
 		} finally {
 			busy = false;
 		}
@@ -2224,7 +2209,7 @@
 				applicationId,
 			);
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : 'Could not refresh volumes');
+			toastError(caught, 'Could not refresh volumes');
 		} finally {
 			busy = false;
 		}

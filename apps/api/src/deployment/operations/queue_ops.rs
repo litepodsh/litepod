@@ -17,17 +17,9 @@ pub async fn owner_ids(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    Ok((
-        row.try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-    ))
+    Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
 }
 
 /// Single entry point for every deploy trigger. Dispatches by the application's

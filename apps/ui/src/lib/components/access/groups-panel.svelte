@@ -18,7 +18,7 @@
 		type Group,
 	} from '#lib/clients/access-client.js';
 	import type { OrganizationMemberDto } from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -39,14 +39,14 @@
 		try {
 			groups = await listGroups(organizationId);
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.access.load_failed'));
+			toastError(err, t('organizations.access.load_failed'));
 		} finally {
 			loading = false;
 		}
 	});
 
 	function fail(err: unknown) {
-		toast.error(err instanceof Error ? err.message : t('organizations.access.save_failed'));
+		toastError(err, t('organizations.access.save_failed'));
 	}
 
 	async function create(event: SubmitEvent) {

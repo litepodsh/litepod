@@ -32,7 +32,7 @@ pub fn verify_signature(
     let timestamp = webhook_timestamp
         .parse::<i64>()
         .map_err(|_| AppError::WebhookVerificationFailed)?;
-    if (jiff::Timestamp::now().as_second() - timestamp).abs() > 300 {
+    if (crate::utils::now_secs() - timestamp).abs() > 300 {
         return Err(AppError::WebhookVerificationFailed);
     }
     let mut signed = format!("{webhook_id}.{webhook_timestamp}.").into_bytes();
@@ -355,7 +355,7 @@ mod tests {
     fn validates_standard_webhooks_signature() {
         let key = b"0123456789abcdef0123456789abcdef";
         let secret = format!("whsec_{}", BASE64.encode(key));
-        let ts = jiff::Timestamp::now().as_second().to_string();
+        let ts = crate::utils::now_secs().to_string();
         let body = br#"{"type":"subscription.updated"}"#;
         let header = format!("v1,bm90LXRoaXM= {}", sign(key, "msg_1", &ts, body));
         assert!(verify_signature(&secret, "msg_1", &ts, &header, body).is_ok());
@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn validates_legacy_polar_secret_signature() {
         let secret = "whsec_legacy-polar-secret";
-        let ts = jiff::Timestamp::now().as_second().to_string();
+        let ts = crate::utils::now_secs().to_string();
         let body = br#"{"type":"order.paid"}"#;
         let header = sign(secret.as_bytes(), "msg_1", &ts, body);
         assert!(verify_signature(secret, "msg_1", &ts, &header, body).is_ok());
@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn rejects_stale_timestamp() {
         let secret = "whsec_legacy-polar-secret";
-        let ts = (jiff::Timestamp::now().as_second() - 600).to_string();
+        let ts = (crate::utils::now_secs() - 600).to_string();
         let header = sign(secret.as_bytes(), "msg_1", &ts, b"{}");
         assert!(verify_signature(secret, "msg_1", &ts, &header, b"{}").is_err());
     }

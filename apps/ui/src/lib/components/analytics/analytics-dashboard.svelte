@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
 	import LinePanel from './line-panel.svelte';
 	import {
 		compactNumber,
@@ -8,7 +9,6 @@
 		type SlowEntry,
 		type TopEntry,
 	} from '#lib/clients/analytics-client.js';
-	import { formatBytes } from '#lib/clients/container-metrics-client.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
 	/** The dense, Grafana-style view of the same data as the overview. */

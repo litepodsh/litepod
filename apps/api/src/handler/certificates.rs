@@ -68,9 +68,6 @@ pub struct CertificateTestResult {
     pub chain_error: Option<String>,
     pub domains: Vec<CertificateDomainTest>,
 }
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
 fn invalid(message: &str) -> AppError {
     AppError::ValidationError(message.into())
 }
@@ -120,16 +117,15 @@ pub async fn load_settings(state: &SharedState, id: &str) -> Result<CertificateS
     )
     .bind(id)
     .fetch_optional(&state.db)
-    .await
-    .map_err(db)?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
     Ok(CertificateSettings {
         certificate_id: Some(id.into()),
-        certificate_name: Some(row.try_get(0).map_err(db)?),
+        certificate_name: Some(row.try_get(0)?),
         certificate_provider: "custom".into(),
         has_custom_certificate: true,
-        certificate_pem: Some(row.try_get(1).map_err(db)?),
-        encrypted_private_key: Some(row.try_get(2).map_err(db)?),
+        certificate_pem: Some(row.try_get(1)?),
+        encrypted_private_key: Some(row.try_get(2)?),
     })
 }
 pub async fn detail_handler(
@@ -166,8 +162,7 @@ async fn dto(state: &SharedState, id: &str) -> Result<CertificateDto, AppError> 
     )
     .bind(id)
     .fetch_one(&state.db)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(CertificateDto {
         id: id.into(),
         name: saved.certificate_name.unwrap_or_default(),
@@ -409,8 +404,7 @@ pub async fn list_handler(
     let ids: Vec<String> =
         sqlx::query_scalar("SELECT id FROM https_certificates ORDER BY name, id")
             .fetch_all(&state.db)
-            .await
-            .map_err(db)?;
+            .await?;
     let mut result = Vec::new();
     for id in ids {
         result.push(dto(&state, &id).await?);
@@ -428,7 +422,7 @@ pub async fn create_handler(
     let saved = pair(&input, &Default::default())?;
     let id = uuid::Uuid::now_v7().to_string();
     let now = crate::utils::now_ms();
-    sqlx::query("INSERT INTO https_certificates (id,name,certificate_pem,encrypted_private_key,created_at,updated_at) VALUES (?,?,?,?,?,?)").bind(&id).bind(&label).bind(&saved.certificate_pem).bind(&saved.encrypted_private_key).bind(now).bind(now).execute(&state.db).await.map_err(db)?;
+    sqlx::query("INSERT INTO https_certificates (id,name,certificate_pem,encrypted_private_key,created_at,updated_at) VALUES (?,?,?,?,?,?)").bind(&id).bind(&label).bind(&saved.certificate_pem).bind(&saved.encrypted_private_key).bind(now).bind(now).execute(&state.db).await?;
     let _ = crate::security::security_events::record(
         &state,
         None,
@@ -446,7 +440,7 @@ async fn assigned_routes(state: &SharedState, id: &str) -> Result<Vec<String>, A
     .bind(id)
     .fetch_all(&state.db)
     .await
-    .map_err(db)
+    .map_err(AppError::from)
 }
 async fn sync_routes(state: &SharedState, routes: &[String]) -> Result<(), AppError> {
     for route in routes {
@@ -473,7 +467,7 @@ async fn persist(
     label: &str,
     saved: &CertificateSettings,
 ) -> Result<(), AppError> {
-    sqlx::query("UPDATE https_certificates SET name=?,certificate_pem=?,encrypted_private_key=?,updated_at=? WHERE id=?").bind(label).bind(&saved.certificate_pem).bind(&saved.encrypted_private_key).bind(crate::utils::now_ms()).bind(id).execute(&state.db).await.map_err(db)?;
+    sqlx::query("UPDATE https_certificates SET name=?,certificate_pem=?,encrypted_private_key=?,updated_at=? WHERE id=?").bind(label).bind(&saved.certificate_pem).bind(&saved.encrypted_private_key).bind(crate::utils::now_ms()).bind(id).execute(&state.db).await?;
     Ok(())
 }
 pub async fn update_handler(
@@ -553,8 +547,7 @@ pub async fn delete_handler(
     sqlx::query("DELETE FROM https_certificates WHERE id=?")
         .bind(&id)
         .execute(&state.db)
-        .await
-        .map_err(db)?;
+        .await?;
     let _ = crate::security::security_events::record(
         &state,
         None,

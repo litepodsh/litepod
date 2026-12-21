@@ -11,10 +11,6 @@ use crate::state::state::SharedState;
 use super::event::Action;
 use super::provider::{ProviderConfig, ProviderKind};
 
-fn db(error: impl std::fmt::Display) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 /// Internal shape: carries the encrypted blob. Never serialized to a client.
 #[derive(Debug, Clone)]
 pub struct ProviderRow {
@@ -72,22 +68,22 @@ pub struct DeliveryDto {
 const PROVIDER_COLUMNS: &str = "id, organization_id, name, kind, enabled, decoration, config_encrypted, config_hint, created_at, updated_at";
 
 fn read_provider(row: &sqlx::sqlite::SqliteRow) -> Result<ProviderRow, AppError> {
-    let kind_raw: String = row.try_get(3).map_err(db)?;
+    let kind_raw: String = row.try_get(3)?;
     let kind = ProviderKind::parse(&kind_raw)
         .ok_or_else(|| AppError::InternalError(format!("unknown provider kind '{kind_raw}'")))?;
-    let enabled: i64 = row.try_get(4).map_err(db)?;
-    let decoration: i64 = row.try_get(5).map_err(db)?;
+    let enabled: i64 = row.try_get(4)?;
+    let decoration: i64 = row.try_get(5)?;
     Ok(ProviderRow {
-        id: row.try_get(0).map_err(db)?,
-        organization_id: row.try_get(1).map_err(db)?,
-        name: row.try_get(2).map_err(db)?,
+        id: row.try_get(0)?,
+        organization_id: row.try_get(1)?,
+        name: row.try_get(2)?,
         kind,
         enabled: enabled != 0,
         decoration: decoration != 0,
-        config_encrypted: row.try_get(6).map_err(db)?,
-        config_hint: row.try_get(7).map_err(db)?,
-        created_at: row.try_get(8).map_err(db)?,
-        updated_at: row.try_get(9).map_err(db)?,
+        config_encrypted: row.try_get(6)?,
+        config_hint: row.try_get(7)?,
+        created_at: row.try_get(8)?,
+        updated_at: row.try_get(9)?,
     })
 }
 
@@ -103,8 +99,7 @@ pub async fn list_providers(
     )))
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     rows.iter().map(read_provider).collect()
 }
 
@@ -120,8 +115,7 @@ pub async fn get_provider(
     .bind(id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?
+    .await?
     .map(|row| read_provider(&row))
     .transpose()
 }
@@ -138,8 +132,7 @@ pub async fn get_provider_any_organization(
     )))
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?
+    .await?
     .map(|row| read_provider(&row))
     .transpose()
 }
@@ -184,7 +177,7 @@ pub async fn insert_provider(
         if error.to_string().contains("UNIQUE") {
             AppError::AlreadyExists
         } else {
-            db(error)
+            AppError::from(error)
         }
     })?;
     Ok(id)
@@ -218,7 +211,7 @@ pub async fn update_provider(
         if error.to_string().contains("UNIQUE") {
             AppError::AlreadyExists
         } else {
-            db(error)
+            AppError::from(error)
         }
     })?;
     Ok(())
@@ -235,7 +228,7 @@ pub async fn delete_provider(
         .bind(organization_id)
         .execute(&conn)
         .await
-        .map_err(db)
+        .map_err(AppError::from)
         .map(|result| result.rows_affected())
 }
 
@@ -248,11 +241,10 @@ pub async fn list_actions(state: &SharedState, provider_id: &str) -> Result<Vec<
     )
     .bind(provider_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let mut out = Vec::new();
     for row in &rows {
-        out.push(row.try_get(0).map_err(db)?);
+        out.push(row.try_get(0)?);
     }
     Ok(out)
 }
@@ -268,15 +260,13 @@ pub async fn replace_actions(
     sqlx::query("DELETE FROM notification_subscriptions WHERE provider_id = ?1")
         .bind(provider_id)
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     for action in actions {
         sqlx::query("INSERT INTO notification_subscriptions (provider_id, action) VALUES (?1, ?2)")
             .bind(provider_id)
             .bind(action.key())
             .execute(&conn)
-            .await
-            .map_err(db)?;
+            .await?;
     }
     Ok(())
 }
@@ -301,8 +291,7 @@ pub async fn subscribers_for_organization(
     .bind(organization_id)
     .bind(action.key())
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     rows.iter().map(read_provider).collect()
 }
 
@@ -325,8 +314,7 @@ pub async fn subscribers_for_global(
     )))
     .bind(action.key())
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     rows.iter().map(read_provider).collect()
 }
 
@@ -338,12 +326,11 @@ pub async fn organization_is_root(
     let Some(row) = sqlx::query("SELECT is_root FROM organizations WHERE id = ?1")
         .bind(organization_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(db)?
+        .await?
     else {
         return Err(AppError::OrganizationNotFound);
     };
-    let is_root: i64 = row.try_get(0).map_err(db)?;
+    let is_root: i64 = row.try_get(0)?;
     Ok(is_root != 0)
 }
 
@@ -381,23 +368,22 @@ pub async fn run_context(
     )
     .bind(run_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?
+    .await?
     else {
         return Ok(None);
     };
     Ok(Some(RunContext {
-        organization_id: row.try_get(0).map_err(db)?,
-        application_id: row.try_get(1).map_err(db)?,
-        application_name: row.try_get(2).map_err(db)?,
-        project_id: row.try_get(3).map_err(db)?,
-        project_name: row.try_get(4).map_err(db)?,
-        environment_id: row.try_get(5).map_err(db)?,
-        environment_name: row.try_get(6).map_err(db)?,
-        commit_sha: row.try_get(7).map_err(db)?,
-        commit_message: row.try_get(8).map_err(db)?,
-        triggered_by: row.try_get(9).map_err(db)?,
-        started_at: row.try_get(10).map_err(db)?,
+        organization_id: row.try_get(0)?,
+        application_id: row.try_get(1)?,
+        application_name: row.try_get(2)?,
+        project_id: row.try_get(3)?,
+        project_name: row.try_get(4)?,
+        environment_id: row.try_get(5)?,
+        environment_name: row.try_get(6)?,
+        commit_sha: row.try_get(7)?,
+        commit_message: row.try_get(8)?,
+        triggered_by: row.try_get(9)?,
+        started_at: row.try_get(10)?,
     }))
 }
 
@@ -408,9 +394,8 @@ pub async fn run_phase(state: &SharedState, run_id: &str) -> Result<Option<Strin
     sqlx::query("SELECT status FROM application_deployment_runs WHERE id = ?1")
         .bind(run_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(db)?
-        .map(|row| row.try_get(0).map_err(db))
+        .await?
+        .map(|row| row.try_get(0).map_err(AppError::from))
         .transpose()
 }
 
@@ -419,7 +404,7 @@ pub async fn run_phase(state: &SharedState, run_id: &str) -> Result<Option<Strin
 const DELIVERY_COLUMNS: &str = "id, provider_id, action, status, attempts, next_attempt_at, payload, last_error, created_at, updated_at";
 
 fn read_delivery(row: &sqlx::sqlite::SqliteRow) -> Result<DeliveryDto, AppError> {
-    let payload: String = row.try_get(6).map_err(db)?;
+    let payload: String = row.try_get(6)?;
     // The title is the only part of the payload the UI needs; parsing it here
     // keeps the raw event JSON out of the API response.
     let title = serde_json::from_str::<serde_json::Value>(&payload)
@@ -432,16 +417,16 @@ fn read_delivery(row: &sqlx::sqlite::SqliteRow) -> Result<DeliveryDto, AppError>
         })
         .unwrap_or_default();
     Ok(DeliveryDto {
-        id: row.try_get(0).map_err(db)?,
-        provider_id: row.try_get(1).map_err(db)?,
-        action: row.try_get(2).map_err(db)?,
-        status: row.try_get(3).map_err(db)?,
-        attempts: row.try_get(4).map_err(db)?,
-        next_attempt_at: row.try_get(5).map_err(db)?,
+        id: row.try_get(0)?,
+        provider_id: row.try_get(1)?,
+        action: row.try_get(2)?,
+        status: row.try_get(3)?,
+        attempts: row.try_get(4)?,
+        next_attempt_at: row.try_get(5)?,
         title,
-        last_error: row.try_get(7).map_err(db)?,
-        created_at: row.try_get(8).map_err(db)?,
-        updated_at: row.try_get(9).map_err(db)?,
+        last_error: row.try_get(7)?,
+        created_at: row.try_get(8)?,
+        updated_at: row.try_get(9)?,
     })
 }
 
@@ -466,8 +451,7 @@ pub async fn enqueue_delivery(
     .bind(now)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(id)
 }
 
@@ -491,15 +475,14 @@ pub async fn claim_due(state: &SharedState, limit: usize) -> Result<Vec<DueDeliv
     .bind(now)
     .bind(limit as i64)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let mut candidates = Vec::new();
     for row in &rows {
         candidates.push(DueDelivery {
-            id: row.try_get(0).map_err(db)?,
-            provider_id: row.try_get(1).map_err(db)?,
-            attempts: row.try_get(2).map_err(db)?,
-            payload: row.try_get(3).map_err(db)?,
+            id: row.try_get(0)?,
+            provider_id: row.try_get(1)?,
+            attempts: row.try_get(2)?,
+            payload: row.try_get(3)?,
         });
     }
 
@@ -512,8 +495,7 @@ pub async fn claim_due(state: &SharedState, limit: usize) -> Result<Vec<DueDeliv
         .bind(now)
         .bind(candidate.id.clone())
         .execute(&conn)
-        .await
-        .map_err(db)?
+        .await?
         .rows_affected();
         if changed == 1 {
             claimed.push(candidate);
@@ -531,8 +513,7 @@ pub async fn mark_delivered(state: &SharedState, id: &str, attempts: i64) -> Res
     .bind(now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }
 
@@ -553,8 +534,7 @@ pub async fn mark_retry(
     .bind(now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }
 
@@ -573,8 +553,7 @@ pub async fn mark_dead(
     .bind(now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }
 
@@ -589,7 +568,7 @@ pub async fn requeue_interrupted(state: &SharedState) -> Result<u64, AppError> {
     .bind(now_ms())
     .execute(&conn)
     .await
-    .map_err(db)
+    .map_err(AppError::from)
     .map(|result| result.rows_affected())
 }
 
@@ -605,8 +584,7 @@ pub async fn list_deliveries(
     .bind(provider_id)
     .bind(limit as i64)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     rows.iter().map(read_delivery).collect()
 }
 
@@ -631,8 +609,7 @@ pub async fn prune_deliveries(state: &SharedState) -> Result<(), AppError> {
     )
     .bind(now_ms() - MAX_AGE_MS)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     sqlx::query(
         "DELETE FROM notification_deliveries WHERE id IN (
              SELECT id FROM (
@@ -645,7 +622,6 @@ pub async fn prune_deliveries(state: &SharedState) -> Result<(), AppError> {
     )
     .bind(MAX_PER_PROVIDER)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }

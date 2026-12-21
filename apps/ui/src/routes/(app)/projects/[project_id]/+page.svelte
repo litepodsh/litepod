@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -37,7 +38,7 @@
 				{ replace: true },
 			);
 		} catch (caught) {
-			error = caught instanceof Error ? caught.message : t('projects.projects.unable_to_load');
+			error = getErrorMessage(caught, t('projects.projects.unable_to_load'));
 		} finally {
 			if (error) setProjectsOnlyCrumb();
 		}

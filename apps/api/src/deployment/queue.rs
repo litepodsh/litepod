@@ -169,17 +169,11 @@ fn row_to_job(
     row: &sqlx::sqlite::SqliteRow,
 ) -> Result<DeploymentJobDto, AppError> {
     use sqlx::Row;
-    let started_at: Option<i64> = row
-        .try_get(11)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let finished_at: Option<i64> = row
-        .try_get(12)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let started_at: Option<i64> = row.try_get(11)?;
+    let finished_at: Option<i64> = row.try_get(12)?;
     let duration_ms = finished_at.zip(started_at).map(|(f, s)| f - s);
     Ok(DeploymentJobDto {
-        from_cli: row
-            .try_get("from_cli")
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        from_cli: row.try_get("from_cli")?,
         waiting_for_memory: row.get::<&str, _>(9) == "queued"
             && state
                 .queue_runtime
@@ -188,98 +182,41 @@ fn row_to_job(
                 .unwrap()
                 .waiting
                 .contains_key(row.get::<&str, _>(0)),
-        id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        application_id: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        application_name: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        project_id: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        project_name: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        environment_id: row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        organization_id: row
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        source_type: row
-            .try_get(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_method: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        status: row
-            .try_get(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        queued_at: row
-            .try_get(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        id: row.try_get(0)?,
+        application_id: row.try_get(1)?,
+        application_name: row.try_get(2)?,
+        project_id: row.try_get(3)?,
+        project_name: row.try_get(4)?,
+        environment_id: row.try_get(5)?,
+        organization_id: row.try_get(6)?,
+        source_type: row.try_get(7)?,
+        build_method: row.try_get(8)?,
+        status: row.try_get(9)?,
+        queued_at: row.try_get(10)?,
         started_at,
         finished_at,
-        cancel_requested: row
-            .try_get::<i64, _>(13)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            != 0,
-        canceled_at: row
-            .try_get(14)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        builder_container_name: row
-            .try_get(15)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        builder_container_id: row
-            .try_get(16)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        run_id: row
-            .try_get(17)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        sanitized_error: row
-            .try_get(18)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        cancel_requested: row.try_get::<i64, _>(13)? != 0,
+        canceled_at: row.try_get(14)?,
+        builder_container_name: row.try_get(15)?,
+        builder_container_id: row.try_get(16)?,
+        run_id: row.try_get(17)?,
+        sanitized_error: row.try_get(18)?,
         duration_ms,
-        commit_sha: row
-            .try_get(19)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_message: row
-            .try_get(20)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        branch: row
-            .try_get(21)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_author_name: row
-            .try_get(22)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_author_email: row
-            .try_get(23)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        triggered_by: row
-            .try_get(24)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        commit_sha: row.try_get(19)?,
+        commit_message: row.try_get(20)?,
+        branch: row.try_get(21)?,
+        commit_author_name: row.try_get(22)?,
+        commit_author_email: row.try_get(23)?,
+        triggered_by: row.try_get(24)?,
         mcp_agent: row
-            .try_get::<Option<String>, _>(28)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .try_get::<Option<String>, _>(28)?
             .map(|client| crate::mcp::agent::agent_for(&client, &[]).to_owned()),
-        mcp_client: row
-            .try_get(28)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        actor: match row
-            .try_get::<Option<String>, _>(25)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        {
+        mcp_client: row.try_get(28)?,
+        actor: match row.try_get::<Option<String>, _>(25)? {
             Some(id) => Some(DeploymentRunActorDto {
                 id,
-                name: row
-                    .try_get(26)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                email: row
-                    .try_get(27)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+                name: row.try_get(26)?,
+                email: row.try_get(27)?,
             }),
             None => None,
         },
@@ -323,7 +260,7 @@ pub async fn enqueue(
         .bind(target_server_id.clone())
         .execute(&conn)
         .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
     })
     .await?;
     // The run's buffer already exists (its first line was written by
@@ -353,8 +290,7 @@ pub async fn get(state: &SharedState, job_id: &str) -> Result<DeploymentJobDto, 
     )))
     .bind(job_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .map(|row| row_to_job(state, &row))
     .transpose()?
     .ok_or(AppError::ResourceNotFound)
@@ -373,8 +309,7 @@ pub async fn list_for_organization(
     .bind(organization_id)
     .bind(limit)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(|row| row_to_job(state, row)).collect()
 }
 
@@ -402,8 +337,7 @@ pub async fn activity_for_organization(
     .bind(organization_id)
     .bind(now)
     .fetch_all(&get_conn(state).await)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     let mut hours = [DeploymentHour::default(); 24];
     for (project_id, environment_id, hours_ago, succeeded, failed) in rows {
@@ -442,8 +376,7 @@ pub async fn ensure_user_access(
     )
     .bind(job_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
     let organization_id: String = row.get(0);
     let project_id: String = row.get(1);
@@ -486,8 +419,7 @@ async fn claim_next_once(state: &SharedState) -> Result<Option<DeploymentJobSnap
           WHERE {ELIGIBLE} ORDER BY j.queued_at, j.id"
     )))
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut draining = std::collections::HashSet::new();
     for row in rows {
         let id: &str = row.get(0);
@@ -551,39 +483,17 @@ async fn claim_next_once(state: &SharedState) -> Result<Option<DeploymentJobSnap
         let snapshot = DeploymentJobSnapshot {
             _reservation: reservation,
             memory_timeout,
-            id: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            application_id: row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            project_id: row
-                .try_get(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            environment_id: row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            organization_id: row
-                .try_get(4)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            source_type: row
-                .try_get(5)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            source_snapshot: row
-                .try_get(6)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            build_method: row
-                .try_get(7)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            build_snapshot: row
-                .try_get(8)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            run_id: row
-                .try_get(9)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            target_server_id: row
-                .try_get(10)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            id: row.try_get(0)?,
+            application_id: row.try_get(1)?,
+            project_id: row.try_get(2)?,
+            environment_id: row.try_get(3)?,
+            organization_id: row.try_get(4)?,
+            source_type: row.try_get(5)?,
+            source_snapshot: row.try_get(6)?,
+            build_method: row.try_get(7)?,
+            build_snapshot: row.try_get(8)?,
+            run_id: row.try_get(9)?,
+            target_server_id: row.try_get(10)?,
         };
         let changed = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE deployment_jobs AS j SET status = 'building', started_at = ?1, claimed_at = ?1
@@ -592,8 +502,7 @@ async fn claim_next_once(state: &SharedState) -> Result<Option<DeploymentJobSnap
         .bind(now_ms())
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .rows_affected();
         state
             .queue_runtime
@@ -642,8 +551,7 @@ pub async fn request_cancel(
     .bind(timestamp)
     .bind(job_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     state
         .queue_runtime
         .memory
@@ -706,8 +614,7 @@ pub(crate) async fn cancel_for_preview(
         )
         .bind(application_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
         if jobs.is_empty() {
             return Ok(());
         }
@@ -726,8 +633,7 @@ pub async fn recover_interrupted(state: &SharedState) -> Result<(), AppError> {
     sqlx::query("UPDATE deployment_jobs SET status = 'failed', finished_at = ?1, sanitized_error = 'Deployment was interrupted because the server restarted' WHERE status IN ('building', 'deploying')")
         .bind(now_ms())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -1122,21 +1028,12 @@ async fn reconcile_stuck(state: &SharedState) -> Result<(), AppError> {
     )
     .bind(cutoff)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     for row in rows {
-        let id: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let run_id: String = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let application_id: String = row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let build_method: String = row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let id: String = row.try_get(0)?;
+        let run_id: String = row.try_get(1)?;
+        let application_id: String = row.try_get(2)?;
+        let build_method: String = row.try_get(3)?;
         const MESSAGE: &str = "Deployment watchdog: job exceeded the maximum allowed build/deploy time and was marked failed";
         // Compare-and-swap, same idea as `claim_next_once`: only act if this
         // job is still stuck by the time we get here, so we never clobber a
@@ -1149,8 +1046,7 @@ async fn reconcile_stuck(state: &SharedState) -> Result<(), AppError> {
         .bind(MESSAGE)
         .bind(&id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .rows_affected();
         if changed != 1 {
             continue;

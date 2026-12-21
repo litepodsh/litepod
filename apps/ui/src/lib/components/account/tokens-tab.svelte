@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDate, formatDateTime, isExpired } from '#lib/utils/date-time.js';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
@@ -283,9 +284,7 @@
 	{:else}
 		<ul class="flex flex-col gap-1.5">
 			{#each tokens as token (token.id)}
-				{@const expired = token.expires_at
-					? new Date(token.expires_at + 'Z').getTime() < Date.now()
-					: false}
+				{@const expired = isExpired(token.expires_at)}
 				<li
 					class="flex flex-col gap-2 rounded-[10px] border border-foreground/9 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
 					<div class="flex min-w-0 flex-col gap-1.5">
@@ -310,16 +309,14 @@
 							<div class="flex items-center gap-1">
 								<dt>{t('account.tokens.expires')}</dt>
 								<dd class="tabular-nums">
-									{token.expires_at
-										? new Date(token.expires_at + 'Z').toLocaleDateString()
-										: t('account.common.never')}
+									{token.expires_at ? formatDate(token.expires_at) : t('account.common.never')}
 								</dd>
 							</div>
 							<div class="flex items-center gap-1">
 								<dt>{t('account.tokens.last_used')}</dt>
 								<dd class="tabular-nums">
 									{token.last_used_at
-										? new Date(token.last_used_at + 'Z').toLocaleString()
+										? formatDateTime(token.last_used_at)
 										: t('account.common.never')}
 								</dd>
 							</div>

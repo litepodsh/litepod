@@ -7,16 +7,14 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { onboardingState, runOnboardingAction } from '#lib/state/onboarding.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	async function run(action: Parameters<typeof runOnboardingAction>[0]) {
 		try {
 			await runOnboardingAction(action);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('common.onboarding.save_preference_failed'),
-			);
+			toastError(error, t('common.onboarding.save_preference_failed'));
 		}
 	}
 </script>

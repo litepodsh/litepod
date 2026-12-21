@@ -150,8 +150,7 @@ pub async fn member_permissions(
     // which is what keeps 2FA setup reachable for the refused member.
     if !user.is_sysadmin
         && crate::git::repositories::organization::requires_two_factor(state, organization_id)
-            .await
-            .map_err(AppError::DatabaseError)?
+            .await?
         && !crate::git::repositories::account::is_totp_enabled(state, &user.user_id).await?
     {
         return Err(AppError::TwoFactorRequired);
@@ -214,8 +213,7 @@ async fn project_of(
 ) -> Result<String, AppError> {
     let project_id = path_param(parts, "project_id").await?;
     crate::git::repositories::project::get_project(state, &org.organization_id, &project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ProjectNotFound)?;
     Ok(project_id)
 }
@@ -233,8 +231,7 @@ async fn environment_of(
         project_id,
         &environment_id,
     )
-    .await
-    .map_err(AppError::DatabaseError)?
+    .await?
     .ok_or(AppError::EnvironmentNotFound)?;
     Ok(environment_id)
 }

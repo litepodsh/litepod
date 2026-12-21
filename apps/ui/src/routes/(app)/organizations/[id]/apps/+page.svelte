@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { page } from '$app/state';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -41,10 +42,7 @@
 		error = '';
 		loadOrganizationApps(id)
 			.then((next) => (apps = next))
-			.catch(
-				(caught) =>
-					(error = caught instanceof Error ? caught.message : t('common.org_apps.load_failed')),
-			)
+			.catch((caught) => (error = getErrorMessage(caught, t('common.org_apps.load_failed'))))
 			.finally(() => (loading = false));
 	});
 </script>

@@ -61,11 +61,8 @@ pub async fn revoke_all_sessions_handler(
     jar: CookieJar,
 ) -> Result<impl IntoResponse, AppError> {
     let _ = crate::git::repositories::oauth::revoke_all_grants_for_user(&state, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
-    let _ = session::revoke_all_for_user(&state, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+        .await?;
+    let _ = session::revoke_all_for_user(&state, &auth_user.user_id).await?;
     let _ = crate::security::security_events::record(
         &state,
         Some(&auth_user.user_id),
@@ -106,8 +103,7 @@ pub async fn delete_session_handler(
         .bind(session_id.clone())
         .bind(auth_user.user_id.clone())
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     let token_digest = match row {
         Some(row) => {
@@ -122,13 +118,10 @@ pub async fn delete_session_handler(
                 &session_id,
                 &auth_user.user_id,
             )
-            .await
-            .map_err(AppError::DatabaseError)?;
+            .await?;
             return match grant {
                 Some(code_digest) => {
-                    crate::git::repositories::oauth::revoke_by_code(&state, &code_digest)
-                        .await
-                        .map_err(AppError::DatabaseError)?;
+                    crate::git::repositories::oauth::revoke_by_code(&state, &code_digest).await?;
                     let _ = crate::security::security_events::record(
                         &state,
                         Some(&auth_user.user_id),
@@ -152,9 +145,7 @@ pub async fn delete_session_handler(
         ));
     }
 
-    let _ = session::revoke_session_by_id(&state, &session_id, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let _ = session::revoke_session_by_id(&state, &session_id, &auth_user.user_id).await?;
     let _ = crate::security::security_events::record(
         &state,
         Some(&auth_user.user_id),

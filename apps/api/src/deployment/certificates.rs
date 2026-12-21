@@ -56,9 +56,6 @@ impl Default for CertificateSettings {
 fn invalid(message: &str) -> AppError {
     AppError::ValidationError(message.into())
 }
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
 fn secret_error(_: String) -> AppError {
     AppError::InternalError("Could not access certificate private key".into())
 }
@@ -114,15 +111,15 @@ pub(crate) fn hostname_matches(pattern: &str, host: &str) -> bool {
 }
 pub async fn load(state: &SharedState, id: &str) -> Result<CertificateSettings, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let Some(row) = sqlx::query("SELECT d.provider, COALESCE(c.certificate_pem, d.certificate_pem), COALESCE(c.encrypted_private_key, d.encrypted_private_key), d.certificate_id, c.name FROM domain_certificates d LEFT JOIN https_certificates c ON c.id=d.certificate_id WHERE d.route_id = ?").bind(id).fetch_optional(&conn).await.map_err(db)? else { return Ok(CertificateSettings::default()); };
-    let certificate_pem: Option<String> = row.try_get(1).map_err(db)?;
+    let Some(row) = sqlx::query("SELECT d.provider, COALESCE(c.certificate_pem, d.certificate_pem), COALESCE(c.encrypted_private_key, d.encrypted_private_key), d.certificate_id, c.name FROM domain_certificates d LEFT JOIN https_certificates c ON c.id=d.certificate_id WHERE d.route_id = ?").bind(id).fetch_optional(&conn).await? else { return Ok(CertificateSettings::default()); };
+    let certificate_pem: Option<String> = row.try_get(1)?;
     Ok(CertificateSettings {
-        certificate_id: row.try_get(3).map_err(db)?,
-        certificate_name: row.try_get(4).map_err(db)?,
-        certificate_provider: row.try_get(0).map_err(db)?,
+        certificate_id: row.try_get(3)?,
+        certificate_name: row.try_get(4)?,
+        certificate_provider: row.try_get(0)?,
         has_custom_certificate: certificate_pem.is_some(),
         certificate_pem,
-        encrypted_private_key: row.try_get(2).map_err(db)?,
+        encrypted_private_key: row.try_get(2)?,
     })
 }
 /// Shared with inventory rotation/deletion so references cannot change mid-update.
@@ -241,7 +238,7 @@ pub async fn save_on(
     id: &str,
     settings: &CertificateSettings,
 ) -> Result<(), AppError> {
-    sqlx::query("INSERT INTO domain_certificates (route_id, provider, certificate_pem, encrypted_private_key, certificate_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(route_id) DO UPDATE SET provider=excluded.provider, certificate_pem=excluded.certificate_pem, encrypted_private_key=excluded.encrypted_private_key, certificate_id=excluded.certificate_id").bind(id).bind(&settings.certificate_provider).bind(if settings.certificate_id.is_some() { None } else { settings.certificate_pem.as_deref() }).bind(if settings.certificate_id.is_some() { None } else { settings.encrypted_private_key.as_deref() }).bind(&settings.certificate_id).execute(conn).await.map_err(db)?;
+    sqlx::query("INSERT INTO domain_certificates (route_id, provider, certificate_pem, encrypted_private_key, certificate_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(route_id) DO UPDATE SET provider=excluded.provider, certificate_pem=excluded.certificate_pem, encrypted_private_key=excluded.encrypted_private_key, certificate_id=excluded.certificate_id").bind(id).bind(&settings.certificate_provider).bind(if settings.certificate_id.is_some() { None } else { settings.certificate_pem.as_deref() }).bind(if settings.certificate_id.is_some() { None } else { settings.encrypted_private_key.as_deref() }).bind(&settings.certificate_id).execute(conn).await?;
     Ok(())
 }
 /// Upload a private certificate through SSH, never through shell arguments.

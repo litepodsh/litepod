@@ -40,32 +40,30 @@ fn exec_argv(container: &str, script: &str) -> Vec<std::ffi::OsString> {
 }
 
 fn read_policy_row(row: &sqlx::sqlite::SqliteRow) -> Result<DatabaseBackupPolicyDto, AppError> {
-    let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
     Ok(DatabaseBackupPolicyDto {
-        application_id: row.try_get(0).map_err(err)?,
-        enabled: row.try_get::<i64, _>(1).map_err(err)? != 0,
-        cron_expression: row.try_get(2).map_err(err)?,
-        retention_count: row.try_get(3).map_err(err)?,
-        next_run_at: row.try_get(4).map_err(err)?,
-        updated_at: row.try_get(5).map_err(err)?,
-        updated_by: row.try_get(6).map_err(err)?,
-        s3_target_id: row.try_get(7).map_err(err)?,
+        application_id: row.try_get(0)?,
+        enabled: row.try_get::<i64, _>(1)? != 0,
+        cron_expression: row.try_get(2)?,
+        retention_count: row.try_get(3)?,
+        next_run_at: row.try_get(4)?,
+        updated_at: row.try_get(5)?,
+        updated_by: row.try_get(6)?,
+        s3_target_id: row.try_get(7)?,
     })
 }
 
 fn read_backup_row(row: &sqlx::sqlite::SqliteRow) -> Result<DatabaseBackupDto, AppError> {
-    let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
     Ok(DatabaseBackupDto {
-        id: row.try_get(0).map_err(err)?,
-        application_id: row.try_get(1).map_err(err)?,
-        status: row.try_get(2).map_err(err)?,
-        engine: row.try_get(3).map_err(err)?,
-        started_at: row.try_get(4).map_err(err)?,
-        finished_at: row.try_get(5).map_err(err)?,
-        size_bytes: row.try_get(6).map_err(err)?,
-        s3_key: row.try_get(7).map_err(err)?,
-        error_message: row.try_get(8).map_err(err)?,
-        s3_target_id: row.try_get(9).map_err(err)?,
+        id: row.try_get(0)?,
+        application_id: row.try_get(1)?,
+        status: row.try_get(2)?,
+        engine: row.try_get(3)?,
+        started_at: row.try_get(4)?,
+        finished_at: row.try_get(5)?,
+        size_bytes: row.try_get(6)?,
+        s3_key: row.try_get(7)?,
+        error_message: row.try_get(8)?,
+        s3_target_id: row.try_get(9)?,
     })
 }
 
@@ -85,15 +83,9 @@ pub(crate) async fn app_org_context(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     match row {
-        Some(row) => Ok((
-            row.try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        )),
+        Some(row) => Ok((row.try_get(0)?, row.try_get(1)?)),
         None => Err(AppError::ApplicationNotFound),
     }
 }
@@ -106,12 +98,9 @@ async fn template_kind(
     let row = sqlx::query("SELECT template_kind FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     match row {
-        Some(row) => row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string())),
+        Some(row) => row.try_get(0).map_err(AppError::from),
         None => Err(AppError::ApplicationNotFound),
     }
 }
@@ -138,15 +127,13 @@ pub async fn get_policy(
     .bind(application_id)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {POLICY_COLUMNS} FROM database_backup_policies WHERE application_id = ?1"
     )))
     .bind(application_id)
     .fetch_one(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     read_policy_row(&row)
 }
 
@@ -220,8 +207,7 @@ pub async fn set_policy(
     .bind(updated_by)
     .bind(target_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     get_policy(state, application_id).await
 }
 
@@ -259,8 +245,7 @@ pub async fn request_run(
     .bind(started_at)
     .bind(&target_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     let state = state.clone();
     let application_id = application_id.to_string();
@@ -407,19 +392,12 @@ async fn enforce_retention(state: &SharedState, application_id: &str) -> Result<
     )
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut stale: Vec<(String, String, Option<String>)> = Vec::new();
     for row in rows.iter().skip(retention) {
-        let id: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let key: Option<String> = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let s3_target_id: Option<String> = row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let id: String = row.try_get(0)?;
+        let key: Option<String> = row.try_get(1)?;
+        let s3_target_id: Option<String> = row.try_get(2)?;
         if let Some(key) = key {
             stale.push((id, key, s3_target_id));
         }
@@ -466,17 +444,12 @@ pub async fn remove_backup(
     .bind(backup_id)
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let Some(row) = row else {
         return Err(AppError::ResourceNotFound);
     };
-    let s3_key: Option<String> = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let s3_target_id: Option<String> = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let s3_key: Option<String> = row.try_get(0)?;
+    let s3_target_id: Option<String> = row.try_get(1)?;
     let (organization_id, _) = app_org_context(state, application_id).await?;
     if let Some(key) = s3_key
         && let Ok(config) = crate::backup::target::resolve_recorded(
@@ -493,8 +466,7 @@ pub async fn remove_backup(
         .bind(backup_id)
         .bind(application_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -509,8 +481,7 @@ pub async fn list_backups(
     )))
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(read_backup_row).collect()
 }
 
@@ -543,15 +514,13 @@ pub async fn restore_backup(
     .bind(backup_id)
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let Some(row) = row else {
         return Err(AppError::ResourceNotFound);
     };
-    let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
-    let s3_key: String = row.try_get(0).map_err(err)?;
-    let s3_target_id: Option<String> = row.try_get(1).map_err(err)?;
-    let size_bytes: Option<i64> = row.try_get(2).map_err(err)?;
+    let s3_key: String = row.try_get(0)?;
+    let s3_target_id: Option<String> = row.try_get(1)?;
+    let size_bytes: Option<i64> = row.try_get(2)?;
 
     // Restore from the exact destination the archive was uploaded to.
     let (organization_id, _) = app_org_context(state, application_id).await?;

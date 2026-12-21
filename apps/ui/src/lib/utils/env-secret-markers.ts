@@ -8,7 +8,8 @@ const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const ALNUM_SYMBOLS = `${ALNUM}!%^*-_+.,~`;
 // No `I O l 0 1` — a password read off a screen cannot be mistranscribed — and no `=`,
 // which would hide where the password starts on a `KEY=VALUE` line.
-const READABLE = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_!';
+const READABLE_ALNUM = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const READABLE = READABLE_ALNUM + '-_!';
 const HEX = '0123456789abcdef';
 const HEX_UPPER = '0123456789ABCDEF';
 const BASE64 = `${ALNUM}+/`;
@@ -81,8 +82,12 @@ function randomBytes(count: number): Uint8Array {
 	return crypto.getRandomValues(new Uint8Array(count));
 }
 
-function pick(alphabet: string, count: number): string {
+export function randomString(alphabet: string, count: number): string {
 	return Array.from(randomBytes(count), (byte) => alphabet[byte % alphabet.length]).join('');
+}
+
+export function randomTemplatePassword(kind?: 'mongodb'): string {
+	return randomString(kind === 'mongodb' ? READABLE_ALNUM : READABLE_ALNUM + '-_=!', 24);
 }
 
 function encodeBase64(bytes: Uint8Array, urlSafe: boolean): string {
@@ -108,7 +113,7 @@ export function generateSecret(marker: string): string | null {
 			// v7 is time-ordered: a millisecond timestamp, then randomness.
 			return parsed.v7 ? uuidV7() : crypto.randomUUID();
 		case 'password':
-			return pick(parsed.alphabet, parsed.len);
+			return randomString(parsed.alphabet, parsed.len);
 	}
 }
 

@@ -242,7 +242,7 @@ mod tests {
         assert!(approve(bearer).await.is_err());
         approve(auth_user("editor")).await.unwrap();
         assert!(approve(auth_user("viewer")).await.is_err());
-        let before = jiff::Timestamp::now().as_second();
+        let before = crate::utils::now_secs();
         let (a, b) = tokio::join!(poll(), poll());
         let statuses = [a.unwrap().status(), b.unwrap().status()];
         assert_eq!(statuses.iter().filter(|s| **s == StatusCode::OK).count(), 1);
@@ -252,7 +252,7 @@ mod tests {
             crate::utils::parse_sqlite_timestamp(issued[0].expires_at.as_deref().unwrap())
                 .unwrap()
                 .as_second();
-        assert!((before..=jiff::Timestamp::now().as_second()).contains(&(expires - 90 * 86400)));
+        assert!((before..=crate::utils::now_secs()).contains(&(expires - 90 * 86400)));
         tokens::touch_last_used(&state, &issued[0].id).await;
         let after_use = tokens::list_for_user(&state, "editor").await.unwrap();
         assert_eq!(after_use[0].expires_at, issued[0].expires_at);

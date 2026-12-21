@@ -89,8 +89,7 @@ pub async fn list_admin_organizations_handler(
     )
     .bind(query.created_by)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let organizations: Vec<_> = rows
         .into_iter()
         .map(
@@ -353,8 +352,7 @@ pub async fn list_audit_logs_handler(
         q.before.as_deref(),
         &filters,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     Ok(ok(logs))
 }
 
@@ -398,8 +396,7 @@ pub async fn export_audit_logs_handler(
         q.from.as_deref(),
         q.to.as_deref(),
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     let mut csv = String::from(
         "created_at,actor_email,actor_name,action,target_type,target_id,metadata,id,mcp_client,source_ip,user_agent\n",
     );

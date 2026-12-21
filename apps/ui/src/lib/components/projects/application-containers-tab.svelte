@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
 	import { allowedHere } from '#lib/state/permissions.svelte.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -11,13 +12,12 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import VolumeFileWorkspace from '#lib/components/volumes/volume-file-workspace.svelte';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { containerStatusTone, isRunning } from '#lib/utils/container-status.js';
 	import { toneBadge } from '#lib/utils/status-tone.js';
 	import {
-		formatBytes,
 		formatCpu,
 		formatMemory,
 		type ContainerMetric,
@@ -156,12 +156,11 @@
 				applicationId,
 			);
 		} catch (err) {
-			toast.error(
-				err instanceof Error
-					? err.message
-					: t('projects.application_containers.action_failed', {
-							action: 'list',
-						}),
+			toastError(
+				err,
+				t('projects.application_containers.action_failed', {
+					action: 'list',
+				}),
 			);
 		} finally {
 			replicasLoading = false;
@@ -237,9 +236,7 @@
 			);
 			inspectByContainer.set(key, data);
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('projects.application_containers.inspect_failed'),
-			);
+			toastError(err, t('projects.application_containers.inspect_failed'));
 		} finally {
 			inspectLoading = { ...inspectLoading, [key]: false };
 		}
@@ -263,9 +260,7 @@
 				.map((line) => (line.ts ? `${line.ts} ${line.text}` : line.text))
 				.join('\n');
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('projects.application_containers.logs_failed'),
-			);
+			toastError(err, t('projects.application_containers.logs_failed'));
 		} finally {
 			logsLoading = false;
 		}
@@ -295,11 +290,7 @@
 			if (row.serverId) await loadReplicas();
 			else await onRefresh();
 		} catch (err) {
-			toast.error(
-				err instanceof Error
-					? err.message
-					: t('projects.application_containers.action_failed', { action }),
-			);
+			toastError(err, t('projects.application_containers.action_failed', { action }));
 		}
 	}
 

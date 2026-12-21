@@ -101,8 +101,7 @@ pub async fn list_security_events_handler(
     .bind(query.limit.unwrap_or(100).clamp(1, MAX_LIMIT))
     .bind(query.sign_ins_and_outs)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let events = rows
         .iter()
         .map(|row| {
@@ -125,8 +124,7 @@ pub async fn list_security_events_handler(
                 created_at: row.try_get(15)?,
             })
         })
-        .collect::<Result<Vec<_>, sqlx::Error>>()
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
     Ok(ok(events))
 }
 
@@ -144,9 +142,7 @@ pub struct UpdateSecurityEventRetentionRequest {
 
 async fn retention_dto(state: &SharedState) -> Result<SecurityEventRetentionDto, AppError> {
     Ok(SecurityEventRetentionDto {
-        retention_days: security_events::retention_days(state)
-            .await
-            .map_err(AppError::DatabaseError)?,
+        retention_days: security_events::retention_days(state).await?,
         default_days: security_events::DEFAULT_RETENTION_DAYS,
         max_days: security_events::MAX_RETENTION_DAYS,
     })
@@ -193,9 +189,7 @@ pub async fn update_retention_handler(
             "Retention must be between {min} and {max} days"
         )));
     }
-    security_events::set_retention_days(&state, request.retention_days)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    security_events::set_retention_days(&state, request.retention_days).await?;
     let _ = security_events::record(
         &state,
         None,

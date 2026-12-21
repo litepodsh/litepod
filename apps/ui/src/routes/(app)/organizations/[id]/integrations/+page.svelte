@@ -20,7 +20,7 @@
 		setScopeHero,
 		setShellTabs,
 	} from '#lib/state/shell.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { tabIndexFromKeydown } from '#lib/utils/tab-shortcut.js';
 	import BellIcon from '@lucide/svelte/icons/bell';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
@@ -96,7 +96,7 @@
 			organization = loaded;
 			members = loadedMembers;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.detail.load_failed'));
+			toastError(err, t('organizations.detail.load_failed'));
 		} finally {
 			loading = false;
 		}

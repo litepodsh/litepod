@@ -7,7 +7,7 @@
 		type EffectivePermissions,
 	} from '#lib/clients/access-client.js';
 	import type { OrganizationMemberDto } from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -25,9 +25,7 @@
 			.then((result) => {
 				if (member?.user_id === userId) effective = result;
 			})
-			.catch((err) =>
-				toast.error(err instanceof Error ? err.message : t('organizations.access.load_failed')),
-			);
+			.catch((err) => toastError(err, t('organizations.access.load_failed')));
 	});
 </script>
 

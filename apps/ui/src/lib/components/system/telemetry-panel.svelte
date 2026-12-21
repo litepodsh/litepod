@@ -8,7 +8,7 @@
 		updateTelemetrySettings,
 		type TelemetrySettings,
 	} from '#lib/clients/telemetry-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let loading = $state(true);
@@ -19,7 +19,7 @@
 		try {
 			telemetry = await getTelemetrySettings();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.telemetry.errors.save'));
+			toastError(err, t('account.telemetry.errors.save'));
 		} finally {
 			loading = false;
 		}
@@ -31,7 +31,7 @@
 			telemetry = await updateTelemetrySettings(enabled);
 			toast.success(t('account.telemetry.success.saved'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.telemetry.errors.save'));
+			toastError(err, t('account.telemetry.errors.save'));
 		} finally {
 			saving = false;
 		}

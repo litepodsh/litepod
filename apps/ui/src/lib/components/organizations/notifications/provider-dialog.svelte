@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -155,7 +156,7 @@
 			const result = await testUnsaved(organizationId, { kind, decoration, config });
 			testResult = { ok: result.delivered, message: result.message };
 		} catch (err) {
-			testResult = { ok: false, message: err instanceof Error ? err.message : String(err) };
+			testResult = { ok: false, message: getErrorMessage(err) };
 		} finally {
 			testing = false;
 		}
@@ -176,7 +177,7 @@
 			});
 			open = false;
 		} catch (err) {
-			submitError = err instanceof Error ? err.message : String(err);
+			submitError = getErrorMessage(err);
 		} finally {
 			saving = false;
 		}

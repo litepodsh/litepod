@@ -83,12 +83,9 @@ async fn stop_single(
         sqlx::query("SELECT container_name FROM application_deployments WHERE application_id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
             .ok_or(AppError::ApplicationNotFound)?;
-    let container_name: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let container_name: String = row.try_get(0)?;
     if source_config.deploy_type == "compose" {
         return compose_standalone::stop(state, application_id, created_by).await;
     }
@@ -110,8 +107,7 @@ async fn stop_single(
             .bind(now_ms())
             .bind(application_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         return deployment(state, application_id).await;
     }
     if runtime.is_remote() {
@@ -135,8 +131,7 @@ async fn stop_single(
             .bind(now_ms())
             .bind(application_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         return deployment(state, application_id).await;
     }
     drop(conn);
@@ -178,7 +173,7 @@ async fn stop_single(
             .bind(application_id)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
     deployment(state, application_id).await
@@ -206,8 +201,7 @@ pub async fn remove_runtime(
             .bind(now_ms())
             .bind(application_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         return deployment(state, application_id).await;
     }
     stop(state, application_id, created_by).await
@@ -253,17 +247,11 @@ pub async fn volumes(
             let row = sqlx::query("SELECT status, container_name FROM application_deployments WHERE application_id = ?1")
                 .bind(application_id)
                 .fetch_optional(&conn)
-                .await
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?
+                .await?
                 .ok_or(AppError::ApplicationNotFound)?;
-            let status: String = row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            let status: String = row.try_get(0)?;
             if status == "running" {
-                vec![
-                    row.try_get(1)
-                        .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                ]
+                vec![row.try_get(1)?]
             } else {
                 Vec::new()
             }
@@ -400,18 +388,13 @@ pub async fn volumes(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let status: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let status: String = row.try_get(0)?;
     if status != "running" {
         return Ok(Vec::new());
     }
-    let container_name: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let container_name: String = row.try_get(1)?;
     let podman = Podman::new(&state.podman_socket)
         .map_err(|e| AppError::InternalError(format!("Invalid Podman socket: {e}")))?;
     let inspect = podman.containers().get(&container_name).inspect().await.map_err(|_| AppError::ValidationError("The deployment container is no longer available; redeploy it to restore volume inspection".into()))?;

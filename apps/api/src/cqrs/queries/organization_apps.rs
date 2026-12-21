@@ -31,28 +31,20 @@ use crate::{
     state::state::SharedState,
 };
 
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 fn read(row: &sqlx::sqlite::SqliteRow, index: usize) -> Result<String, AppError> {
-    row.try_get(index)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))
+    row.try_get(index).map_err(AppError::from)
 }
 
 fn read_opt(row: &sqlx::sqlite::SqliteRow, index: usize) -> Result<Option<String>, AppError> {
-    row.try_get(index)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))
+    row.try_get(index).map_err(AppError::from)
 }
 
 fn read_int(row: &sqlx::sqlite::SqliteRow, index: usize) -> Result<i64, AppError> {
-    row.try_get(index)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))
+    row.try_get(index).map_err(AppError::from)
 }
 
 fn read_opt_int(row: &sqlx::sqlite::SqliteRow, index: usize) -> Result<Option<i64>, AppError> {
-    row.try_get(index)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))
+    row.try_get(index).map_err(AppError::from)
 }
 
 /// One application with every column the summary needs, so the assembly below
@@ -163,8 +155,7 @@ pub async fn list_organization_apps(
     let rows = sqlx::query(APPS_SQL)
         .bind(organization_id)
         .fetch_all(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let apps: Vec<AppRow> = rows
         .iter()
         .map(parse_app_row)
@@ -269,13 +260,11 @@ async fn domains_by_application(
     let rows = sqlx::query(DOMAINS_SQL)
         .bind(organization_id)
         .fetch_all(conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let certificates = sqlx::query(CERTIFICATES_SQL)
         .bind(organization_id)
         .fetch_all(conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let mut certificate_names: HashMap<String, Option<String>> = HashMap::new();
     for row in &certificates {
         certificate_names.insert(read(row, 0)?, read_opt(row, 1)?);
@@ -320,8 +309,7 @@ async fn replicas_by_application(
     let rows = sqlx::query(REPLICAS_SQL)
         .bind(organization_id)
         .fetch_all(conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let mut servers: HashMap<String, Vec<String>> = HashMap::new();
     let mut per_application: HashMap<String, Vec<String>> = HashMap::new();
     for row in &rows {
@@ -364,8 +352,7 @@ async fn group_members(
     let rows = sqlx::query(GROUP_MEMBERS_SQL)
         .bind(organization_id)
         .fetch_all(conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let mut members: HashMap<String, Vec<String>> = HashMap::new();
     for row in &rows {
         members
@@ -453,8 +440,7 @@ pub async fn organization_usage(
     let rows = sqlx::query(APPS_SQL)
         .bind(organization_id)
         .fetch_all(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let apps: Vec<AppRow> = rows
         .iter()
         .map(parse_app_row)

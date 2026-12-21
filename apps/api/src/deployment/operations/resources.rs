@@ -215,17 +215,12 @@ pub(crate) async fn app_container_port(
         sqlx::query("SELECT deploy_type, container_port FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
     else {
         return Ok(CONTAINER_PORT);
     };
-    let deploy_type: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let port: Option<i64> = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let deploy_type: String = row.try_get(0)?;
+    let port: Option<i64> = row.try_get(1)?;
     Ok(if deploy_type == "git" {
         port.unwrap_or(CONTAINER_PORT)
     } else {

@@ -37,7 +37,7 @@
 		type SsoSettings,
 	} from './sso-client';
 	import { listGroups, type Group } from '#lib/clients/access-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -122,7 +122,7 @@
 	});
 
 	function fail(err: unknown) {
-		toast.error(err instanceof Error ? err.message : t('organizations.sso.failed'));
+		toastError(err, t('organizations.sso.failed'));
 	}
 
 	async function run(action: () => Promise<void>) {

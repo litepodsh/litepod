@@ -130,8 +130,7 @@ pub async fn get_session_by_token_result(
     )
     .bind(digest(token))
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     Ok(row.map(|row| SessionRow {
         id: row.try_get(0).unwrap(),
@@ -156,8 +155,7 @@ pub async fn get_session_identity_result(
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(digest(token))
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     Ok(row.map(|row| SessionIdentity {
         expires_at: row.get(0),

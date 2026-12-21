@@ -40,11 +40,8 @@ pub async fn start_support_view_handler(
         "support.view_requested",
         None,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
-    let started = session::start_support_view(&state, &token, &user_id)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
+    let started = session::start_support_view(&state, &token, &user_id).await?;
     if !started {
         return Err(AppError::AlreadyExists);
     }
@@ -63,9 +60,7 @@ pub async fn end_support_view_handler(
     require_session_auth(&actor)?;
     let token = session_token(&jar).ok_or(AppError::InvalidCredentials)?;
     if let Some(Extension(view)) = view {
-        session::end_support_view(&state, &token, &view.user_id)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        session::end_support_view(&state, &token, &view.user_id).await?;
         let _ = crate::security::security_events::record(
             &state,
             Some(&view.user_id),
@@ -314,12 +309,9 @@ pub async fn admin_revoke_mcp_connection_handler(
     require_cloud_sysadmin(&state, &auth_user).await?;
     require_session_auth(&auth_user)?;
     let code_digest = oauth::take_grant(&state, &connection_id, &user_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ResourceNotFound)?;
-    oauth::revoke_by_code(&state, &code_digest)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    oauth::revoke_by_code(&state, &code_digest).await?;
     let _ = crate::security::security_events::record(
         &state,
         Some(&user_id),
@@ -344,10 +336,7 @@ async fn apply_disabled(
         return Err(AppError::InsufficientPermissions);
     }
 
-    if !user::set_disabled(state, user_id, disabled)
-        .await
-        .map_err(AppError::DatabaseError)?
-    {
+    if !user::set_disabled(state, user_id, disabled).await? {
         return Err(AppError::ValidationError(
             "Only active users can be disabled, and only disabled users re-enabled".into(),
         ));

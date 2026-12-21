@@ -170,8 +170,7 @@ pub async fn get_user_by_id_result(
     )
     .bind(user_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     Ok(row.map(|row| user_row_from(&row)))
 }

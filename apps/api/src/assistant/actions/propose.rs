@@ -2347,8 +2347,7 @@ pub async fn propose_move_application(
         sqlx::query_as("SELECT server_id, server_group_id FROM applications WHERE id = ?1")
             .bind(&target.application_id)
             .fetch_optional(&state.db)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
     match placement.ok_or(AppError::ApplicationNotFound)? {
         (None, _) => {
             return Err(AppError::ValidationError(

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { brandedTitle } from '#lib/ee/branding/branding.svelte.js';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -98,7 +99,7 @@
 				);
 			}
 		} catch (error) {
-			loadError = error instanceof Error ? error.message : t('projects.projects.unable_to_load');
+			loadError = getErrorMessage(error, t('projects.projects.unable_to_load'));
 			toast.error(loadError);
 		} finally {
 			loading = false;

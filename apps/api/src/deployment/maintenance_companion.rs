@@ -27,10 +27,6 @@ pub const CONTAINER_PORT: i64 = 80;
 const BUILD_CPU_CORES: f64 = 1.0;
 const BUILD_MEMORY_MIB: i64 = 1024;
 
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 /// The companion of `parent_id`, if one exists.
 pub async fn find(state: &SharedState, parent_id: &str) -> Result<Option<String>, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
@@ -38,7 +34,7 @@ pub async fn find(state: &SharedState, parent_id: &str) -> Result<Option<String>
         .bind(parent_id)
         .fetch_optional(&conn)
         .await
-        .map_err(db)
+        .map_err(AppError::from)
 }
 
 /// The parent of `application_id` when it is a companion.
@@ -51,8 +47,7 @@ pub async fn parent_of(
         sqlx::query_scalar("SELECT maintenance_for FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(db)?;
+            .await?;
     Ok(parent.flatten())
 }
 
@@ -75,8 +70,7 @@ pub(crate) async fn set_status(
     .bind(error)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }
 
@@ -91,10 +85,9 @@ pub async fn status(
     )
     .bind(parent_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     match row {
-        Some(row) => Ok((row.try_get(0).map_err(db)?, row.try_get(1).map_err(db)?)),
+        Some(row) => Ok((row.try_get(0)?, row.try_get(1)?)),
         None => Ok(("none".into(), None)),
     }
 }
@@ -111,12 +104,11 @@ async fn create(state: &SharedState, parent_id: &str) -> Result<String, AppError
         sqlx::query("SELECT environment_id, name, server_id FROM applications WHERE id = ?1")
             .bind(parent_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(db)?
+            .await?
             .ok_or(AppError::ApplicationNotFound)?;
-    let environment_id: String = parent.try_get(0).map_err(db)?;
-    let parent_name: String = parent.try_get(1).map_err(db)?;
-    let server_id: Option<String> = parent.try_get(2).map_err(db)?;
+    let environment_id: String = parent.try_get(0)?;
+    let parent_name: String = parent.try_get(1)?;
+    let server_id: Option<String> = parent.try_get(2)?;
 
     let id = Uuid::now_v7().to_string();
     let now = now_ms();
@@ -136,8 +128,7 @@ async fn create(state: &SharedState, parent_id: &str) -> Result<String, AppError
     .bind(BUILD_MEMORY_MIB)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     super::ensure_deployment(state, &id).await?;
     Ok(id)
 }
@@ -159,8 +150,7 @@ pub async fn build(state: &SharedState, parent_id: &str, zip: &[u8]) -> Result<(
     .bind(CONTAINER_PORT)
     .bind(&companion)
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
 
     let ids = sqlx::query(
         "SELECT p.organization_id, p.id, e.id FROM applications a \
@@ -168,11 +158,10 @@ pub async fn build(state: &SharedState, parent_id: &str, zip: &[u8]) -> Result<(
     )
     .bind(&companion)
     .fetch_one(&conn)
-    .await
-    .map_err(db)?;
-    let organization_id: String = ids.try_get(0).map_err(db)?;
-    let project_id: String = ids.try_get(1).map_err(db)?;
-    let environment_id: String = ids.try_get(2).map_err(db)?;
+    .await?;
+    let organization_id: String = ids.try_get(0)?;
+    let project_id: String = ids.try_get(1)?;
+    let environment_id: String = ids.try_get(2)?;
 
     set_status(state, parent_id, "building", None).await?;
     if let Err(error) = super::git::enqueue(
@@ -202,16 +191,14 @@ async fn park(state: &SharedState, companion: &str) -> Result<(), AppError> {
     )
     .bind(companion)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
     // `restore` boots a container only when the user wants it running, and
     // parking is exactly "the user wants it stopped".
     sqlx::query("UPDATE applications SET boot_policy = 'restore' WHERE id = ?1")
         .bind(companion)
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     super::boot::mark_stopped(state, companion).await?;
     let runtime = crate::servers::runtime::ServerRuntime::for_application(state, companion).await?;
     runtime
@@ -221,8 +208,7 @@ async fn park(state: &SharedState, companion: &str) -> Result<(), AppError> {
         .bind(now_ms())
         .bind(companion)
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     Ok(())
 }
 
@@ -291,8 +277,7 @@ pub(crate) async fn set_live(
         .bind(now_ms())
         .bind(parent_id)
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     Ok(())
 }
 
@@ -311,13 +296,12 @@ pub(crate) async fn live_upstream(
     )
     .bind(parent_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let Some(row) = row else {
         return Ok(None);
     };
-    let container: String = row.try_get(0).map_err(db)?;
-    let status: String = row.try_get(1).map_err(db)?;
+    let container: String = row.try_get(0)?;
+    let status: String = row.try_get(1)?;
     // `status` follows what Podman reports, so a container that died while live
     // stops being routed the next time a route is built.
     Ok((status == "running" && !container.is_empty())

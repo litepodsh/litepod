@@ -11,67 +11,36 @@ use crate::{
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<SourceConfigDto, AppError> {
     use sqlx::Row;
     let read = |index: usize| -> Result<Option<String>, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+        row.try_get(index).map_err(AppError::from)
     };
     Ok(SourceConfigDto {
-        deploy_type: row
-            .try_get::<String, _>(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_method: row
-            .try_get::<String, _>(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        deploy_type: row.try_get::<String, _>(0)?,
+        build_method: row.try_get::<String, _>(1)?,
         git_provider_id: read(2)?,
         git_url: read(3)?,
         git_branch: read(4)?,
         dockerfile_path: read(5)?,
         compose_file_path: read(6)?,
         compose_public_service: read(7)?,
-        container_port: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        railpack_project_path: row
-            .try_get::<String, _>(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        container_port: row.try_get(8)?,
+        railpack_project_path: row.try_get::<String, _>(9)?,
         railpack_start_command: read(17)?,
         image_url: read(18)?,
         has_registry_credentials: read(19)?.is_some(),
         restart_policy: row
             .try_get::<String, _>(21)
             .unwrap_or_else(|_| "unless-stopped".into()),
-        auto_deploy: row
-            .try_get::<i64, _>(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            == 1,
-        clean_build: row
-            .try_get::<i64, _>(13)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            == 1,
-        build_cpu_cores: row
-            .try_get(11)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_memory_mib: row
-            .try_get(12)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_swap_mib: row
-            .try_get(14)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        has_git_credentials: row
-            .try_get::<Option<String>, _>(15)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            .is_some(),
+        auto_deploy: row.try_get::<i64, _>(10)? == 1,
+        clean_build: row.try_get::<i64, _>(13)? == 1,
+        build_cpu_cores: row.try_get(11)?,
+        build_memory_mib: row.try_get(12)?,
+        build_swap_mib: row.try_get(14)?,
+        has_git_credentials: row.try_get::<Option<String>, _>(15)?.is_some(),
         watch_paths: read(16)?,
-        source_upload: row
-            .try_get::<i64, _>(22)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            == 1,
+        source_upload: row.try_get::<i64, _>(22)? == 1,
         source_archive_bytes: None,
-        runtime_cpu_cores: row
-            .try_get(23)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        runtime_memory_mib: row
-            .try_get(24)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        runtime_cpu_cores: row.try_get(23)?,
+        runtime_memory_mib: row.try_get(24)?,
     })
 }
 
@@ -82,8 +51,7 @@ pub async fn get(state: &SharedState, application_id: &str) -> Result<SourceConf
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
     let mut source = row_to_dto(&row)?;
     if source.source_upload {
@@ -113,8 +81,7 @@ pub async fn set_clean_build(
         .bind(now_ms())
         .bind(application_id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     get(state, application_id).await
 }
 
@@ -136,16 +103,14 @@ pub async fn set_runtime_limits(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     sqlx::query(
         "UPDATE application_deployments SET config_stale = 1, updated_at = ?1 WHERE application_id = ?2 AND status = 'running'",
     )
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     get(state, application_id).await
 }
 
@@ -413,17 +378,9 @@ async fn current_git_credentials(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    Ok((
-        row.try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-    ))
+    Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
 }
 
 /// Raw stored image reference + registry credentials, used at save time to keep
@@ -439,17 +396,9 @@ async fn current_registry_credentials(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    Ok((
-        row.try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-    ))
+    Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
 }
 
 pub async fn save(
@@ -487,18 +436,8 @@ pub async fn save(
             sqlx::query("SELECT kind, provider_type, host_url FROM git_providers WHERE id = ?1")
                 .bind(provider_id.clone())
                 .fetch_optional(&conn)
-                .await
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?
-                .map(|row| {
-                    Ok::<_, AppError>((
-                        row.try_get(0)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                        row.try_get(1)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                        row.try_get(2)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                    ))
-                })
+                .await?
+                .map(|row| Ok::<_, AppError>((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
                 .transpose()?;
         let Some((kind, provider_type, host_url)) = provider else {
             return Err(AppError::ProviderNotFound);
@@ -650,8 +589,7 @@ pub async fn save(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     // A saved source no longer matches the running container.
     sqlx::query(
         "UPDATE application_deployments SET config_stale = 1, updated_at = ?1 WHERE application_id = ?2 AND status = 'running'",
@@ -659,8 +597,7 @@ pub async fn save(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     get(state, application_id).await
 }
 

@@ -4,7 +4,7 @@
 	import SoftCheckbox from '#lib/components/custom/soft-checkbox.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import type { ComposeVarRef } from '#lib/utils/compose-variables.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -45,9 +45,7 @@
 			await onCreate(selected.map(({ name, value }) => ({ name, value })));
 			open = false;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.compose_variables.create_failed'),
-			);
+			toastError(error, t('projects.compose_variables.create_failed'));
 		} finally {
 			saving = false;
 		}

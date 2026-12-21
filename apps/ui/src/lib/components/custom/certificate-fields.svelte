@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { goto } from '$app/navigation';
 	import { getMe } from '#lib/clients/auth-client.js';
 	import { onMount } from 'svelte';
@@ -31,7 +32,7 @@
 			error = '';
 			return true;
 		} catch (caught) {
-			error = caught instanceof Error ? caught.message : t('account.certificates.load_failed');
+			error = getErrorMessage(caught, t('account.certificates.load_failed'));
 			return false;
 		}
 	}
@@ -49,7 +50,7 @@
 			canManage = (await getMe()).is_sysadmin;
 			await refresh();
 		} catch (caught) {
-			error = caught instanceof Error ? caught.message : t('account.certificates.load_failed');
+			error = getErrorMessage(caught, t('account.certificates.load_failed'));
 		} finally {
 			loading = false;
 		}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -35,7 +36,7 @@
 				failure = (result.stderr || result.stdout).trim() || t('servers.helper.failed');
 			}
 		} catch (caught) {
-			failure = caught instanceof Error ? caught.message : t('servers.helper.failed');
+			failure = getErrorMessage(caught, t('servers.helper.failed'));
 		} finally {
 			updating = false;
 		}

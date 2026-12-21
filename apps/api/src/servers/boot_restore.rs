@@ -106,18 +106,16 @@ pub(crate) async fn load_candidates(
     )
     .bind(server_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     rows.iter()
         .map(|row| {
             let text = |index: usize| -> Result<String, AppError> {
-                row.try_get(index)
-                    .map_err(|error| AppError::DatabaseError(error.to_string()))
+                row.try_get(index).map_err(AppError::from)
             };
             let flag = |index: usize| -> Result<bool, AppError> {
                 row.try_get::<i64, _>(index)
                     .map(|value| value != 0)
-                    .map_err(|error| AppError::DatabaseError(error.to_string()))
+                    .map_err(AppError::from)
             };
             Ok(Candidate {
                 application_id: text(0)?,
@@ -186,12 +184,11 @@ async fn stored_boot_id(state: &SharedState, server_id: &str) -> Result<Option<S
     sqlx::query("SELECT last_boot_id FROM servers WHERE id = ?1")
         .bind(server_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .map(|row| row.try_get::<Option<String>, _>(0))
         .transpose()
         .map(Option::flatten)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))
+        .map_err(AppError::from)
 }
 
 async fn store_boot_id(state: &SharedState, server: &ServerRecord, boot_id: &str) {

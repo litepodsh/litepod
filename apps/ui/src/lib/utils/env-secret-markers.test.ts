@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { generateSecret, markerAlphabet, markerStart, parseMarker } from './env-secret-markers';
+import {
+	randomTemplatePassword,
+	generateSecret,
+	markerAlphabet,
+	markerStart,
+	parseMarker,
+} from './env-secret-markers';
 
 describe('generateSecret', () => {
 	it('generates an alphanumeric password of the requested length', () => {
@@ -120,4 +126,9 @@ describe('markerStart', () => {
 		expect(markerStart('API_KEY=')).toBeNull();
 		expect(markerStart('API_KEY=plain')).toBeNull();
 	});
+});
+
+it('keeps the template password alphabet and MongoDB restriction', () => {
+	expect(randomTemplatePassword()).toMatch(/^[A-HJ-NP-Za-km-z2-9_=!-]{24}$/);
+	expect(randomTemplatePassword('mongodb')).toMatch(/^[A-HJ-NP-Za-km-z2-9]{24}$/);
 });

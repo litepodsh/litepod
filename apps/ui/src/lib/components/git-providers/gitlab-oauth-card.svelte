@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -18,7 +19,7 @@
 		type GitlabOauthStatusDto,
 	} from '#lib/clients/git-provider-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 
 	let {
 		provider,
@@ -50,8 +51,7 @@
 			status = await getGitlabOauthStatus(organizationId, provider.id);
 			error = null;
 		} catch (caught) {
-			error =
-				caught instanceof Error ? caught.message : t('git-providers.gitlab-oauth.load_failed');
+			error = getErrorMessage(caught, t('git-providers.gitlab-oauth.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -79,11 +79,7 @@
 			await refresh();
 			toast.success(t('git-providers.gitlab-oauth.credentials_saved'));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('git-providers.gitlab-oauth.credentials_save_failed'),
-			);
+			toastError(caught, t('git-providers.gitlab-oauth.credentials_save_failed'));
 		} finally {
 			savingCredentials = false;
 		}
@@ -99,9 +95,7 @@
 			const { authorize_url } = await beginGitlabOauth(organizationId, provider.id);
 			window.location.assign(authorize_url);
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('git-providers.gitlab-oauth.connect_failed'),
-			);
+			toastError(caught, t('git-providers.gitlab-oauth.connect_failed'));
 			connecting = false;
 		}
 	}
@@ -113,11 +107,7 @@
 			await refresh();
 			toast.success(t('git-providers.gitlab-oauth.disconnected'));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('git-providers.gitlab-oauth.disconnect_failed'),
-			);
+			toastError(caught, t('git-providers.gitlab-oauth.disconnect_failed'));
 		} finally {
 			disconnecting = false;
 		}

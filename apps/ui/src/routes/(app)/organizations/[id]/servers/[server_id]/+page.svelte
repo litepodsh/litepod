@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
@@ -65,7 +66,7 @@
 	import { canOpenLocalConsole } from '#lib/utils/server-visibility.js';
 	import { nameCurrentCrumb } from '#lib/state/page-header.svelte.js';
 	import { setSelectedOrganizationId } from '#lib/utils/selected-organization.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	const organizationId = $derived(page.params.id!);
@@ -199,7 +200,7 @@
 			nameCurrentCrumb(server.name, page.url.pathname);
 		} catch (caught) {
 			server = null;
-			loadError = caught instanceof Error ? caught.message : t('organizations.servers.load_failed');
+			loadError = getErrorMessage(caught, t('organizations.servers.load_failed'));
 		}
 	}
 
@@ -242,9 +243,7 @@
 			}
 			await load();
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.servers.action_failed'),
-			);
+			toastError(caught, t('organizations.servers.action_failed'));
 		} finally {
 			busy = null;
 		}

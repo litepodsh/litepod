@@ -94,21 +94,15 @@ const SELECT_COLUMNS: &str = "id, organization_id, name, provider, protocol, bas
      models_fetched_at, created_at, updated_at";
 
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<ConnectionDto, AppError> {
-    let text = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let text =
+        |index: usize| -> Result<String, AppError> { row.try_get(index).map_err(AppError::from) };
     let maybe_text = |index: usize| -> Result<Option<String>, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+        row.try_get(index).map_err(AppError::from)
     };
-    let int = |index: usize| -> Result<i64, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let int =
+        |index: usize| -> Result<i64, AppError> { row.try_get(index).map_err(AppError::from) };
     let maybe_int = |index: usize| -> Result<Option<i64>, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+        row.try_get(index).map_err(AppError::from)
     };
 
     Ok(ConnectionDto {
@@ -345,8 +339,7 @@ pub async fn list(
     )))
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     rows.iter().map(row_to_dto).collect()
 }
@@ -374,17 +367,14 @@ async fn row(
     .bind(connection_id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ProviderNotFound)
 }
 
 /// The decrypted key for a row. Kept private: nothing outside this module has a
 /// reason to hold one.
 fn decrypt_key(row: &sqlx::sqlite::SqliteRow) -> Result<Option<String>, AppError> {
-    let stored: Option<String> = row
-        .try_get(6)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let stored: Option<String> = row.try_get(6)?;
     match stored.filter(|key| !key.is_empty()) {
         None => Ok(None),
         Some(encrypted) => {
@@ -402,15 +392,9 @@ fn config_from(
     model: String,
     is_cloud: bool,
 ) -> Result<AssistantConfig, AppError> {
-    let kind: String = row
-        .try_get(3)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let base_url: String = row
-        .try_get(5)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let protocol: String = row
-        .try_get(4)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let kind: String = row.try_get(3)?;
+    let base_url: String = row.try_get(5)?;
+    let protocol: String = row.try_get(4)?;
 
     Ok(AssistantConfig {
         api_key: decrypt_key(row)?,
@@ -449,8 +433,7 @@ pub async fn resolve(
         None => sqlx::query(sqlx::AssertSqlSafe(by_default.as_str())).bind(organization_id),
     }
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     let found = found.ok_or_else(|| {
         AppError::ValidationError(
@@ -467,9 +450,7 @@ pub async fn resolve(
 }
 
 fn first_usable(row: &sqlx::sqlite::SqliteRow) -> Result<String, AppError> {
-    let raw: String = row
-        .try_get(11)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let raw: String = row.try_get(11)?;
     let models: Vec<ModelEntry> = serde_json::from_str(&raw).unwrap_or_default();
     models
         .into_iter()
@@ -490,10 +471,9 @@ async fn count(state: &SharedState, organization_id: &str) -> Result<i64, AppErr
     sqlx::query("SELECT COUNT(*) FROM assistant_connections WHERE organization_id = ?1")
         .bind(organization_id)
         .fetch_one(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
 }
 
 /// Clears the current default so the partial unique index does not reject the
@@ -503,8 +483,7 @@ async fn clear_default(state: &SharedState, organization_id: &str) -> Result<(),
     sqlx::query("UPDATE assistant_connections SET is_default = 0 WHERE organization_id = ?1")
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -657,9 +636,7 @@ pub async fn update(
         }
         (None, true) => None,
         // Unchanged: re-bind the stored ciphertext rather than re-encrypting.
-        _ => existing
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        _ => existing.try_get(6)?,
     };
 
     let conn = crate::git::repositories::db::get_conn(state).await;
@@ -711,8 +688,7 @@ pub async fn refresh(
             .bind(now_ms())
             .bind(connection_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         }
         Err(detail) => {
             sqlx::query(
@@ -723,8 +699,7 @@ pub async fn refresh(
             .bind(now_ms())
             .bind(connection_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         }
     }
 
@@ -742,8 +717,7 @@ pub async fn delete(
         .bind(connection_id)
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     // Deleting the default would otherwise leave the organization with working
     // connections and no assistant.
@@ -755,8 +729,7 @@ pub async fn delete(
         )
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     }
 
     Ok(removed)

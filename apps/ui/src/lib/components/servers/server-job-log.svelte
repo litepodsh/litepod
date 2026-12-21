@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -50,8 +51,7 @@
 			try {
 				if (await poll()) return;
 			} catch (caught) {
-				error =
-					caught instanceof Error ? caught.message : t('organizations.servers.setup_contact_lost');
+				error = getErrorMessage(caught, t('organizations.servers.setup_contact_lost'));
 			}
 			if (!stopped) timer = setTimeout(() => void tick(), pollMs);
 		};

@@ -22,18 +22,10 @@ pub struct ApplicationReplicaRecord {
 fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ApplicationReplicaRecord, AppError> {
     use sqlx::Row;
     Ok(ApplicationReplicaRecord {
-        server_id: record
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        status: record
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        last_error: record
-            .try_get(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        deployed_at: record
-            .try_get(3)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        server_id: record.try_get(0)?,
+        status: record.try_get(1)?,
+        last_error: record.try_get(2)?,
+        deployed_at: record.try_get(3)?,
     })
 }
 
@@ -46,10 +38,7 @@ pub async fn reconcile(
     server_ids: &[String],
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let mut tx = conn
-        .begin()
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let mut tx = conn.begin().await?;
     let now = crate::utils::now_ms();
     for server_id in server_ids {
         sqlx::query(
@@ -59,15 +48,13 @@ pub async fn reconcile(
         .bind(server_id)
         .bind(now)
         .execute(&mut *tx)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     }
     if server_ids.is_empty() {
         sqlx::query("DELETE FROM application_replicas WHERE application_id = ?1")
             .bind(application_id)
             .execute(&mut *tx)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
     } else {
         let placeholders = (0..server_ids.len())
             .map(|index| format!("?{}", index + 2))
@@ -80,14 +67,9 @@ pub async fn reconcile(
         for server_id in server_ids {
             query = query.bind(server_id);
         }
-        query
-            .execute(&mut *tx)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        query.execute(&mut *tx).await?;
     }
-    tx.commit()
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -109,8 +91,7 @@ pub async fn set_status(
     .bind(application_id)
     .bind(server_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -124,8 +105,7 @@ pub async fn list(
     )
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     rows.iter().map(row).collect()
 }
 

@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
 use podman_api::{Podman, conn::TtyChunk, opts::ExecCreateOpts};
-use rand::RngExt;
-use uuid::Uuid;
 
+use super::input::{
+    required, resolve_image, resolve_instance_id, resolve_password, resolve_volume_name,
+    validate_password, validate_public_endpoint,
+};
 use crate::{
     cqrs::{commands::project as project_cmd, queries::project as project_query},
     deployment::{
@@ -56,81 +57,6 @@ struct PersistedConfig {
     append_fsync: String,
     max_memory_mib: Option<i64>,
     eviction_policy: String,
-}
-
-fn required(value: Option<&str>, default: &str, label: &str) -> Result<String, AppError> {
-    let value = value.unwrap_or(default).trim();
-    if value.is_empty() {
-        return Err(AppError::ValidationError(format!("{label} is required")));
-    }
-    Ok(value.to_string())
-}
-
-fn validate_image(value: &str) -> Result<(), AppError> {
-    if value.is_empty()
-        || value.contains(char::is_whitespace)
-        || !value.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@' | '+')
-        })
-    {
-        return Err(AppError::ValidationError(
-            "Docker image must be a complete image reference without whitespace".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn derive_volume_name(application_name: &str) -> String {
-    let normalized = application_name
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect::<String>();
-    let normalized = normalized.trim_matches('-');
-    if normalized.is_empty() {
-        "keydb-data".into()
-    } else {
-        format!("{normalized}-data")
-    }
-}
-
-fn validate_volume_name(value: &str) -> Result<(), AppError> {
-    if value.is_empty()
-        || value.len() > 100
-        || !value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    {
-        return Err(AppError::ValidationError(
-            "Volume name must contain only letters, digits, hyphens, underscores, or periods"
-                .into(),
-        ));
-    }
-    Ok(())
-}
-
-fn generate_password() -> String {
-    URL_SAFE_NO_PAD.encode(rand::rng().random::<[u8; 24]>())
-}
-
-fn validate_password(value: &str) -> Result<(), AppError> {
-    if value.trim() != value || value.contains('\n') || value.contains('\r') {
-        return Err(AppError::ValidationError(
-            "KeyDB password must not contain line breaks or surrounding whitespace".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn resolve_password(value: Option<&str>) -> Result<String, AppError> {
-    match value.filter(|value| !value.is_empty()) {
-        Some(value) => {
-            validate_password(value)?;
-            Ok(value.to_string())
-        }
-        None => Ok(generate_password()),
-    }
 }
 
 fn validate_fsync(value: &str) -> Result<(), AppError> {
@@ -333,9 +259,8 @@ pub fn preview(
     used_ports: &HashSet<u16>,
 ) -> Result<KeyDbTemplatePreviewDto, AppError> {
     let application_name = required(Some(&input.application_name), "", "Application name")?;
-    let docker_image = required(input.docker_image.as_deref(), DEFAULT_IMAGE, "Docker image")?;
-    validate_image(&docker_image)?;
-    let password = resolve_password(input.password.as_deref())?;
+    let docker_image = resolve_image(input.docker_image.as_deref(), DEFAULT_IMAGE)?;
+    let password = resolve_password(input.password.as_deref(), "KeyDB password")?;
     let append_only = input.append_only.unwrap_or(true);
     let append_fsync = required(input.append_fsync.as_deref(), DEFAULT_FSYNC, "Append fsync")?;
     validate_fsync(&append_fsync)?;
@@ -350,23 +275,9 @@ pub fn preview(
             "Max memory MiB must be positive".into(),
         ));
     }
-    let volume_name = input
-        .volume_name
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .map(|v| v.trim().to_string())
-        .unwrap_or_else(|| derive_volume_name(&application_name));
-    validate_volume_name(&volume_name)?;
-    if private_alias.trim().is_empty() {
-        return Err(AppError::ValidationError(
-            "Private alias is required".into(),
-        ));
-    }
-    let template_instance_id = input
-        .template_instance_id
-        .unwrap_or_else(|| Uuid::now_v7().to_string());
-    Uuid::parse_str(&template_instance_id)
-        .map_err(|_| AppError::ValidationError("Template instance ID is invalid".into()))?;
+    let volume_name =
+        resolve_volume_name(input.volume_name.as_deref(), &application_name, "keydb")?;
+    let template_instance_id = resolve_instance_id(input.template_instance_id, private_alias)?;
     let public_connection_string = match input.public_host_port {
         Some(port) => {
             if port == 0 {
@@ -374,16 +285,7 @@ pub fn preview(
                     "Public host port must be between 1 and 65535".into(),
                 ));
             }
-            if public_host.trim().is_empty() {
-                return Err(AppError::ValidationError(
-                    "Configure a public server host before publishing KeyDB".into(),
-                ));
-            }
-            if reserved_ports.contains(&port) || used_ports.contains(&port) {
-                return Err(AppError::ValidationError(format!(
-                    "Host port {port} is already in use or reserved"
-                )));
-            }
+            validate_public_endpoint("KeyDB", public_host, port, reserved_ports, used_ports)?;
             Some(connection_string(&password, public_host.trim(), port))
         }
         None => None,
@@ -504,7 +406,7 @@ fn updated_password(
     let Some(password) = requested_password else {
         return Ok((current_password, false));
     };
-    validate_password(&password)?;
+    validate_password(&password, "KeyDB password")?;
     if deployment_status != "not_deployed" {
         return Err(AppError::ValidationError(
             "KeyDB password can only be edited before the first KeyDB deployment; rotate it after deployment".into(),
@@ -524,7 +426,7 @@ pub async fn create(
     mut input: KeyDbTemplateInput,
 ) -> Result<KeyDbTemplateCreatedDto, AppError> {
     if let Some(password) = input.password.as_deref() {
-        validate_password(password)?;
+        validate_password(password, "KeyDB password")?;
     }
     let instance_id = input
         .template_instance_id
@@ -765,23 +667,6 @@ pub async fn update_resource(
     .await
 }
 
-async fn save_rotated_runtime_variable(
-    state: &SharedState,
-    application_id: &str,
-    value: &str,
-) -> Result<(), AppError> {
-    let encrypted =
-        crate::utils::security::encrypt_data(value, &crate::utils::security::get_encryption_key())
-            .map_err(AppError::InternalError)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| AppError::InternalError(e.to_string()))?
-        .as_millis() as i64;
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query("INSERT INTO application_environment_variables (application_id, scope, name, encrypted_value, updated_at) VALUES (?1, 'runtime', ?2, ?3, ?4) ON CONFLICT(application_id, scope, name) DO UPDATE SET encrypted_value = excluded.encrypted_value, updated_at = excluded.updated_at").bind(application_id).bind(PASSWORD_VARIABLE).bind(encrypted).bind(now).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    Ok(())
-}
-
 fn password_rotation_command<'a>(current_password: &'a str, new_password: &'a str) -> [&'a str; 8] {
     [
         "keydb-cli",
@@ -875,7 +760,7 @@ pub async fn rotate_password(
             "Deploy KeyDB before rotating its password".into(),
         ));
     }
-    let password = resolve_password(request.password.as_deref())?;
+    let password = resolve_password(request.password.as_deref(), "KeyDB password")?;
     let (runtime_name, _) = deployment::identity(state, application_id).await?;
     let container_name = format!("{runtime_name}-{SERVICE_NAME}");
     let containers = crate::handler::deployments::valid_container_names(
@@ -894,8 +779,13 @@ pub async fn rotate_password(
     let podman = Podman::new(&state.podman_socket)
         .map_err(|e| AppError::InternalError(format!("Could not connect to Podman: {e}")))?;
     execute_password_change(&podman, &container_name, &current_password, &password).await?;
-    if let Err(persistence_error) =
-        save_rotated_runtime_variable(state, application_id, &password).await
+    if let Err(persistence_error) = super::helpers::save_rotated_runtime_variable(
+        state,
+        application_id,
+        PASSWORD_VARIABLE,
+        &password,
+    )
+    .await
     {
         return match execute_password_change(&podman, &container_name, &password, &current_password)
             .await

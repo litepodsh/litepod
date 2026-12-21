@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -56,8 +57,7 @@
 			apps = assigned;
 			ports = serverPorts;
 		} catch (caught) {
-			error =
-				caught instanceof Error ? caught.message : t('organizations.topology.apps_load_failed');
+			error = getErrorMessage(caught, t('organizations.topology.apps_load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -71,8 +71,7 @@
 			geo = await listServerGeo(organizationId);
 			geoLoaded = true;
 		} catch (caught) {
-			geoError =
-				caught instanceof Error ? caught.message : t('organizations.topology.globe_load_failed');
+			geoError = getErrorMessage(caught, t('organizations.topology.globe_load_failed'));
 		} finally {
 			geoLoading = false;
 		}
@@ -110,8 +109,7 @@
 				'';
 			if (serverId) await load();
 		} catch (caught) {
-			error =
-				caught instanceof Error ? caught.message : t('organizations.common.servers_load_failed');
+			error = getErrorMessage(caught, t('organizations.common.servers_load_failed'));
 		}
 	});
 </script>

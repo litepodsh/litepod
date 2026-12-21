@@ -39,12 +39,10 @@ async fn context(
     environment_id: &str,
 ) -> Result<(String, String), AppError> {
     let project = project::get_project(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ProjectNotFound)?;
     let environment = project::get_environment(state, organization_id, project_id, environment_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::EnvironmentNotFound)?;
     Ok((project.name, environment.name))
 }

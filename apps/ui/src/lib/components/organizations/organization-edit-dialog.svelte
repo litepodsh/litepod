@@ -8,7 +8,7 @@
 		uploadOrganizationIcon,
 		type OrganizationDto,
 	} from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { ORGANIZATION_ICON_MAP } from '#lib/utils/organization-icons.js';
 	import OrganizationIcon from '#lib/components/organization-icon.svelte';
 	import ColorPicker from '#lib/components/color-picker.svelte';
@@ -85,7 +85,7 @@
 			toast.success(t('organizations.edit.updated'));
 			open = false;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.edit.update_failed'));
+			toastError(err, t('organizations.edit.update_failed'));
 		} finally {
 			saving = false;
 		}

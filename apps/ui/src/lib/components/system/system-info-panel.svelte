@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import { onMount, onDestroy } from 'svelte';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -12,11 +13,11 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import CopyButton from '#lib/components/custom/copy-button.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { toneClass, toneDot, type StatusTone } from '#lib/utils/status-tone.js';
 	import { isInstallableUpdate, notifySystemUpdateChanged } from '#lib/utils/system-update.js';
 	import { getSystemServiceStatuses } from '#lib/utils/system-service-status.js';
-	import { formatDuration, formatRelative } from '#lib/utils/duration.js';
+	import { formatDurationSeconds, formatRelative } from '#lib/utils/duration.js';
 	import { updateState } from '#lib/state/update.svelte.js';
 	import {
 		getSystemVersion,
@@ -66,14 +67,14 @@
 	const checkIntervalLabel = $derived(
 		info === null || info.update_interval_secs === 0
 			? t('operations.system.disabled')
-			: formatDuration(info.update_interval_secs),
+			: formatDurationSeconds(info.update_interval_secs),
 	);
 
 	// Uptimes are server-measured at load; advancing them by local elapsed time
 	// keeps them ticking between polls without trusting the browser clock.
 	let loadedAt = $state(Date.now());
 	function uptimeLabel(secs: number | null) {
-		return secs === null ? '—' : formatDuration(secs + (now - loadedAt) / 1_000);
+		return secs === null ? '—' : formatDurationSeconds(secs + (now - loadedAt) / 1_000);
 	}
 
 	async function load() {
@@ -83,7 +84,7 @@
 			loadedAt = Date.now();
 		} catch (error) {
 			info = null;
-			loadError = error instanceof Error ? error.message : t('operations.system.load_failed');
+			loadError = getErrorMessage(error, t('operations.system.load_failed'));
 			toast.error(loadError);
 		} finally {
 			loading = false;
@@ -96,9 +97,7 @@
 			backupBeforeUpdate = config?.backup_before_update ?? false;
 			backupStorage = config ? 'ready' : 'missing';
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('operations.system.backup_before_update_failed'),
-			);
+			toastError(error, t('operations.system.backup_before_update_failed'));
 		}
 	}
 
@@ -108,9 +107,7 @@
 			await setBackupBeforeUpdate(enabled);
 		} catch (error) {
 			backupBeforeUpdate = !enabled;
-			toast.error(
-				error instanceof Error ? error.message : t('operations.system.backup_before_update_failed'),
-			);
+			toastError(error, t('operations.system.backup_before_update_failed'));
 		} finally {
 			savingBackup = false;
 		}
@@ -131,9 +128,7 @@
 				notifySystemUpdateChanged();
 			}, 3000);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('operations.system.check_failed_toast'),
-			);
+			toastError(error, t('operations.system.check_failed_toast'));
 		} finally {
 			checking = false;
 		}

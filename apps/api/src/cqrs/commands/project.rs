@@ -142,11 +142,7 @@ pub async fn create_project(
     let timestamp = now_ms();
 
     crate::git::repositories::db::retry_on_stale_snapshot(|| async {
-        let mut tx = state
-            .db
-            .begin()
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let mut tx = state.db.begin().await?;
 
         project::insert_project(&mut *tx, &id, organization_id, name, description, timestamp)
             .await
@@ -187,8 +183,7 @@ pub async fn update_project(
     req: &UpdateProjectRequest,
 ) -> Result<ProjectDto, AppError> {
     let existing = project::get_project(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ProjectNotFound)?;
     // An older value stays editable around: the form sends it back on every save.
     if let Some(Some(value)) = &req.icon_url
@@ -267,14 +262,12 @@ pub async fn delete_project(
     project_id: &str,
 ) -> Result<(), AppError> {
     project::get_project(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ProjectNotFound)?;
     // Podman containers, Caddy routes and artifact directories outlive the SQL
     // cascade, so tear them down while the rows that name them still exist.
-    let application_ids = project::list_project_application_ids(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let application_ids =
+        project::list_project_application_ids(state, organization_id, project_id).await?;
     for application_id in &application_ids {
         crate::deployment::cleanup(state, application_id).await;
     }
@@ -292,8 +285,7 @@ pub async fn create_environment(
     let name = required_name(&req.name, "Environment")?;
     let description = req.description.as_deref().unwrap_or("");
     project::get_project(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ProjectNotFound)?;
     let id = Uuid::now_v7().to_string();
     let timestamp = now_ms();
@@ -322,8 +314,7 @@ pub async fn update_environment(
 ) -> Result<EnvironmentDto, AppError> {
     let name = required_name(&req.name, "Environment")?;
     let existing = project::get_environment(state, organization_id, project_id, environment_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::EnvironmentNotFound)?;
     if existing.is_production {
         return Err(AppError::ValidationError(
@@ -362,8 +353,7 @@ pub async fn delete_environment(
     environment_id: &str,
 ) -> Result<(), AppError> {
     let existing = project::get_environment(state, organization_id, project_id, environment_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::EnvironmentNotFound)?;
     if existing.is_production {
         return Err(AppError::ValidationError(
@@ -376,8 +366,7 @@ pub async fn delete_environment(
         project_id,
         environment_id,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     for application_id in &application_ids {
         crate::deployment::cleanup(state, application_id).await;
     }
@@ -419,8 +408,7 @@ pub async fn create_application_with_id(
     Uuid::parse_str(application_id)
         .map_err(|_| AppError::ValidationError("Application ID must be a UUID".into()))?;
     project::get_environment(state, organization_id, project_id, environment_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::EnvironmentNotFound)?;
     let timestamp = now_ms();
     let description = req.description.as_deref().unwrap_or("");
@@ -481,8 +469,7 @@ pub async fn update_application(
         environment_id,
         application_id,
     )
-    .await
-    .map_err(AppError::DatabaseError)?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
     let name = match req.name.as_deref() {
         Some(value) => {
@@ -532,8 +519,7 @@ pub async fn update_application(
         )
         .bind(application_id)
         .fetch_one(&state.db)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
         if live {
             return Err(AppError::ValidationError(
                 "This application is running. Use \"Move to another server\" so it never runs on both servers".into(),
@@ -624,8 +610,7 @@ pub async fn delete_application(
         environment_id,
         application_id,
     )
-    .await
-    .map_err(AppError::DatabaseError)?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
     crate::deployment::maintenance_companion::teardown(state, application_id).await;
     let _previews = crate::deployment::previews::PREVIEW_LOCK.lock().await;

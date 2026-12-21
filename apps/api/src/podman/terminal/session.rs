@@ -48,8 +48,7 @@ pub async fn start_exec_session(
     .bind(&actor.token_id)
     .bind(&actor.token_name)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(id)
 }
 

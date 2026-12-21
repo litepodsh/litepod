@@ -1,5 +1,6 @@
 import { toast as base } from 'svelte-sonner';
 import type { ExternalToast } from 'svelte-sonner';
+import { getErrorMessage } from './error-message.js';
 import { copyText } from './clipboard.js';
 
 function copyAction(message: string) {
@@ -15,7 +16,7 @@ function copyAction(message: string) {
 export const toast = {
 	...base,
 	error: (message: string | Error, data?: ExternalToast) => {
-		const msg = message instanceof Error ? message.message : message;
+		const msg = getErrorMessage(message);
 		return base.error(msg, {
 			...data,
 			action: data?.action ?? copyAction(msg),
@@ -23,9 +24,6 @@ export const toast = {
 	},
 } as const;
 
-/** Reports a caught error: its own message if it's an `Error`, `fallback` otherwise.
- *  Saves the `err instanceof Error ? err.message : '...'` ternary repeated at every
- *  catch site across the app. */
-export function toastError(err: unknown, fallback: string) {
-	toast.error(err instanceof Error ? err : fallback);
+export function toastError(err: unknown, fallback?: string, data?: ExternalToast) {
+	toast.error(getErrorMessage(err, fallback), data);
 }

@@ -83,8 +83,7 @@ pub async fn enqueue(
         sqlx::query("SELECT 1 FROM application_artifacts WHERE application_id = ?1 LIMIT 1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
             .is_some();
     if !has_artifact {
         return Err(AppError::ValidationError(
@@ -111,8 +110,7 @@ pub async fn enqueue(
         sqlx::query("SELECT artifact_id FROM application_deployments WHERE application_id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
             .and_then(|row| row.try_get::<Option<String>, _>(0).ok().flatten())
     {
         history::set_artifact(state, &run_id, &current_artifact_id).await?;
@@ -127,7 +125,7 @@ pub async fn enqueue(
         .bind(application_id)
         .execute(&conn)
         .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
     })
     .await?;
     queue::enqueue(
@@ -166,8 +164,7 @@ pub async fn enqueue_rollback(
             .bind(target_artifact_id)
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
             .is_some();
     if !exists {
         return Err(AppError::ValidationError(
@@ -181,8 +178,7 @@ pub async fn enqueue_rollback(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     enqueue(
         state,
         organization_id,
@@ -207,16 +203,16 @@ pub async fn run(state: &SharedState, application_id: &str, run_id: &str) -> Res
     .bind(application_id)
     .fetch_optional(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))
+    .map_err(AppError::from)
     .map_err(|e| e.to_string())?
     .ok_or_else(|| "Application not found".to_string())?;
     let container_name: String = row
         .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
         .map_err(|e| e.to_string())?;
     let relative_path: Option<String> = row
         .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
         .map_err(|e| e.to_string())?;
     let Some(relative_path) = relative_path else {
         return Err("Upload an artifact before deploying".into());
@@ -249,7 +245,7 @@ pub async fn run(state: &SharedState, application_id: &str, run_id: &str) -> Res
     .bind(application_id)
     .execute(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))
+    .map_err(AppError::from)
     .map_err(|e| e.to_string())?;
     let _ = history::set_status(state, run_id, "deploying").await;
 
@@ -544,7 +540,7 @@ pub async fn run(state: &SharedState, application_id: &str, run_id: &str) -> Res
     .bind(application_id)
     .execute(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))
+    .map_err(AppError::from)
     .map_err(|e| e.to_string())?;
     log_stage(
         state,

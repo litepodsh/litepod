@@ -75,20 +75,15 @@ async fn relay_endpoint(
     .bind(container_port as i64)
     .bind(server_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     if let Some(row) = existing {
-        let existing_server: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let existing_server: String = row.try_get(0)?;
         if existing_server != server_id {
             return Err(AppError::DatabaseError(
                 "Persisted relay endpoint does not match application server".into(),
             ));
         }
-        let port: i64 = row
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let port: i64 = row.try_get(1)?;
         return Ok(RelayEndpoint {
             server_id: existing_server,
             relay_port: u16::try_from(port)
@@ -99,14 +94,10 @@ async fn relay_endpoint(
     for _ in RELAY_PORT_MIN..=RELAY_PORT_MAX {
         let rows = sqlx::query("SELECT relay_port FROM application_relay_endpoints")
             .fetch_all(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
         let mut used = HashSet::new();
         for row in &rows {
-            used.insert(
-                row.try_get::<i64, _>(0)
-                    .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            );
+            used.insert(row.try_get::<i64, _>(0)?);
         }
         let Some(port) = (RELAY_PORT_MIN..=RELAY_PORT_MAX).find(|port| !used.contains(port)) else {
             return Err(AppError::ValidationError(
@@ -506,16 +497,13 @@ pub async fn sync_server_routes(
     let app_row = sqlx::query("SELECT id FROM applications WHERE server_id = ?1 LIMIT 1")
         .bind(&server.id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     drop(conn);
     let Some(app_row) = app_row else {
         // No applications on this server: nothing LitePod manages here.
         return Ok(0);
     };
-    let app_for_workspace: String = app_row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let app_for_workspace: String = app_row.try_get(0)?;
 
     let certificates_supported =
         setup::caddy_helper(server, &[OsString::from("certificates-check")])
@@ -749,14 +737,10 @@ pub async fn reconcile_running(state: &SharedState) -> Result<(usize, usize), Ap
          WHERE d.status = 'running' AND s.kind = 'ssh'",
     )
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut server_ids = Vec::new();
     for row in &rows {
-        server_ids.push(
-            row.try_get::<String, _>(0)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        );
+        server_ids.push(row.try_get::<String, _>(0)?);
     }
     let mut reconciled = 0;
     let mut failed = 0;
@@ -814,7 +798,7 @@ async fn running_relay_domains(
     .bind(server_id)
     .fetch_all(&state.db)
     .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))
+    .map_err(AppError::from)
 }
 
 // Boot and the supervisor share the first failed attempt, even across retries.
@@ -851,8 +835,7 @@ async fn reconcile_private_relays(
             )
             .bind(&domain_id)
             .fetch_optional(&state.db)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
             let Some((status, checked_at)) = running else {
                 return Ok(false);
             };
@@ -947,12 +930,9 @@ pub async fn remove_domain(
             )
             .bind(application_id)
             .fetch_all(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
             for row in &ports {
-                let relay_port: i64 = row
-                    .try_get(0)
-                    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+                let relay_port: i64 = row.try_get(0)?;
                 remove_relay(relay_port as u16).await;
             }
         }

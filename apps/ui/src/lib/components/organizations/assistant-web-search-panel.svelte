@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	/**
 	 * The organization's web search for the assistant and MCP agents.
 	 *
@@ -16,7 +17,7 @@
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import {
 		deleteWebSearch,
 		getWebSearch,
@@ -46,9 +47,7 @@
 		try {
 			setting = await getWebSearch(organizationId);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.assistant.search_load_failed'),
-			);
+			toastError(error, t('organizations.assistant.search_load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -67,8 +66,7 @@
 			apiKey = '';
 			baseUrl = '';
 		} catch (error) {
-			failure =
-				error instanceof Error ? error.message : t('organizations.assistant.search_save_failed');
+			failure = getErrorMessage(error, t('organizations.assistant.search_save_failed'));
 		} finally {
 			saving = false;
 		}
@@ -79,9 +77,7 @@
 		try {
 			setting = await setWebSearchEnabled(organizationId, enabled);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.assistant.search_update_failed'),
-			);
+			toastError(error, t('organizations.assistant.search_update_failed'));
 		} finally {
 			toggling = false;
 		}
@@ -94,9 +90,7 @@
 			setting = null;
 			confirmingDelete = false;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.assistant.search_delete_failed'),
-			);
+			toastError(error, t('organizations.assistant.search_delete_failed'));
 		} finally {
 			deleting = false;
 		}

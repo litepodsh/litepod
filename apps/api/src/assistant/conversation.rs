@@ -146,19 +146,14 @@ pub async fn pinned_model(
     .bind(organization_id)
     .bind(&actor.user_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
 
     let Some(row) = found else {
         return Ok(None);
     };
     use sqlx::Row;
-    let connection_id: Option<String> = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let model: Option<String> = row
-        .try_get(1)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let connection_id: Option<String> = row.try_get(0)?;
+    let model: Option<String> = row.try_get(1)?;
     // A conversation from before connections existed has neither; let it fall
     // back to the organization default rather than refusing to continue.
     Ok(connection_id.is_some().then_some((connection_id, model)))
@@ -183,8 +178,7 @@ async fn open_conversation(
         .bind(organization_id)
         .bind(&actor.user_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
         if found.is_some() {
             return Ok(id.to_owned());
         }
@@ -207,8 +201,7 @@ async fn open_conversation(
     .bind(model)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     // History is bounded, not archived. Drop the oldest entries now so a user
     // who chains short turns does not grow a list past the cap.
     prune_for_user_org(state, organization_id, &actor.user_id).await?;
@@ -237,8 +230,7 @@ pub async fn prune_for_user_org(
     .bind(user_id)
     .bind(MAX_CONVERSATIONS_PER_USER_ORG)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -266,8 +258,7 @@ pub(crate) async fn store_message(
     .bind(tool_arguments)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -562,30 +553,19 @@ pub async fn list(
         .bind(&actor.user_id)
         .fetch_all(&conn)
         .await,
-    }
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    }?;
 
     let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
-        let id: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let title: String = row
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let updated_at: i64 = row
-            .try_get(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let pending_actions: i64 = row
-            .try_get(3)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let id: String = row.try_get(0)?;
+        let title: String = row.try_get(1)?;
+        let updated_at: i64 = row.try_get(2)?;
+        let pending_actions: i64 = row.try_get(3)?;
 
         // Only populated when a query was supplied; column index 4 only exists
         // on the search query path, so we never read it without one.
         let (match_in, snippet) = if trimmed.is_some() {
-            let raw_snippet: Option<String> = row
-                .try_get(4)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            let raw_snippet: Option<String> = row.try_get(4)?;
             let title_match = title
                 .to_lowercase()
                 .contains(&trimmed.unwrap().to_lowercase());
@@ -642,8 +622,7 @@ pub async fn rename(
     .bind(organization_id)
     .bind(&actor.user_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     if updated.rows_affected() == 0 {
         return Err(AppError::ResourceNotFound);
     }
@@ -658,23 +637,14 @@ pub async fn rename(
     .bind(organization_id)
     .bind(&actor.user_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
 
     Ok(ConversationSummaryDto {
-        id: rows
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        title: rows
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        updated_at: rows
-            .try_get(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        pending_actions: rows
-            .try_get(3)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        id: rows.try_get(0)?,
+        title: rows.try_get(1)?,
+        updated_at: rows.try_get(2)?,
+        pending_actions: rows.try_get(3)?,
         match_in: None,
         snippet: None,
     })
@@ -695,41 +665,29 @@ pub async fn read(
     .bind(organization_id)
     .bind(&actor.user_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
-    let title: String = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let title: String = row.try_get(0)?;
 
     let rows = sqlx::query(
         "SELECT role, content, tool_name, created_at FROM assistant_messages WHERE conversation_id = ?1 ORDER BY created_at, id",
     )
     .bind(conversation_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
 
     let mut messages = Vec::with_capacity(rows.len());
     for row in &rows {
-        let role: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let role: String = row.try_get(0)?;
         // Raw tool traffic and system notes are replay material, not transcript.
         if role == "assistant_tool_call" || role == "tool" || role == "note" {
             continue;
         }
         messages.push(MessageDto {
             role,
-            content: row
-                .try_get(1)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            tool_name: row
-                .try_get(2)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            created_at: row
-                .try_get(3)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+            content: row.try_get(1)?,
+            tool_name: row.try_get(2)?,
+            created_at: row.try_get(3)?,
         });
     }
 

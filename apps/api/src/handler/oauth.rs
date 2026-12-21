@@ -438,8 +438,7 @@ async fn consent_handler(
                 ),
             },
         )
-        .await
-        .map_err(AppError::DatabaseError)?;
+        .await?;
         let _ = crate::security::security_events::record(
             &state,
             Some(&user.user_id),

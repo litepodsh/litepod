@@ -383,13 +383,11 @@ pub async fn delete_session_handler(
                     &session_id,
                     &auth_user.user_id,
                 )
-                .await
-                .map_err(AppError::DatabaseError)?;
+                .await?;
                 return match grant {
                     Some(code_digest) => {
                         crate::git::repositories::oauth::revoke_by_code(&state, &code_digest)
-                            .await
-                            .map_err(AppError::DatabaseError)?;
+                            .await?;
                         let _ = crate::security::security_events::record(
                             &state,
                             Some(&auth_user.user_id),

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime, parseTimestamp } from '#lib/utils/date-time.js';
 	import { onMount } from 'svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -8,13 +9,9 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import AdminCopyField from './admin-copy-field.svelte';
 	import AdminSortHeader from './admin-sort-header.svelte';
-	import {
-		adminTimestamp,
-		createAdminTableSort,
-		formatAdminDate,
-	} from './admin-table-sort.svelte.js';
+	import { createAdminTableSort } from './admin-table-sort.svelte.js';
 	import { listSecurityEvents, type SecurityEvent } from '#lib/clients/admin-security-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -37,7 +34,7 @@
 	let signInsAndOuts = $state(false);
 
 	const sortValues = {
-		when: (event) => adminTimestamp(event.created_at),
+		when: (event) => parseTimestamp(event.created_at),
 		action: (event) => event.action,
 		user: (event) => subject(event) ?? event.user_id,
 		ip: (event) => event.source_ip,
@@ -66,7 +63,7 @@
 		try {
 			events = await fetchPage();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('operations.security.request_failed'));
+			toastError(error, t('operations.security.request_failed'));
 		} finally {
 			loading = false;
 		}
@@ -77,7 +74,7 @@
 		try {
 			events = [...events, ...(await fetchPage(events.at(-1)?.id))];
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('operations.security.request_failed'));
+			toastError(error, t('operations.security.request_failed'));
 		} finally {
 			loadingMore = false;
 		}
@@ -168,7 +165,7 @@
 					{#each sorted as event (event.id)}
 						<tr class="border-b last:border-0 {event.flag ? 'bg-destructive/5' : ''}">
 							<td class="text-muted-foreground p-3 whitespace-nowrap">
-								{formatAdminDate(event.created_at)}
+								{formatDateTime(event.created_at)}
 							</td>
 							<td class="p-3">
 								<div class="flex flex-wrap items-center gap-1.5">

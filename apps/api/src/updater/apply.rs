@@ -248,7 +248,7 @@ where
 
     // 4. move the running container out of the way, then create + start
     // the replacement under the original name.
-    let old_name = format!("{container}-old-{}", jiff::Timestamp::now().as_second());
+    let old_name = format!("{container}-old-{}", crate::utils::now_secs());
     podman
         .containers()
         .get(container)

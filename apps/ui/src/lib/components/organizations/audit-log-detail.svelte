@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDate, formatDateTime, parseTimestamp } from '#lib/utils/date-time.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -23,13 +24,10 @@
 
 	let copiedField = $state<string | null>(null);
 
-	function formatDate(value: string): string {
-		return new Date(value.endsWith('Z') ? value : `${value}Z`).toLocaleString();
-	}
-
 	function formatRelative(value: string): string {
-		const date = new Date(value.endsWith('Z') ? value : `${value}Z`);
-		const diffMs = Date.now() - date.getTime();
+		const timestamp = parseTimestamp(value);
+		if (timestamp === null) return value;
+		const diffMs = Date.now() - timestamp;
 		const mins = Math.floor(diffMs / 60000);
 		if (mins < 1) return t('organizations.audit_logs.just_now');
 		if (mins < 60) return t('organizations.audit_logs.minutes_ago', { count: mins });
@@ -37,7 +35,7 @@
 		if (hours < 24) return t('organizations.audit_logs.hours_ago', { count: hours });
 		const days = Math.floor(hours / 24);
 		if (days < 30) return t('organizations.audit_logs.days_ago', { count: days });
-		return date.toLocaleDateString();
+		return formatDate(timestamp);
 	}
 
 	async function copy(text: string, field: string) {
@@ -116,7 +114,7 @@
 						<h3 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
 							{t('organizations.audit_logs.when')}
 						</h3>
-						<p class="text-sm">{formatDate(entry.created_at)}</p>
+						<p class="text-sm">{formatDateTime(entry.created_at)}</p>
 						<p class="text-muted-foreground text-xs">{formatRelative(entry.created_at)}</p>
 					</section>
 

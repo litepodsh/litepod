@@ -6,7 +6,7 @@
 		updateMetricsRetention,
 		type MetricsRetention,
 	} from '#lib/clients/container-metrics-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let { organizationId }: { organizationId: string } = $props();
@@ -47,7 +47,7 @@
 			toast.success(t('organizations.metrics_retention.updated'));
 		} catch (err) {
 			days = current.retention_days;
-			toast.error(err instanceof Error ? err.message : t('organizations.metrics_retention.failed'));
+			toastError(err, t('organizations.metrics_retention.failed'));
 		} finally {
 			saving = false;
 		}

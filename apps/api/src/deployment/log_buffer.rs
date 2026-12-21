@@ -164,21 +164,14 @@ async fn resolve_run_start(
     )
     .bind(run_id)
     .fetch_one(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let start_sequence: i64 = seq_row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
+    let start_sequence: i64 = seq_row.try_get(0)?;
     let job_row = sqlx::query("SELECT id FROM deployment_jobs WHERE run_id = ?1")
         .bind(run_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let job_id: Option<String> = match job_row {
-        Some(row) => Some(
-            row.try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        ),
+        Some(row) => Some(row.try_get(0)?),
         None => None,
     };
     Ok((job_id, start_sequence))

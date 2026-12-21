@@ -517,7 +517,7 @@ pub async fn enqueue(
             .bind(application_id)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
     super::queue::enqueue(
@@ -610,7 +610,7 @@ pub async fn enqueue_rollback(
             .bind(application_id)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
     super::queue::enqueue(

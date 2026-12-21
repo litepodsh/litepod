@@ -42,16 +42,3 @@ export function createAdminTableSort<Row, Column extends string>(
 		},
 	};
 }
-
-export function adminTimestamp(iso: string | null | undefined) {
-	if (!iso) return null;
-	// SQLite's datetime('now') omits the UTC offset.
-	const timestamp = Date.parse(iso.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/, '$1T$2Z'));
-	return Number.isNaN(timestamp) ? null : timestamp;
-}
-
-export function formatAdminDate(iso: string | null | undefined) {
-	if (!iso) return '—';
-	const timestamp = adminTimestamp(iso);
-	return timestamp === null ? iso : new Date(timestamp).toLocaleString();
-}

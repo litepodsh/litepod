@@ -101,20 +101,13 @@ pub async fn assert_no_local_scheduled_tasks(state: &SharedState) -> Result<(), 
          LIMIT 1",
     )
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let Some(row) = row else {
         return Ok(());
     };
-    let id: String = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let name: String = row
-        .try_get(1)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let server_id: String = row
-        .try_get(2)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let id: String = row.try_get(0)?;
+    let name: String = row.try_get(1)?;
+    let server_id: String = row.try_get(2)?;
     Err(AppError::ValidationError(format!(
         "IS_CLOUD=true cannot start while scheduled task '{name}' ({id}) is assigned to non-remote server '{server_id}'"
     )))
@@ -128,50 +121,20 @@ pub async fn assert_no_local_scheduled_tasks(state: &SharedState) -> Result<(), 
 fn read_execution(row: &sqlx::sqlite::SqliteRow) -> Result<ScheduledTaskExecutionDto, AppError> {
     use sqlx::Row;
     Ok(ScheduledTaskExecutionDto {
-        id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        task_id: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        trigger: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        status: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        runner: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        image: row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        network_access: row
-            .try_get::<i64, _>(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            != 0,
-        server_id: row
-            .try_get(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        queued_at: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        started_at: row
-            .try_get(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        finished_at: row
-            .try_get(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        exit_code: row
-            .try_get(11)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        error: row
-            .try_get(12)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        logs_truncated: row
-            .try_get::<i64, _>(13)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            != 0,
+        id: row.try_get(0)?,
+        task_id: row.try_get(1)?,
+        trigger: row.try_get(2)?,
+        status: row.try_get(3)?,
+        runner: row.try_get(4)?,
+        image: row.try_get(5)?,
+        network_access: row.try_get::<i64, _>(6)? != 0,
+        server_id: row.try_get(7)?,
+        queued_at: row.try_get(8)?,
+        started_at: row.try_get(9)?,
+        finished_at: row.try_get(10)?,
+        exit_code: row.try_get(11)?,
+        error: row.try_get(12)?,
+        logs_truncated: row.try_get::<i64, _>(13)? != 0,
     })
 }
 
@@ -289,8 +252,7 @@ async fn application_belongs_to_organization(
     .bind(application_id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(row.is_some())
 }
 
@@ -313,65 +275,25 @@ pub fn next_run_at(expression: &str) -> Result<i64, AppError> {
 fn read_task(row: &sqlx::sqlite::SqliteRow) -> Result<ScheduledTaskDto, AppError> {
     use sqlx::Row;
     Ok(ScheduledTaskDto {
-        id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        organization_id: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        name: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        description: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        cron_expression: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        runner: row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        image: row
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        shell: row
-            .try_get(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        timeout_seconds: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        network_access: row
-            .try_get::<i64, _>(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            != 0,
-        enabled: row
-            .try_get::<i64, _>(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            != 0,
-        server_id: row
-            .try_get(11)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        next_run_at: row
-            .try_get(12)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        active_execution_id: row
-            .try_get(13)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        created_at: row
-            .try_get(14)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        updated_at: row
-            .try_get(15)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        application_id: row
-            .try_get(16)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        compose_service: row
-            .try_get(17)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        folder: row
-            .try_get(18)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        id: row.try_get(0)?,
+        organization_id: row.try_get(1)?,
+        name: row.try_get(2)?,
+        description: row.try_get(3)?,
+        cron_expression: row.try_get(4)?,
+        runner: row.try_get(5)?,
+        image: row.try_get(6)?,
+        shell: row.try_get(7)?,
+        timeout_seconds: row.try_get(8)?,
+        network_access: row.try_get::<i64, _>(9)? != 0,
+        enabled: row.try_get::<i64, _>(10)? != 0,
+        server_id: row.try_get(11)?,
+        next_run_at: row.try_get(12)?,
+        active_execution_id: row.try_get(13)?,
+        created_at: row.try_get(14)?,
+        updated_at: row.try_get(15)?,
+        application_id: row.try_get(16)?,
+        compose_service: row.try_get(17)?,
+        folder: row.try_get(18)?,
     })
 }
 
@@ -387,8 +309,7 @@ pub async fn get(
     .bind(task_id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     row.map(|row| read_task(&row))
         .transpose()?
         .ok_or(AppError::ResourceNotFound)
@@ -404,8 +325,7 @@ pub async fn list(
     )))
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut tasks = Vec::new();
     for row in &rows {
         tasks.push(read_task(row)?);
@@ -472,8 +392,7 @@ pub async fn create(
         .bind(compose_service)
         .bind(req.folder.as_deref().unwrap_or_default().trim())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     get(state, organization_id, &id).await
 }
 
@@ -539,14 +458,11 @@ pub async fn get_detail(
             .bind(task_id)
             .bind(organization_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .await?
             .ok_or(AppError::ResourceNotFound)?;
     Ok(ScheduledTaskDetailDto {
         task,
-        script: row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        script: row.try_get(0)?,
     })
 }
 
@@ -637,8 +553,7 @@ pub async fn update(
         .bind(task_id)
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     get(state, organization_id, task_id).await
 }
 
@@ -658,8 +573,7 @@ pub async fn delete(
         .bind(task_id)
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -670,8 +584,7 @@ pub async fn history_retention_days(state: &SharedState) -> Result<i64, AppError
         "SELECT history_retention_days FROM scheduled_task_settings WHERE id = 1",
     )
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(days.unwrap_or(60))
 }
 
@@ -689,22 +602,19 @@ pub async fn purge_expired_history(state: &SharedState) -> Result<(), AppError> 
     )
     .bind(cutoff)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .rows_affected();
     let executions = sqlx::query("DELETE FROM scheduled_task_executions WHERE queued_at < ?1 AND status NOT IN ('queued', 'running')")
         .bind(cutoff)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .rows_affected();
     sqlx::query(
         "UPDATE scheduled_tasks SET active_execution_id = NULL, updated_at = ?1 WHERE active_execution_id NOT IN (SELECT id FROM scheduled_task_executions)",
     )
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     if executions > 0 {
         tracing::info!(%executions, %logs, "purged expired scheduled task history");
     }
@@ -731,16 +641,14 @@ pub async fn clear_history(
     .bind(task_id)
     .bind(organization_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     sqlx::query(
         "DELETE FROM scheduled_task_executions WHERE task_id = ?1 AND organization_id = ?2",
     )
     .bind(task_id)
     .bind(organization_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -770,8 +678,7 @@ pub async fn queue_run(
             .bind(now)
             .bind(&previous)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         super::live::finished(&previous, "replaced");
     }
     sqlx::query("INSERT INTO scheduled_task_executions (id, task_id, organization_id, trigger, runner, image, application_id, compose_service, network_access, server_id, shell, script, timeout_seconds, status, queued_at) SELECT ?1, id, organization_id, ?5, runner, image, application_id, compose_service, network_access, server_id, shell, script, timeout_seconds, 'queued', ?2 FROM scheduled_tasks WHERE id = ?3 AND organization_id = ?4")
@@ -781,16 +688,14 @@ pub async fn queue_run(
         .bind(organization_id)
         .bind(trigger)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     sqlx::query("UPDATE scheduled_tasks SET active_execution_id = ?1, updated_at = ?2 WHERE id = ?3 AND organization_id = ?4")
         .bind(id.clone())
         .bind(now)
         .bind(task_id)
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     get_execution(state, organization_id, task_id, &id).await
 }
 
@@ -808,27 +713,14 @@ pub async fn cancel_execution(
             .bind(task_id)
             .bind(execution_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
             .ok_or(AppError::ResourceNotFound)?;
-        let status: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let runner: String = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let server_id: String = row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let container_name: Option<String> = row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let process_group_id: Option<i64> = row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let application_id: Option<String> = row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let status: String = row.try_get(0)?;
+        let runner: String = row.try_get(1)?;
+        let server_id: String = row.try_get(2)?;
+        let container_name: Option<String> = row.try_get(3)?;
+        let process_group_id: Option<i64> = row.try_get(4)?;
+        let application_id: Option<String> = row.try_get(5)?;
         (
             status,
             runner,
@@ -852,7 +744,7 @@ pub async fn cancel_execution(
             .bind(execution_id)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
     let _ = sqlx::query("INSERT INTO scheduled_task_execution_logs (execution_id, sequence, stream, message, created_at) SELECT ?1, COALESCE(MAX(sequence) + 1, 0), 'system', ?2, ?3 FROM scheduled_task_execution_logs WHERE execution_id = ?1")
@@ -868,7 +760,7 @@ pub async fn cancel_execution(
             .bind(execution_id)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
     match runner.as_str() {
@@ -907,8 +799,7 @@ pub async fn list_executions(
         .bind(organization_id)
         .bind(task_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     rows.iter().map(read_execution).collect()
 }
 
@@ -924,8 +815,7 @@ pub async fn get_execution(
         .bind(task_id)
         .bind(execution_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .map(|row| read_execution(&row))
         .transpose()?
         .ok_or(AppError::ResourceNotFound)
@@ -946,36 +836,24 @@ pub async fn get_execution_detail(
         )
         .bind(execution_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ResourceNotFound)?;
         (
-            row.try_get::<Option<String>, _>(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get::<Option<String>, _>(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            row.try_get::<Option<String>, _>(0)?,
+            row.try_get::<Option<String>, _>(1)?,
         )
     };
     let rows = sqlx::query("SELECT sequence, stream, message, created_at FROM scheduled_task_execution_logs WHERE execution_id = ?1 ORDER BY sequence ASC")
         .bind(execution_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut logs = Vec::new();
     for row in &rows {
         logs.push(ScheduledTaskExecutionLogDto {
-            sequence: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            stream: row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            message: row
-                .try_get(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            created_at: row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            sequence: row.try_get(0)?,
+            stream: row.try_get(1)?,
+            message: row.try_get(2)?,
+            created_at: row.try_get(3)?,
         });
     }
     Ok(ScheduledTaskExecutionDetailDto {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { allowedHere } from '#lib/state/permissions.svelte.js';
 	import type { DomainInput } from '#lib/clients/project-client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -214,10 +215,10 @@
 				...dnsChecks,
 				[domain.id]: {
 					loading: false,
-					requestError:
-						caught instanceof Error
-							? caught.message
-							: t('projects.application_domains.could_not_validate_dns'),
+					requestError: getErrorMessage(
+						caught,
+						t('projects.application_domains.could_not_validate_dns'),
+					),
 				},
 			};
 		}

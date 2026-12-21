@@ -1,4 +1,11 @@
 <script lang="ts">
+	import { randomTemplatePassword } from '#lib/utils/env-secret-markers.js';
+	import {
+		optionalNumber,
+		validateTemplateName,
+		validatePublicPort,
+		validateRuntimeLimits,
+	} from './template-input.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import SoftCheckbox from '#lib/components/custom/soft-checkbox.svelte';
@@ -15,7 +22,7 @@
 		type ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
 	import { maskConnectionStringPassword } from '#lib/utils/connection-string.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { suggestedResourceName } from '#lib/utils/suggested-resource-name.js';
 
@@ -62,7 +69,7 @@
 		dockerImage = 'postgres:19';
 		databaseName = 'postgres';
 		databaseUser = 'postgres';
-		password = randomPassword();
+		password = randomTemplatePassword();
 		volumeName = '';
 		publicAccess = false;
 		hostPort = '';
@@ -73,18 +80,8 @@
 
 	reset();
 
-	function randomPassword(): string {
-		const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_=!';
-		const bytes = crypto.getRandomValues(new Uint8Array(24));
-		return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
-	}
-
 	function generatePassword() {
-		password = randomPassword();
-	}
-
-	function optionalNumber(value: number | ''): number | undefined {
-		return value === '' || !Number.isFinite(value) ? undefined : value;
+		password = randomTemplatePassword();
 	}
 
 	function input(): PostgresTemplateInput {
@@ -105,26 +102,9 @@
 	}
 
 	function validateConfiguration(): boolean {
-		if (!applicationName.trim()) {
-			toast.error(t('projects.template_common.application_name_required'));
-			return false;
-		}
-		const port = optionalNumber(hostPort);
-		if (
-			publicAccess &&
-			(port === undefined || !Number.isInteger(port) || port < 1 || port > 65535)
-		) {
-			toast.error(t('projects.template_common.public_port_invalid'));
-			return false;
-		}
-		if (
-			(runtimeCpuCores !== '' || runtimeMemoryMib !== '') &&
-			(!optionalNumber(runtimeCpuCores) || !optionalNumber(runtimeMemoryMib))
-		) {
-			toast.error(t('projects.template_common.runtime_limits_both_required'));
-			return false;
-		}
-		return true;
+		if (!validateTemplateName(applicationName)) return false;
+		if (!validatePublicPort(publicAccess, hostPort)) return false;
+		return validateRuntimeLimits(runtimeCpuCores, runtimeMemoryMib);
 	}
 
 	async function review() {
@@ -135,9 +115,7 @@
 			password = preview.resolved_password;
 			step = 'review';
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.template_postgres.preview_failed'),
-			);
+			toastError(error, t('projects.template_postgres.preview_failed'));
 		} finally {
 			previewing = false;
 		}
@@ -156,9 +134,7 @@
 			await onCreated(created);
 			onCancel();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.template_postgres.create_failed'),
-			);
+			toastError(error, t('projects.template_postgres.create_failed'));
 		} finally {
 			creating = false;
 		}

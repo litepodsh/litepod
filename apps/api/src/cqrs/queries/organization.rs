@@ -33,9 +33,7 @@ pub async fn list_my_organizations(
 }
 
 pub async fn list_all_organizations(state: &SharedState) -> Result<Vec<OrganizationDto>, AppError> {
-    let rows = organization::list_all_organizations(state)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let rows = organization::list_all_organizations(state).await?;
     Ok(rows
         .into_iter()
         .map(|r| OrganizationDto {

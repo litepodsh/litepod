@@ -78,21 +78,17 @@ fn parse_time(value: &str) -> Option<Time> {
 async fn last_scheduled_run(
     state: &SharedState,
 ) -> Result<Option<Timestamp>, crate::dtos::response::AppError> {
-    use crate::dtos::response::AppError;
     use sqlx::Row;
     let conn = crate::git::repositories::db::get_conn(state).await;
     let Some(row) = sqlx::query(
         "SELECT started_at FROM backup_history WHERE triggered_by = 'scheduled' ORDER BY started_at DESC LIMIT 1",
     )
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     else {
         return Ok(None);
     };
-    let started_at: i64 = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let started_at: i64 = row.try_get(0)?;
     Ok(Timestamp::from_millisecond(started_at).ok())
 }
 

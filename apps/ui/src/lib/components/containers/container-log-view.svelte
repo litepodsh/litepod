@@ -6,7 +6,7 @@
 	import '@xterm/xterm/css/xterm.css';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { loadNerdFont } from '#lib/utils/lazy-nerd-font.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { getContainerLogs, streamContainerLogs } from '#lib/clients/podman-console-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -64,9 +64,7 @@
 					'\r\n',
 			);
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.containers.logs_fetch_failed'),
-			);
+			toastError(err, t('organizations.containers.logs_fetch_failed'));
 		} finally {
 			busy = false;
 		}

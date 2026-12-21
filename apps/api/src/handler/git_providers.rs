@@ -250,7 +250,7 @@ pub async fn gitlab_oauth_status_handler(
         expires_at: status.expires_at,
         has_client_credentials: status.has_client_credentials,
         has_webhook_secret: status.has_webhook_secret,
-        webhook_url: git_providers::gitlab_oauth::git_webhook_url(&public, &provider_id),
+        webhook_url: git_providers::oauth::git_webhook_url(&public, &provider_id),
         redirect_uri: git_providers::gitlab_oauth::redirect_uri(&public, &provider_id),
     }))
 }
@@ -270,14 +270,11 @@ pub async fn git_webhook_status_handler(
     Path((_organization_id, provider_id)): Path<(String, String)>,
 ) -> Result<impl IntoResponse, AppError> {
     let public = git_providers::gitlab_oauth::public_url(&state).await?;
-    let secret = git_providers::gitlab_oauth::ensure_webhook_secret(
-        &state,
-        &provider_id,
-        &org.organization_id,
-    )
-    .await?;
+    let secret =
+        git_providers::oauth::ensure_webhook_secret(&state, &provider_id, &org.organization_id)
+            .await?;
     Ok(ok(GitWebhookStatusDto {
-        webhook_url: git_providers::gitlab_oauth::git_webhook_url(&public, &provider_id),
+        webhook_url: git_providers::oauth::git_webhook_url(&public, &provider_id),
         webhook_secret: secret,
     }))
 }
@@ -371,7 +368,7 @@ pub async fn bitbucket_oauth_status_handler(
         expires_at: status.expires_at,
         has_client_credentials: status.has_client_credentials,
         has_webhook_secret: status.has_webhook_secret,
-        webhook_url: git_providers::bitbucket_oauth::git_webhook_url(&public, &provider_id),
+        webhook_url: git_providers::oauth::git_webhook_url(&public, &provider_id),
         redirect_uri: status.redirect_uri,
     }))
 }
@@ -464,7 +461,7 @@ pub async fn gitea_oauth_status_handler(
         expires_at: status.expires_at,
         has_client_credentials: status.has_client_credentials,
         has_webhook_secret: status.has_webhook_secret,
-        webhook_url: git_providers::gitea_oauth::git_webhook_url(&public, &provider_id),
+        webhook_url: git_providers::oauth::git_webhook_url(&public, &provider_id),
         redirect_uri: git_providers::gitea_oauth::redirect_uri(&public, &provider_id),
     }))
 }

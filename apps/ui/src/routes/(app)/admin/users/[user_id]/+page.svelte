@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime, parseTimestamp } from '#lib/utils/date-time.js';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -6,11 +7,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import AdminCopyField from '#lib/components/admin/admin-copy-field.svelte';
 	import AdminSortHeader from '#lib/components/admin/admin-sort-header.svelte';
-	import {
-		adminTimestamp,
-		createAdminTableSort,
-		formatAdminDate,
-	} from '#lib/components/admin/admin-table-sort.svelte.js';
+	import { createAdminTableSort } from '#lib/components/admin/admin-table-sort.svelte.js';
 	import UserDisableDialog from '#lib/components/admin/user-disable-dialog.svelte';
 	import SecurityEventsTable from '#lib/components/admin/security-events-table.svelte';
 	import UserMcpConnections from '#lib/components/admin/user-mcp-connections.svelte';
@@ -23,7 +20,7 @@
 		type UserWithOrgs,
 	} from '#lib/clients/admin-users-client.js';
 	import { nameCurrentCrumb } from '#lib/state/page-header.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -38,7 +35,7 @@
 	const sortValues = {
 		organization: (org) => org.name,
 		role: (org) => org.role_name,
-		joined: (org) => adminTimestamp(org.joined_at),
+		joined: (org) => parseTimestamp(org.joined_at),
 	} satisfies Record<
 		string,
 		(org: UserWithOrgs['organizations'][number]) => string | number | null
@@ -71,7 +68,7 @@
 			await startSupportView(userId);
 			window.location.replace('/projects');
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('operations.users.support_failed'));
+			toastError(error, t('operations.users.support_failed'));
 			switching = false;
 		}
 	}
@@ -131,7 +128,7 @@
 		<dl class="grid gap-3 rounded-md border p-4 text-sm sm:grid-cols-2">
 			<div>
 				<dt class="text-muted-foreground text-xs">{t('operations.users.created')}</dt>
-				<dd class="font-medium">{formatAdminDate(user.created_at)}</dd>
+				<dd class="font-medium">{formatDateTime(user.created_at)}</dd>
 			</div>
 			<div>
 				<dt class="text-muted-foreground text-xs">{t('operations.users.organizations')}</dt>
@@ -139,7 +136,7 @@
 			</div>
 			<div>
 				<dt class="text-muted-foreground text-xs">{t('operations.users.last_login')}</dt>
-				<dd class="font-medium">{formatAdminDate(user.last_login_at)}</dd>
+				<dd class="font-medium">{formatDateTime(user.last_login_at)}</dd>
 			</div>
 			<div>
 				<dt class="text-muted-foreground text-xs">{t('operations.users.servers')}</dt>
@@ -188,7 +185,7 @@
 										<span class="text-muted-foreground ml-1 text-xs">{org.slug}</span>
 									</td>
 									<td class="p-3"><Badge variant="outline">{org.role_name}</Badge></td>
-									<td class="text-muted-foreground p-3">{formatAdminDate(org.joined_at)}</td>
+									<td class="text-muted-foreground p-3">{formatDateTime(org.joined_at)}</td>
 								</tr>
 							{/each}
 						</tbody>

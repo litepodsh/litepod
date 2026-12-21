@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import type { Snippet } from 'svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Command from '#lib/components/ui/command/index.js';
@@ -82,7 +83,7 @@
 		try {
 			items = await listConversations(organizationId, q || undefined);
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('common.assistant.history_load_failed');
+			error = getErrorMessage(err, t('common.assistant.history_load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -140,7 +141,7 @@
 			items = items.map((item) => (item.id === updated.id ? updated : item));
 			cancelEdit();
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('common.assistant.history_rename_failed');
+			error = getErrorMessage(err, t('common.assistant.history_rename_failed'));
 		} finally {
 			savingTitle = false;
 		}

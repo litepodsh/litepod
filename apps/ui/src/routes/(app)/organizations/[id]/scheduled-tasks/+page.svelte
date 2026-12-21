@@ -39,7 +39,7 @@
 	} from '#lib/components/scheduled-tasks/task-utils.js';
 	import { nextRuns } from '#lib/utils/cron.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
 	const organizationId = page.params.id!;
@@ -226,7 +226,7 @@
 			void loadRuns(data);
 			void loadAppNames();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('organizations.tasks.load_failed'));
+			toastError(error, t('organizations.tasks.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -290,9 +290,7 @@
 			sheetOpen = false;
 			dialogOpen = true;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.tasks.task_load_failed'),
-			);
+			toastError(error, t('organizations.tasks.task_load_failed'));
 		}
 	}
 
@@ -337,9 +335,7 @@
 			);
 		} catch (error) {
 			setEnabled(task.id, !enabled);
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.task_ui.toggle_failed'),
-			);
+			toastError(error, t('organizations.task_ui.toggle_failed'));
 		}
 	}
 
@@ -353,7 +349,7 @@
 			toast.success(t('organizations.tasks.deleted'));
 			deleteTask = null;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('organizations.tasks.delete_failed'));
+			toastError(error, t('organizations.tasks.delete_failed'));
 		}
 	}
 </script>

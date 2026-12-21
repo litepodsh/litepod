@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatFileSize } from '#lib/utils/bytes.js';
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import DatabaseBackupIcon from '@lucide/svelte/icons/database-backup';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
@@ -214,22 +216,6 @@
 		document.body.appendChild(a);
 		a.click();
 		document.body.removeChild(a);
-	}
-
-	function formatDate(ms: number | null): string {
-		return ms ? new Date(ms).toLocaleString() : '—';
-	}
-
-	function formatSize(bytes: number | null): string {
-		if (!bytes) return '—';
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		let value = bytes;
-		let unit = 0;
-		while (value >= 1024 && unit < units.length - 1) {
-			value /= 1024;
-			unit += 1;
-		}
-		return `${value.toFixed(1)} ${units[unit]}`;
 	}
 
 	function statusClass(status: string): string {
@@ -484,9 +470,9 @@
 							{#each history as backup (backup.id)}
 								<Table.Row>
 									<Table.Cell class="font-mono text-xs tabular-nums"
-										>{formatDate(backup.started_at)}</Table.Cell>
+										>{formatDateTime(backup.started_at || null)}</Table.Cell>
 									<Table.Cell class="font-mono text-xs tabular-nums"
-										>{formatDate(backup.finished_at)}</Table.Cell>
+										>{formatDateTime(backup.finished_at || null)}</Table.Cell>
 									<Table.Cell>
 										<span
 											class="inline-flex items-center gap-1.5 rounded-full corner-soft border border-current/25 px-2 py-0.5 text-xs font-medium {statusClass(
@@ -500,7 +486,7 @@
 										</span>
 									</Table.Cell>
 									<Table.Cell class="font-mono text-xs tabular-nums"
-										>{formatSize(backup.size_bytes)}</Table.Cell>
+										>{formatFileSize(backup.size_bytes || null)}</Table.Cell>
 									<Table.Cell class="text-sm capitalize">{backup.triggered_by}</Table.Cell>
 									<Table.Cell class="text-right">
 										<div class="flex items-center justify-end gap-1">

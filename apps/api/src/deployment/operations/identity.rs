@@ -59,18 +59,11 @@ pub(crate) async fn identity(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let project_name: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let env_name: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let app_name: String = row
-        .try_get(2)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let project_name: String = row.try_get(0)?;
+    let env_name: String = row.try_get(1)?;
+    let app_name: String = row.try_get(2)?;
     Ok(deployment_identity(
         &project_name,
         &env_name,
@@ -91,8 +84,7 @@ pub async fn ensure_deployment(state: &SharedState, application_id: &str) -> Res
     .bind(hostname)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -107,47 +99,25 @@ pub async fn deployment(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let artifact_id: Option<String> = row
-        .try_get(4)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let artifact_id: Option<String> = row.try_get(4)?;
     let artifact = artifact_id
         .map(|id| {
             Ok::<_, AppError>(ArtifactDto {
                 id,
-                filename: row
-                    .try_get(5)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                kind: row
-                    .try_get(6)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                byte_size: row
-                    .try_get(7)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                sha256: row
-                    .try_get(8)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                created_at: row
-                    .try_get(9)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+                filename: row.try_get(5)?,
+                kind: row.try_get(6)?,
+                byte_size: row.try_get(7)?,
+                sha256: row.try_get(8)?,
+                created_at: row.try_get(9)?,
             })
         })
         .transpose()?;
-    let mut status: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let config_stale = row
-        .try_get::<i64, _>(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        != 0;
-    let last_error: Option<String> = row
-        .try_get(2)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let deployed_at: Option<i64> = row
-        .try_get(3)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let mut status: String = row.try_get(0)?;
+    let config_stale = row.try_get::<i64, _>(1)? != 0;
+    let last_error: Option<String> = row.try_get(2)?;
+    let deployed_at: Option<i64> = row.try_get(3)?;
     drop(conn);
     let application_domains = domains::list(state, application_id).await?;
     let public_url = application_domains

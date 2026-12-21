@@ -8,7 +8,7 @@ vi.mock('#lib/clients/base-client.js', () => ({
 		data: { railpack_cache_freed: 2, railpack_cache_space: 2048, railpack_cache_skipped: 1 },
 	}),
 }));
-vi.mock('#lib/utils/toast.js', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 afterEach(cleanup);
 

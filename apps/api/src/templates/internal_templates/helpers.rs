@@ -1,3 +1,4 @@
+use crate::dtos::response::AppError;
 use crate::state::state::SharedState;
 
 /// The resource-detail card shows this next to the image name, so it must track the
@@ -60,9 +61,67 @@ pub(crate) fn resource_service_networks(application_id: &str) -> String {
     )
 }
 
+pub(super) async fn save_rotated_runtime_variable(
+    state: &SharedState,
+    application_id: &str,
+    name: &str,
+    value: &str,
+) -> Result<(), AppError> {
+    let encrypted =
+        crate::utils::security::encrypt_data(value, &crate::utils::security::get_encryption_key())
+            .map_err(AppError::InternalError)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| AppError::InternalError(error.to_string()))?
+        .as_millis() as i64;
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query(
+        "INSERT INTO application_environment_variables
+            (application_id, scope, name, encrypted_value, updated_at)
+         VALUES (?1, 'runtime', ?2, ?3, ?4)
+         ON CONFLICT(application_id, scope, name) DO UPDATE SET
+            encrypted_value = excluded.encrypted_value, updated_at = excluded.updated_at",
+    )
+    .bind(application_id)
+    .bind(name)
+    .bind(encrypted)
+    .bind(now)
+    .execute(&conn)
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{cleanup_database, seed_application, test_state};
+    use crate::utils::security::{decrypt_data, get_encryption_key};
+
+    #[tokio::test]
+    async fn rotation_replaces_the_encrypted_runtime_value() {
+        let (state, path) = test_state().await;
+        let (_, _, id) = seed_application(&state, "organization-a").await;
+        for value in ["first", "second"] {
+            save_rotated_runtime_variable(&state, &id, "PASSWORD", value)
+                .await
+                .unwrap();
+        }
+        let values: Vec<String> = sqlx::query_scalar(
+            "SELECT encrypted_value FROM application_environment_variables
+             WHERE application_id = ? AND scope = 'runtime' AND name = 'PASSWORD'",
+        )
+        .bind(id)
+        .fetch_all(&state.db)
+        .await
+        .unwrap();
+        cleanup_database(&path);
+        assert_eq!(values.len(), 1);
+        assert_ne!(values[0], "second");
+        assert_eq!(
+            decrypt_data(&values[0], &get_encryption_key()).unwrap(),
+            "second"
+        );
+    }
 
     /// The template's own Compose file and the override generated at deploy time
     /// both declare this network. If the logical key or the physical name ever

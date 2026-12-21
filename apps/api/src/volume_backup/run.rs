@@ -33,38 +33,34 @@ const TRANSFER_BUDGET: Duration = Duration::from_secs(1800);
 const POLICY_COLUMNS: &str = "volume_name, enabled, cron_expression, retention_count, next_run_at, updated_at, updated_by, s3_target_id, stop_app";
 const BACKUP_COLUMNS: &str = "id, volume_name, status, triggered_by, started_at, finished_at, size_bytes, s3_key, error_message, s3_target_id, group_id";
 
-fn db_err(e: sqlx::Error) -> AppError {
-    AppError::DatabaseError(e.to_string())
-}
-
 fn read_policy_row(row: &sqlx::sqlite::SqliteRow) -> Result<VolumeBackupPolicyDto, AppError> {
     Ok(VolumeBackupPolicyDto {
-        volume_name: row.try_get(0).map_err(db_err)?,
-        enabled: row.try_get::<i64, _>(1).map_err(db_err)? != 0,
-        cron_expression: row.try_get(2).map_err(db_err)?,
-        retention_count: row.try_get(3).map_err(db_err)?,
-        next_run_at: row.try_get(4).map_err(db_err)?,
-        updated_at: row.try_get(5).map_err(db_err)?,
-        updated_by: row.try_get(6).map_err(db_err)?,
-        s3_target_id: row.try_get(7).map_err(db_err)?,
+        volume_name: row.try_get(0)?,
+        enabled: row.try_get::<i64, _>(1)? != 0,
+        cron_expression: row.try_get(2)?,
+        retention_count: row.try_get(3)?,
+        next_run_at: row.try_get(4)?,
+        updated_at: row.try_get(5)?,
+        updated_by: row.try_get(6)?,
+        s3_target_id: row.try_get(7)?,
         default_available: false,
-        stop_app: row.try_get::<i64, _>(8).map_err(db_err)? != 0,
+        stop_app: row.try_get::<i64, _>(8)? != 0,
     })
 }
 
 fn read_backup_row(row: &sqlx::sqlite::SqliteRow) -> Result<VolumeBackupDto, AppError> {
     Ok(VolumeBackupDto {
-        id: row.try_get(0).map_err(db_err)?,
-        volume_name: row.try_get(1).map_err(db_err)?,
-        status: row.try_get(2).map_err(db_err)?,
-        triggered_by: row.try_get(3).map_err(db_err)?,
-        started_at: row.try_get(4).map_err(db_err)?,
-        finished_at: row.try_get(5).map_err(db_err)?,
-        size_bytes: row.try_get(6).map_err(db_err)?,
-        s3_key: row.try_get(7).map_err(db_err)?,
-        error_message: row.try_get(8).map_err(db_err)?,
-        s3_target_id: row.try_get(9).map_err(db_err)?,
-        group_id: row.try_get(10).map_err(db_err)?,
+        id: row.try_get(0)?,
+        volume_name: row.try_get(1)?,
+        status: row.try_get(2)?,
+        triggered_by: row.try_get(3)?,
+        started_at: row.try_get(4)?,
+        finished_at: row.try_get(5)?,
+        size_bytes: row.try_get(6)?,
+        s3_key: row.try_get(7)?,
+        error_message: row.try_get(8)?,
+        s3_target_id: row.try_get(9)?,
+        group_id: row.try_get(10)?,
     })
 }
 
@@ -77,8 +73,7 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
     )
     .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     Ok(())
 }
 
@@ -151,16 +146,14 @@ async fn read_policy(
     .bind(volume_name)
     .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {POLICY_COLUMNS} FROM volume_backup_policies WHERE application_id = ?1 AND volume_name = ?2"
     )))
     .bind(application_id)
     .bind(volume_name)
     .fetch_one(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     let mut policy = read_policy_row(&row)?;
     policy.default_available =
         !state.is_cloud && crate::backup::config::load(state).await?.is_some();
@@ -243,8 +236,7 @@ pub async fn set_policy(
     .bind(volume_name)
     .bind(req.stop_app)
     .execute(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     read_policy(state, application_id, volume_name).await
 }
 
@@ -280,8 +272,7 @@ async fn claim_run(
     .bind(s3_target_id)
     .bind(group_id)
     .execute(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     if inserted.rows_affected() == 0 {
         return Err(AppError::ValidationError(
             "A backup or restore of this volume is already running".into(),
@@ -424,10 +415,9 @@ async fn enforce_retention(
     .bind(application_id)
     .bind(volume_name)
     .fetch_all(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     for row in rows.iter().skip(retention) {
-        let id: String = row.try_get(0).map_err(db_err)?;
+        let id: String = row.try_get(0)?;
         // One failed delete must not abort the rest of the cleanup.
         let _ = remove_backup(state, application_id, volume_name, &id).await;
     }
@@ -456,22 +446,21 @@ async fn backup_row(
     .bind(application_id)
     .bind(volume_name)
     .fetch_optional(&conn)
-    .await
-    .map_err(db_err)?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
-    let status: String = row.try_get(4).map_err(db_err)?;
+    let status: String = row.try_get(4)?;
     if status == "running" {
         return Err(AppError::ValidationError(
             "This backup is still running".into(),
         ));
     }
     Ok(BackupRow {
-        size_bytes: row.try_get(5).map_err(db_err)?,
-        s3_key: row.try_get(0).map_err(db_err)?,
-        s3_target_id: row.try_get(1).map_err(db_err)?,
+        size_bytes: row.try_get(5)?,
+        s3_key: row.try_get(0)?,
+        s3_target_id: row.try_get(1)?,
         mount: Mount {
-            path: row.try_get(2).map_err(db_err)?,
-            service: row.try_get(3).map_err(db_err)?,
+            path: row.try_get(2)?,
+            service: row.try_get(3)?,
         },
     })
 }
@@ -506,8 +495,7 @@ pub async fn remove_backup(
     .bind(application_id)
     .bind(volume_name)
     .execute(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     Ok(())
 }
 
@@ -575,7 +563,9 @@ async fn spool_download(
 }
 
 // Check headers and the two tar end blocks before stopping the app or emptying any volume.
-pub(crate) fn validate_archive(mut file: impl std::io::Read + std::io::Seek) -> std::io::Result<()> {
+pub(crate) fn validate_archive(
+    mut file: impl std::io::Read + std::io::Seek,
+) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind, SeekFrom};
     let end = file.seek(SeekFrom::End(-1024))?;
     let mut trailer = [0; 1024];
@@ -1078,8 +1068,7 @@ pub async fn list_app_runs(
     )))
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     Ok(AppVolumeBackupsDto {
         default_available: !state.is_cloud && crate::backup::config::load(state).await?.is_some(),
         runs: rows.iter().map(read_backup_row).collect::<Result<_, _>>()?,
@@ -1260,14 +1249,13 @@ pub async fn restore_app_run(
     .bind(application_id)
     .bind(group_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db_err)?;
+    .await?;
     if rows.is_empty() {
         return Err(AppError::ResourceNotFound);
     }
     // Completeness first, so a partial run gets this message and not a lookup error.
     for row in &rows {
-        if row.try_get::<String, _>(2).map_err(db_err)? != "succeeded" {
+        if row.try_get::<String, _>(2)? != "succeeded" {
             return Err(AppError::ValidationError(
                 "Not every volume of this run was backed up; restore the volumes one by one instead"
                     .into(),
@@ -1276,8 +1264,8 @@ pub async fn restore_app_run(
     }
     let mut members = Vec::new();
     for row in &rows {
-        let id: String = row.try_get(0).map_err(db_err)?;
-        let volume_name: String = row.try_get(1).map_err(db_err)?;
+        let id: String = row.try_get(0)?;
+        let volume_name: String = row.try_get(1)?;
         let mount = app_volume(state, application_id, &volume_name).await?;
         let backup = backup_row(state, application_id, &volume_name, &id).await?;
         members.push((volume_name, mount, backup));

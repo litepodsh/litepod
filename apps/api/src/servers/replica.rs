@@ -53,11 +53,9 @@ pub async fn target_server_id(
     let row = sqlx::query("SELECT server_id FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    row.try_get::<Option<String>, _>(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))
+    row.try_get::<Option<String>, _>(0).map_err(AppError::from)
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	/**
 	 * The assistant. One component, two homes: docked it fills the sidebar's
 	 * column, detached it fills its own rail.
@@ -63,8 +64,7 @@
 		try {
 			await restore(organizationId, conversationId);
 		} catch (error) {
-			thread.error =
-				error instanceof Error ? error.message : t('common.assistant.conversation_gone');
+			thread.error = getErrorMessage(error, t('common.assistant.conversation_gone'));
 		}
 	}
 

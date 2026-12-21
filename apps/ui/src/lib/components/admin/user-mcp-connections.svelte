@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime, parseTimestamp } from '#lib/utils/date-time.js';
 	import { onMount } from 'svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -6,11 +7,7 @@
 	import AgentIcon from '#lib/components/icons/agent-icon.svelte';
 	import AdminCopyField from './admin-copy-field.svelte';
 	import AdminSortHeader from './admin-sort-header.svelte';
-	import {
-		adminTimestamp,
-		createAdminTableSort,
-		formatAdminDate,
-	} from './admin-table-sort.svelte.js';
+	import { createAdminTableSort } from './admin-table-sort.svelte.js';
 	import {
 		listUserMcpConnections,
 		revokeUserMcpConnection,
@@ -35,9 +32,9 @@
 		mcp_agent: (connection) => connection.client_name,
 		organization: (connection) => connection.organization_name,
 		status: (connection) => Number(!isOpen(connection)),
-		mcp_last_used: (connection) => adminTimestamp(connection.last_used_at),
-		created: (connection) => adminTimestamp(connection.created_at),
-		mcp_until: (connection) => adminTimestamp(connection.closed_at ?? connection.expires_at),
+		mcp_last_used: (connection) => parseTimestamp(connection.last_used_at),
+		created: (connection) => parseTimestamp(connection.created_at),
+		mcp_until: (connection) => parseTimestamp(connection.closed_at ?? connection.expires_at),
 	} satisfies Record<string, (connection: McpConnection) => string | number | null>;
 	const sort = createAdminTableSort(sortValues, 'created');
 	const sorted = $derived(sort.rows(connections.data ?? []));
@@ -45,7 +42,7 @@
 	// A grant left to lapse is never marked closed, so its expiry counts too.
 	function isOpen(connection: McpConnection) {
 		return (
-			connection.closed_at === null && (adminTimestamp(connection.expires_at) ?? 0) > Date.now()
+			connection.closed_at === null && (parseTimestamp(connection.expires_at) ?? 0) > Date.now()
 		);
 	}
 
@@ -92,7 +89,7 @@
 			<tbody>
 				{#each sorted as connection (connection.id)}
 					{@const open = isOpen(connection)}
-					{@const lastUsed = adminTimestamp(connection.last_used_at)}
+					{@const lastUsed = parseTimestamp(connection.last_used_at)}
 					<tr class="border-b last:border-0">
 						<td class="p-3 font-medium">
 							<AdminCopyField value={connection.client_name}>
@@ -111,7 +108,7 @@
 							{#if lastUsed !== null}
 								<time
 									datetime={new Date(lastUsed).toISOString()}
-									title={formatAdminDate(connection.last_used_at)}>
+									title={formatDateTime(connection.last_used_at)}>
 									{relativeTime(lastUsed, Date.now(), i18n.locale)}
 								</time>
 							{:else}
@@ -119,10 +116,10 @@
 							{/if}
 						</td>
 						<td class="text-muted-foreground p-3 whitespace-nowrap">
-							{formatAdminDate(connection.created_at)}
+							{formatDateTime(connection.created_at)}
 						</td>
 						<td class="text-muted-foreground p-3 whitespace-nowrap">
-							{formatAdminDate(connection.closed_at ?? connection.expires_at)}
+							{formatDateTime(connection.closed_at ?? connection.expires_at)}
 						</td>
 						<td class="p-3 text-right">
 							{#if open}

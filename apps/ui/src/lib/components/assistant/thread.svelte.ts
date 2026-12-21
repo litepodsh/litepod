@@ -1,3 +1,4 @@
+import { getErrorMessage } from '#lib/utils/error-message.js';
 /**
  * The transcript the panel renders, and the one place a turn is run.
  *
@@ -224,7 +225,7 @@ export async function ask(organizationId: string, question: string) {
 	} catch (error) {
 		// An aborted turn is the user's own doing, not a failure to report.
 		if (!controller.signal.aborted) {
-			thread.error = error instanceof Error ? error.message : 'The assistant did not answer.';
+			thread.error = getErrorMessage(error, 'The assistant did not answer.');
 		}
 	} finally {
 		if (inFlight === controller) inFlight = null;
@@ -280,7 +281,7 @@ export async function settle(
 		const settled = await settleAction(organizationId, action.id, decision);
 		if (card?.kind === 'action') card.action = settled;
 	} catch (error) {
-		thread.error = error instanceof Error ? error.message : 'That change could not be applied.';
+		thread.error = getErrorMessage(error, 'That change could not be applied.');
 		await syncAction(organizationId, action.id, card);
 	}
 }

@@ -27,40 +27,19 @@ pub async fn execute(state: SharedState, execution_id: String) -> Result<(), App
     )
     .bind(execution_id.clone())
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     else {
         return Ok(());
     };
-    let runner: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let image: String = row
-        .try_get::<Option<String>, _>(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        .unwrap_or_default();
-    let network_access = row
-        .try_get::<i64, _>(2)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        != 0;
-    let server_id: String = row
-        .try_get(3)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let shell: String = row
-        .try_get(4)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let script: String = row
-        .try_get(5)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let timeout_seconds: i64 = row
-        .try_get(6)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let application_id: Option<String> = row
-        .try_get(7)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let compose_service: Option<String> = row
-        .try_get(8)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let runner: String = row.try_get(0)?;
+    let image: String = row.try_get::<Option<String>, _>(1)?.unwrap_or_default();
+    let network_access = row.try_get::<i64, _>(2)? != 0;
+    let server_id: String = row.try_get(3)?;
+    let shell: String = row.try_get(4)?;
+    let script: String = row.try_get(5)?;
+    let timeout_seconds: i64 = row.try_get(6)?;
+    let application_id: Option<String> = row.try_get(7)?;
+    let compose_service: Option<String> = row.try_get(8)?;
     if runner == "application_exec" {
         let Some(application_id) = application_id else {
             finish(
@@ -219,13 +198,12 @@ async fn execute_local_ephemeral(
     }
     let container = podman.containers().get(&name);
     let now = crate::utils::now_ms();
-    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1, container_name = ?2 WHERE id = ?3 AND status = 'queued'").bind(now).bind(name.clone()).bind(execution_id.clone()).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1, container_name = ?2 WHERE id = ?3 AND status = 'queued'").bind(now).bind(name.clone()).bind(execution_id.clone()).execute(&conn).await?;
     sqlx::query("UPDATE scheduled_task_executions SET image = ?1 WHERE id = ?2")
         .bind(image.clone())
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let options = ContainerCreateOpts::builder()
         .name(&name)
         .image(&image)
@@ -327,8 +305,7 @@ async fn execute_local_ephemeral(
         .bind(exit_code)
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     if exit_code == 0 {
         finish(&state, &execution_id, "succeeded", None).await?;
     } else {
@@ -393,13 +370,12 @@ async fn execute_remote_ephemeral(
         return Ok(());
     }
     let now = crate::utils::now_ms();
-    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1, container_name = ?2 WHERE id = ?3 AND status = 'queued'").bind(now).bind(name.clone()).bind(execution_id.clone()).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1, container_name = ?2 WHERE id = ?3 AND status = 'queued'").bind(now).bind(name.clone()).bind(execution_id.clone()).execute(&conn).await?;
     sqlx::query("UPDATE scheduled_task_executions SET image = ?1 WHERE id = ?2")
         .bind(image.clone())
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let network = remote_network_arg(&runtime, network_access);
     let create_args: Vec<OsString> = vec![
         "create".into(),
@@ -509,8 +485,7 @@ async fn execute_remote_ephemeral(
         .bind(exit_code)
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     if exit_code == 0 {
         finish(&state, &execution_id, "succeeded", None).await?;
     } else {
@@ -570,8 +545,7 @@ async fn execute_application_exec(
         .bind(now)
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
 
     let runtime = match crate::servers::runtime::ServerRuntime::for_application(
         &state,
@@ -704,8 +678,7 @@ async fn execute_application_exec(
         .bind(exit_code)
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     if exit_code == 0 {
         finish(&state, &execution_id, "succeeded", None).await?;
     } else if exit_code == 127 && !shell_exists(&runtime, Some(&container_name), &shell).await {
@@ -1090,7 +1063,7 @@ async fn execute_remote_shell(
     }
     let conn = crate::git::repositories::db::get_conn(&state).await;
     let now = crate::utils::now_ms();
-    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1 WHERE id = ?2 AND status = 'queued'").bind(now).bind(execution_id.clone()).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1 WHERE id = ?2 AND status = 'queued'").bind(now).bind(execution_id.clone()).execute(&conn).await?;
     let pid_path = format!("/tmp/litepod-{execution_id}.pid");
     let code_path = format!("/tmp/litepod-{execution_id}.code");
     let script_quoted = script.replace('\'', "'\\''");
@@ -1180,8 +1153,7 @@ async fn execute_remote_shell(
         .bind(exit_code)
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     if exit_code == 0 {
         finish(&state, &execution_id, "succeeded", None).await?;
     } else if exit_code == 127 && !shell_exists(&runtime, None, &shell).await {
@@ -1303,8 +1275,8 @@ async fn wait_until_stopped(container: &podman_api::api::Container, timeout_seco
 pub async fn reconcile_on_startup(state: &SharedState) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let now = crate::utils::now_ms();
-    sqlx::query("UPDATE scheduled_task_executions SET status = 'interrupted', finished_at = ?1, error = ?2 WHERE status = 'queued' OR (status = 'running' AND runner IN ('litepod_api', 'remote_shell'))").bind(now).bind("Execution was interrupted by an API restart").execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    sqlx::query("UPDATE scheduled_tasks SET active_execution_id = NULL, updated_at = ?1 WHERE active_execution_id IN (SELECT id FROM scheduled_task_executions WHERE status NOT IN ('queued', 'running'))").bind(now).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    sqlx::query("UPDATE scheduled_task_executions SET status = 'interrupted', finished_at = ?1, error = ?2 WHERE status = 'queued' OR (status = 'running' AND runner IN ('litepod_api', 'remote_shell'))").bind(now).bind("Execution was interrupted by an API restart").execute(&conn).await?;
+    sqlx::query("UPDATE scheduled_tasks SET active_execution_id = NULL, updated_at = ?1 WHERE active_execution_id IN (SELECT id FROM scheduled_task_executions WHERE status NOT IN ('queued', 'running'))").bind(now).execute(&conn).await?;
     Ok(())
 }
 
@@ -1316,23 +1288,16 @@ pub async fn reconcile_running(state: &SharedState) -> Result<(), AppError> {
     let rows = sqlx::query("SELECT id, runner, server_id, container_name, started_at, timeout_seconds FROM scheduled_task_executions WHERE status = 'running' AND started_at IS NOT NULL AND started_at < ?1")
         .bind(now - 120_000)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut stale = Vec::new();
     for row in &rows {
         stale.push((
-            row.try_get::<String, _>(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get::<String, _>(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get::<String, _>(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get::<Option<String>, _>(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get::<i64, _>(4)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get::<i64, _>(5)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            row.try_get::<String, _>(0)?,
+            row.try_get::<String, _>(1)?,
+            row.try_get::<String, _>(2)?,
+            row.try_get::<Option<String>, _>(3)?,
+            row.try_get::<i64, _>(4)?,
+            row.try_get::<i64, _>(5)?,
         ));
     }
     for (execution_id, runner, server_id, container_name, started_at, timeout_seconds) in stale {
@@ -1589,7 +1554,7 @@ async fn execute_litepod_api(
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(&state).await;
     let now = crate::utils::now_ms();
-    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1 WHERE id = ?2 AND status = 'queued'").bind(now).bind(execution_id.clone()).execute(&conn).await.map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    sqlx::query("UPDATE scheduled_task_executions SET status = 'running', started_at = ?1 WHERE id = ?2 AND status = 'queued'").bind(now).bind(execution_id.clone()).execute(&conn).await?;
     let mut child = match Command::new(&shell)
         .arg("-c")
         .arg(script)
@@ -1661,8 +1626,7 @@ async fn execute_litepod_api(
         .bind(exit_code)
         .bind(execution_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     if exit_code == 0 {
         finish(&state, &execution_id, "succeeded", None).await?;
     } else {
@@ -1939,8 +1903,7 @@ async fn finish(
         .bind(error.clone())
         .bind(execution_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .rows_affected();
     if changed == 0 {
         return Ok(());
@@ -1958,8 +1921,7 @@ async fn finish(
         .bind(now)
         .bind(execution_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 

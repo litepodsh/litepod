@@ -291,8 +291,7 @@ pub async fn compose_deploy_handler(
             &env_id,
             &application_id,
         )
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
         let provided = body
             .as_ref()

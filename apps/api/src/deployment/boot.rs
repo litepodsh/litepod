@@ -24,13 +24,10 @@ pub async fn get_policy(
     let row = sqlx::query("SELECT boot_policy FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
     Ok(BootPolicyDto {
-        boot_policy: row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        boot_policy: row.try_get(0)?,
     })
 }
 
@@ -51,8 +48,7 @@ pub async fn set_policy(
             .bind(crate::utils::now_ms())
             .bind(application_id)
             .execute(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .await?
             .rows_affected();
     if changed == 0 {
         return Err(AppError::ApplicationNotFound);
@@ -71,8 +67,7 @@ pub async fn mark_stopped(state: &SharedState, application_id: &str) -> Result<(
     )
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 

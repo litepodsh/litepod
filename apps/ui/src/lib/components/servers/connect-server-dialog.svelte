@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
@@ -326,7 +327,7 @@
 				const command = await getTunnelCommand(organizationId, id);
 				if (id === serverId) tunnelCommand = command;
 			} catch (caught) {
-				stepError = caught instanceof Error ? caught.message : t('servers.connect.register_failed');
+				stepError = getErrorMessage(caught, t('servers.connect.register_failed'));
 			} finally {
 				busy = false;
 			}
@@ -375,7 +376,7 @@
 			await loadAuthorization(registration.server.id);
 			step = 2;
 		} catch (caught) {
-			stepError = caught instanceof Error ? caught.message : t('servers.connect.register_failed');
+			stepError = getErrorMessage(caught, t('servers.connect.register_failed'));
 		} finally {
 			busy = false;
 		}
@@ -394,7 +395,7 @@
 			verified = !!server.host_key_fingerprint && server.state === 'needs_setup';
 			step = 3;
 		} catch (caught) {
-			stepError = caught instanceof Error ? caught.message : t('servers.connect.ssh_unreachable');
+			stepError = getErrorMessage(caught, t('servers.connect.ssh_unreachable'));
 			step = reverse && !server?.host_key_fingerprint ? 2 : 3;
 		} finally {
 			busy = false;
@@ -411,7 +412,7 @@
 			// Facts are only reachable once the key is pinned, so preflight runs again here.
 			await testConnection();
 		} catch (caught) {
-			stepError = caught instanceof Error ? caught.message : t('servers.connect.confirm_failed');
+			stepError = getErrorMessage(caught, t('servers.connect.confirm_failed'));
 		} finally {
 			busy = false;
 		}
@@ -425,8 +426,7 @@
 			job = await setupServer(organizationId, serverId, repair);
 			step = 4;
 		} catch (caught) {
-			stepError =
-				caught instanceof Error ? caught.message : t('servers.connect.setup_start_failed');
+			stepError = getErrorMessage(caught, t('servers.connect.setup_start_failed'));
 		} finally {
 			busy = false;
 		}

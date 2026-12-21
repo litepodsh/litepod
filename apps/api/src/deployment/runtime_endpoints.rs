@@ -19,19 +19,11 @@ pub struct RuntimeEndpoint {
 
 fn row(row: &sqlx::sqlite::SqliteRow) -> Result<RuntimeEndpoint, AppError> {
     use sqlx::Row;
-    let host_port: i64 = row
-        .try_get(2)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let container_port: i64 = row
-        .try_get(3)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let host_port: i64 = row.try_get(2)?;
+    let container_port: i64 = row.try_get(3)?;
     Ok(RuntimeEndpoint {
-        application_id: row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        server_id: row
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        application_id: row.try_get(0)?,
+        server_id: row.try_get(1)?,
         host_port: u16::try_from(host_port).map_err(|_| {
             AppError::DatabaseError("Invalid persisted remote endpoint port".into())
         })?,
@@ -51,8 +43,7 @@ pub async fn get(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|record| row(&record))
     .transpose()
 }
@@ -74,8 +65,7 @@ pub async fn get_for_service(
     .bind(server_id)
     .bind(container_port as i64)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|record| row(&record))
     .transpose()
 }
@@ -94,8 +84,7 @@ pub async fn remove_stale_for_application(
     .bind(application_id)
     .bind(current_container_port as i64)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -124,31 +113,22 @@ pub async fn ensure_remote(
             let placement = sqlx::query("SELECT server_id FROM applications WHERE id = ?1")
                 .bind(application_id)
                 .fetch_optional(&conn)
-                .await
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?
+                .await?
                 .ok_or(AppError::ApplicationNotFound)?;
-            placement
-                .try_get::<Option<String>, _>(0)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?
-                .ok_or_else(|| {
-                    AppError::ValidationError(
-                        "This application targets a server group; deploy through a replica".into(),
-                    )
-                })?
+            placement.try_get::<Option<String>, _>(0)?.ok_or_else(|| {
+                AppError::ValidationError(
+                    "This application targets a server group; deploy through a replica".into(),
+                )
+            })?
         }
     };
     let placement = sqlx::query("SELECT kind, state FROM servers WHERE id = ?1")
         .bind(&server_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    let kind: String = placement
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let server_state: String = placement
-        .try_get(1)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let kind: String = placement.try_get(0)?;
+    let server_state: String = placement.try_get(1)?;
 
     if kind == "local" {
         return Ok(None);
@@ -176,14 +156,10 @@ pub async fn ensure_remote(
             sqlx::query("SELECT host_port FROM application_runtime_endpoints WHERE server_id = ?1")
                 .bind(server_id.clone())
                 .fetch_all(&conn)
-                .await
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+                .await?;
         let mut taken = std::collections::HashSet::new();
         for row in &taken_rows {
-            taken.insert(
-                row.try_get::<i64, _>(0)
-                    .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            );
+            taken.insert(row.try_get::<i64, _>(0)?);
         }
         let Some(host_port) =
             (REMOTE_PORT_MIN..=REMOTE_PORT_MAX).find(|port| !taken.contains(port))

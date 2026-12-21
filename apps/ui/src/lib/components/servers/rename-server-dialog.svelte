@@ -4,7 +4,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { renameServer, type Server } from '#lib/clients/server-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -44,7 +44,7 @@
 			toast.success(t('organizations.servers.renamed', { name: updated.name }));
 			open = false;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.servers.rename_failed'));
+			toastError(err, t('organizations.servers.rename_failed'));
 		} finally {
 			saving = false;
 		}

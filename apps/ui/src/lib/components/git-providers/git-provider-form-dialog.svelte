@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -14,7 +15,7 @@
 		type GitRepositoryDto,
 	} from '#lib/clients/git-provider-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 
 	// Gitea and Forgejo issue OAuth2 tokens (sent as basic auth `oauth2:<token>`) as well as
 	// personal access tokens (sent in the `Authorization: token` header).
@@ -167,8 +168,7 @@
 			if (requestVersion === testRequestVersion) testedRepositories = repositories;
 		} catch (error) {
 			if (requestVersion === testRequestVersion)
-				testError =
-					error instanceof Error ? error.message : t('git-providers.form-dialog.test_failed');
+				testError = getErrorMessage(error, t('git-providers.form-dialog.test_failed'));
 		} finally {
 			testing = false;
 		}
@@ -200,9 +200,7 @@
 			});
 			open = false;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('git-providers.form-dialog.save_failed'),
-			);
+			toastError(error, t('git-providers.form-dialog.save_failed'));
 		} finally {
 			saving = false;
 		}

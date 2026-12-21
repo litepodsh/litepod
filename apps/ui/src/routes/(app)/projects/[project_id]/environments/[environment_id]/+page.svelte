@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { allowed } from '#lib/state/permissions.svelte.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import AccessPanel from '#lib/components/access/access-panel.svelte';
@@ -56,7 +57,7 @@
 		resolveSelectedOrganization,
 		setSelectedOrganizationId,
 	} from '#lib/utils/selected-organization.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { invalidateOnboarding } from '#lib/state/onboarding.svelte.js';
 	import { setPageBreadcrumbs, setProjectsOnlyCrumb } from '#lib/state/page-header.svelte.js';
 	import EnvironmentCanvas from '#lib/components/projects/environment-canvas.svelte';
@@ -546,7 +547,7 @@
 			if (cancelled || revision !== projectRevision) return;
 			detail = null;
 			environment = null;
-			error = caught instanceof Error ? caught.message : t('projects.projects.unable_to_load');
+			error = getErrorMessage(caught, t('projects.projects.unable_to_load'));
 		} finally {
 			if (!cancelled && revision === projectRevision) {
 				loading = false;
@@ -573,10 +574,7 @@
 					setSelectedOrganizationId(organization.id);
 				} catch (caught) {
 					if (cancelled) return;
-					error =
-						caught instanceof Error
-							? caught.message
-							: t('projects.environment.load_organizations_failed');
+					error = getErrorMessage(caught, t('projects.environment.load_organizations_failed'));
 					loading = false;
 					return;
 				}
@@ -723,124 +721,32 @@
 	$effect(() => {
 		if (page.url.searchParams.get('new') !== 'app') return;
 		void goto(page.url.pathname, { replaceState: true });
-		void openCreateApplication();
+		void openCreateDialog('blank');
 	});
 
-	async function openCreateApplication() {
+	async function openCreateDialog(mode: 'blank' | 'catalog' | 'database') {
 		if (deploymentNotice) {
 			toast.info(deploymentNotice);
 			return;
 		}
-		editingApplication = null;
-		applicationCreateMode = 'blank';
-		applicationDialogOpen = true;
+		if (mode === 'database') {
+			databaseTemplateDialogOpen = true;
+		} else {
+			editingApplication = null;
+			applicationCreateMode = mode;
+			applicationDialogOpen = true;
+		}
 		try {
 			readyServers = organizationId ? await listReadyServers(organizationId) : [];
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('projects.environment.failed_load_ready_servers'),
-			);
+			toastError(caught, t('projects.environment.failed_load_ready_servers'));
 		}
 	}
 
-	function openCreateCatalogTemplate() {
-		if (deploymentNotice) {
-			toast.info(deploymentNotice);
-			return;
-		}
-		editingApplication = null;
-		applicationCreateMode = 'catalog';
-		applicationDialogOpen = true;
-		if (organizationId)
-			void listReadyServers(organizationId)
-				.then((servers) => (readyServers = servers))
-				.catch((caught) =>
-					toast.error(
-						caught instanceof Error
-							? caught.message
-							: t('projects.environment.failed_load_ready_servers'),
-					),
-				);
-	}
-
-	function openCreateDatabase() {
-		if (deploymentNotice) {
-			toast.info(deploymentNotice);
-			return;
-		}
-		databaseTemplateDialogOpen = true;
-		if (organizationId)
-			void listReadyServers(organizationId)
-				.then((servers) => (readyServers = servers))
-				.catch((caught) =>
-					toast.error(
-						caught instanceof Error
-							? caught.message
-							: t('projects.environment.failed_load_ready_servers'),
-					),
-				);
-	}
-
-	async function handlePostgresCreated(created: { application: ApplicationDto }) {
+	async function handleDatabaseCreated(created: { application: ApplicationDto }, message: string) {
 		if (!environment) return;
 		await loadProject(projectId, environmentReference);
-		toast.success(t('projects.environment.created_postgres'));
-		await goto(
-			`${environmentApplicationsHref(projectId, environment.name)}/${encodeURIComponent(created.application.id)}`,
-		);
-	}
-
-	async function handleMariaDbCreated(created: { application: ApplicationDto }) {
-		if (!environment) return;
-		await loadProject(projectId, environmentReference);
-		toast.success(t('projects.environment.created_mariadb'));
-		await goto(
-			`${environmentApplicationsHref(projectId, environment.name)}/${encodeURIComponent(created.application.id)}`,
-		);
-	}
-
-	async function handleDragonflyDbCreated(created: { application: ApplicationDto }) {
-		if (!environment) return;
-		await loadProject(projectId, environmentReference);
-		toast.success(t('projects.environment.created_dragonfly'));
-		await goto(
-			`${environmentApplicationsHref(projectId, environment.name)}/${encodeURIComponent(created.application.id)}`,
-		);
-	}
-
-	async function handleKeyDbCreated(created: { application: ApplicationDto }) {
-		if (!environment) return;
-		await loadProject(projectId, environmentReference);
-		toast.success(t('projects.environment.created_keydb'));
-		await goto(
-			`${environmentApplicationsHref(projectId, environment.name)}/${encodeURIComponent(created.application.id)}`,
-		);
-	}
-
-	async function handleSqlServerCreated(created: { application: ApplicationDto }) {
-		if (!environment) return;
-		await loadProject(projectId, environmentReference);
-		toast.success(t('projects.environment.created_sqlserver'));
-		await goto(
-			`${environmentApplicationsHref(projectId, environment.name)}/${encodeURIComponent(created.application.id)}`,
-		);
-	}
-
-	async function handleMongoDbCreated(created: { application: ApplicationDto }) {
-		if (!environment) return;
-		await loadProject(projectId, environmentReference);
-		toast.success(t('projects.environment.created_mongodb'));
-		await goto(
-			`${environmentApplicationsHref(projectId, environment.name)}/${encodeURIComponent(created.application.id)}`,
-		);
-	}
-
-	async function handleClickHouseCreated(created: { application: ApplicationDto }) {
-		if (!environment) return;
-		await loadProject(projectId, environmentReference);
-		toast.success(t('projects.environment.created_clickhouse'));
+		toast.success(message);
 		await goto(
 			`${environmentApplicationsHref(projectId, environment.name)}/${encodeURIComponent(created.application.id)}`,
 		);
@@ -937,13 +843,13 @@
 			{/snippet}
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="end">
-			<DropdownMenu.Item onclick={openCreateApplication}>
+			<DropdownMenu.Item onclick={() => openCreateDialog('blank')}>
 				<AppWindowIcon />{t('projects.environment.application')}
 			</DropdownMenu.Item>
-			<DropdownMenu.Item onclick={openCreateCatalogTemplate}>
+			<DropdownMenu.Item onclick={() => openCreateDialog('catalog')}>
 				<BoxesIcon />{t('projects.environment.template')}
 			</DropdownMenu.Item>
-			<DropdownMenu.Item onclick={openCreateDatabase}>
+			<DropdownMenu.Item onclick={() => openCreateDialog('database')}>
 				<DatabaseIcon />{t('projects.environment.database')}
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>
@@ -1417,13 +1323,7 @@
 		{projectId}
 		environmentId={environment.id}
 		servers={readyServers}
-		onPostgresCreated={handlePostgresCreated}
-		onMariaDbCreated={handleMariaDbCreated}
-		onDragonflyDbCreated={handleDragonflyDbCreated}
-		onKeyDbCreated={handleKeyDbCreated}
-		onSqlServerCreated={handleSqlServerCreated}
-		onMongoDbCreated={handleMongoDbCreated}
-		onClickHouseCreated={handleClickHouseCreated} />
+		onCreated={handleDatabaseCreated} />
 {/if}
 <DeleteResourceDialog
 	bind:open={deleteDialogOpen}

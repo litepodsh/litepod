@@ -13,7 +13,7 @@
 		type GitWebhookStatusDto,
 	} from '#lib/clients/git-provider-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 
 	let { provider, organizationId }: { provider: GitProviderDto; organizationId: string } = $props();
 
@@ -30,9 +30,7 @@
 			// Editors and above. A Viewer gets a 403 — that's the expected answer for
 			// them, not a failure, so the card just stays empty.
 			if (!(error instanceof ApiError && error.status === 403)) {
-				toast.error(
-					error instanceof Error ? error.message : t('git-providers.webhook.load_failed'),
-				);
+				toastError(error, t('git-providers.webhook.load_failed'));
 			}
 		} finally {
 			loading = false;

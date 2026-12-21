@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge, badgeVariants } from '#lib/components/ui/badge/index.js';
@@ -19,7 +20,7 @@
 		listCatalogTemplates,
 		type CatalogTemplate,
 	} from '#lib/clients/template-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { tabIndexFromKeydown } from '#lib/utils/tab-shortcut.js';
 	import IconUploadButton from '#lib/components/icon-upload-button.svelte';
@@ -328,10 +329,10 @@
 					})
 					.catch((error) => {
 						if (requestId === catalogRequestId)
-							templatesError =
-								error instanceof Error
-									? error.message
-									: t('projects.application_form.failed_load_templates');
+							templatesError = getErrorMessage(
+								error,
+								t('projects.application_form.failed_load_templates'),
+							);
 					})
 					.finally(() => {
 						if (requestId === catalogRequestId) templatesLoading = false;
@@ -376,10 +377,10 @@
 			if (requestId === detailRequestId) selectedTemplate = template;
 		} catch (error) {
 			if (requestId === detailRequestId)
-				detailError =
-					error instanceof Error
-						? error.message
-						: t('projects.application_form.failed_load_template_details');
+				detailError = getErrorMessage(
+					error,
+					t('projects.application_form.failed_load_template_details'),
+				);
 		} finally {
 			if (requestId === detailRequestId) detailLoading = false;
 		}
@@ -396,11 +397,7 @@
 			await onCreateFromTemplate(selectedTemplate.id, serverId);
 			open = false;
 		} catch (error) {
-			toast.error(
-				error instanceof Error
-					? error.message
-					: t('projects.application_form.failed_create_application'),
-			);
+			toastError(error, t('projects.application_form.failed_create_application'));
 		} finally {
 			saving = false;
 		}
@@ -432,11 +429,7 @@
 			});
 			open = false;
 		} catch (error) {
-			toast.error(
-				error instanceof Error
-					? error.message
-					: t('projects.application_form.failed_save_application'),
-			);
+			toastError(error, t('projects.application_form.failed_save_application'));
 		} finally {
 			saving = false;
 		}

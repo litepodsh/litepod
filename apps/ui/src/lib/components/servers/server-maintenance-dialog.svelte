@@ -24,7 +24,7 @@
 		type Server,
 		type ServerMaintenanceResult,
 	} from '#lib/clients/server-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -117,10 +117,9 @@
 			}
 			onDone?.();
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('servers.maintenance.action_failed_toast', { action: actionLabel(action) }),
+			toastError(
+				caught,
+				t('servers.maintenance.action_failed_toast', { action: actionLabel(action) }),
 			);
 		} finally {
 			running = null;
@@ -141,9 +140,7 @@
 				toast.error(t('servers.maintenance.restart_failed_toast', { name: server.name }));
 			}
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('servers.maintenance.restart_failed'),
-			);
+			toastError(caught, t('servers.maintenance.restart_failed'));
 		} finally {
 			running = null;
 		}

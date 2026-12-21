@@ -40,8 +40,7 @@ pub async fn conversation_for(
     .bind(&actor.user_id)
     .bind(&title)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     if let Some(id) = found {
         return Ok(id);
     }
@@ -57,8 +56,7 @@ pub async fn conversation_for(
     .bind(&title)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(id)
 }
 

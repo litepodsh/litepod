@@ -4,7 +4,7 @@
 	 * client. Off is the real off: the endpoint refuses every call while this
 	 * is false.
 	 */
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import SoftSwitch from '#lib/components/custom/soft-switch.svelte';
 	import CopyButton from '#lib/components/custom/copy-button.svelte';
@@ -62,7 +62,7 @@
 			organization.mcp_enabled = updated.mcp_enabled;
 		} catch (error) {
 			organization.mcp_enabled = previous;
-			toast.error(error instanceof Error ? error.message : t('organizations.mcp.update_failed'));
+			toastError(error, t('organizations.mcp.update_failed'));
 		} finally {
 			saving = false;
 		}

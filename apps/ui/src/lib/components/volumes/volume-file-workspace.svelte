@@ -7,7 +7,7 @@
 		WorkspaceEntry,
 		WorkspaceFile,
 	} from '#lib/clients/volume-workspace-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { loadNerdFont } from '#lib/utils/lazy-nerd-font.js';
 	import { loadMonaco } from '#lib/utils/load-monaco.js';
@@ -126,7 +126,7 @@
 			else entries = listing.entries;
 			updateTree();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.volume_files.list_failed'));
+			toastError(error, t('projects.volume_files.list_failed'));
 		} finally {
 			loading = false;
 		}
@@ -149,10 +149,7 @@
 			await tick();
 			if (version === selectionVersion && file.is_text) await formatEditor(file.path, false);
 		} catch (error) {
-			if (version === selectionVersion)
-				toast.error(
-					error instanceof Error ? error.message : t('projects.volume_files.open_failed'),
-				);
+			if (version === selectionVersion) toastError(error, t('projects.volume_files.open_failed'));
 		} finally {
 			if (version === selectionVersion) {
 				pendingPath = null;
@@ -223,7 +220,7 @@
 			selected = await client.save(selected.path, editor.getValue());
 			toast.success(t('projects.volume_files.saved_toast', { path: selected.path }));
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.volume_files.save_failed'));
+			toastError(error, t('projects.volume_files.save_failed'));
 		} finally {
 			saving = false;
 		}
@@ -240,10 +237,7 @@
 			if (selected?.path === path) editor.setValue(formatted);
 			if (announce) toast.success(t('projects.volume_files.formatted_toast'));
 		} catch (error) {
-			if (announce)
-				toast.error(
-					error instanceof Error ? error.message : t('projects.volume_files.format_failed'),
-				);
+			if (announce) toastError(error, t('projects.volume_files.format_failed'));
 		} finally {
 			formatting = false;
 		}
@@ -263,9 +257,7 @@
 			updateTree();
 			toast.success(t('projects.volume_files.created_toast', { path }));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.volume_files.create_failed'),
-			);
+			toastError(error, t('projects.volume_files.create_failed'));
 		}
 	}
 	async function upload(event: Event) {
@@ -280,9 +272,7 @@
 			updateTree();
 			toast.success(t('projects.volume_files.uploaded_toast', { path }));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.volume_files.upload_failed'),
-			);
+			toastError(error, t('projects.volume_files.upload_failed'));
 		}
 	}
 </script>

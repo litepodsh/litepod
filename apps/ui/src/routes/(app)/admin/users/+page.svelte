@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatDateTime, parseTimestamp } from '#lib/utils/date-time.js';
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import Fuse from 'fuse.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -8,11 +10,7 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import AdminCopyField from '#lib/components/admin/admin-copy-field.svelte';
 	import AdminSortHeader from '#lib/components/admin/admin-sort-header.svelte';
-	import {
-		adminTimestamp,
-		createAdminTableSort,
-		formatAdminDate,
-	} from '#lib/components/admin/admin-table-sort.svelte.js';
+	import { createAdminTableSort } from '#lib/components/admin/admin-table-sort.svelte.js';
 	import { listAdminUsers, type UserWithOrgs } from '#lib/clients/admin-users-client.js';
 	import { formatAuditAction } from '#lib/clients/audit-log-client.js';
 	import UserDisableDialog from '#lib/components/admin/user-disable-dialog.svelte';
@@ -30,10 +28,10 @@
 	const sortValues = {
 		user: (user) => user.name,
 		email: (user) => user.email,
-		joined: (user) => adminTimestamp(user.created_at),
+		joined: (user) => parseTimestamp(user.created_at),
 		organizations: (user) => user.organizations.length,
 		activity: (user) => Number(user.online),
-		last_login: (user) => adminTimestamp(user.last_login_at),
+		last_login: (user) => parseTimestamp(user.last_login_at),
 		usage: (user) => user.remote_servers + user.applications,
 		status: (user) => Number(user.disabled),
 	} satisfies Record<string, (user: UserWithOrgs) => string | number | null>;
@@ -41,7 +39,7 @@
 	const sort = createAdminTableSort(sortValues, 'joined');
 
 	function message(error: unknown) {
-		return error instanceof Error ? error.message : t('operations.users.request_failed');
+		return getErrorMessage(error, t('operations.users.request_failed'));
 	}
 
 	async function refresh(silent = false) {
@@ -207,7 +205,7 @@
 							<td class="text-muted-foreground p-3">
 								<AdminCopyField value={user.email} />
 							</td>
-							<td class="text-muted-foreground p-3">{formatAdminDate(user.created_at)}</td>
+							<td class="text-muted-foreground p-3">{formatDateTime(user.created_at)}</td>
 							<td class="p-3">
 								{#if user.organizations.length === 0}
 									<span class="text-muted-foreground text-xs">—</span>
@@ -251,8 +249,12 @@
 							</td>
 							<td class="text-muted-foreground p-3 whitespace-nowrap">
 								{#if user.last_login_at}
-									<time datetime={user.last_login_at} title={formatAdminDate(user.last_login_at)}>
-										{relativeTime(Date.parse(user.last_login_at), Date.now(), i18n.locale)}
+									<time datetime={user.last_login_at} title={formatDateTime(user.last_login_at)}>
+										{relativeTime(
+											parseTimestamp(user.last_login_at) ?? NaN,
+											Date.now(),
+											i18n.locale,
+										)}
 									</time>
 								{:else}
 									—

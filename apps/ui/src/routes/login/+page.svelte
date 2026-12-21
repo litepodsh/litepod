@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { goto } from '$app/navigation';
 	import { onMount, tick, untrack } from 'svelte';
 	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
@@ -163,7 +164,7 @@
 			}
 			afterLogin();
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('auth.login.invalid_credentials');
+			error = getErrorMessage(err, t('auth.login.invalid_credentials'));
 			if (err instanceof ApiError && err.captchaRequired) {
 				if (!captchaRequired) loadTurnstileScript();
 				captchaRequired = true;
@@ -188,7 +189,7 @@
 			afterLogin();
 		} catch (err) {
 			// Keep the code in the field so the user can fix it and press submit.
-			error = err instanceof Error ? err.message : t('auth.login.invalid_code');
+			error = getErrorMessage(err, t('auth.login.invalid_code'));
 			// A spent or expired challenge cannot be retried — send the user back
 			// to the password step rather than leaving them on a dead form.
 			if (err instanceof ApiError && err.status === 401) {
@@ -317,9 +318,7 @@
 			error =
 				err instanceof ApiError && err.status === 401
 					? t('auth.login.sso_unavailable')
-					: err instanceof Error
-						? err.message
-						: t('auth.login.sso_unavailable');
+					: getErrorMessage(err, t('auth.login.sso_unavailable'));
 			ssoLoading = false;
 		}
 	}

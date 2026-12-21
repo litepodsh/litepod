@@ -45,8 +45,7 @@ pub async fn export_project_handler(
         &scope.organization_id,
         &scope.project_id,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     for environment in &environments {
         let target = Target::Environment {
             project_id: &scope.project_id,

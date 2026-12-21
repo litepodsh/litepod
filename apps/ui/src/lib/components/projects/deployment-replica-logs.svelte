@@ -4,7 +4,7 @@
 	import DeploymentLogViewer from '#lib/components/projects/deployment-log-viewer.svelte';
 	import OsIcon from '#lib/components/os-icon.svelte';
 	import LiveTimer from '#lib/components/live-timer.svelte';
-	import { formatDuration } from '#lib/utils/format-duration.js';
+	import { formatDurationMs } from '#lib/utils/duration.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import type {
 		DeploymentRunLogDto,
@@ -119,7 +119,7 @@
 						>{replica.address}</span
 					>{/if}
 				<span class="text-xs text-muted-foreground">
-					{#if duration(replica) !== null}{formatDuration(
+					{#if duration(replica) !== null}{formatDurationMs(
 							duration(replica)!,
 						)}{:else if replica.status === 'deploying' && replica.started_at}<LiveTimer
 							startedAt={replica.started_at} />{/if}

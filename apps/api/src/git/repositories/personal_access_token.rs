@@ -92,8 +92,7 @@ pub async fn find_active_by_digest(
     )
     .bind(digest(token))
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     Ok(row.map(|row| TokenRow {
         id: row.try_get(0).unwrap(),
@@ -123,8 +122,7 @@ pub async fn find_active_identity_by_digest(
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(digest(token))
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     Ok(row.map(|row| {
         let token = TokenRow {
@@ -149,8 +147,7 @@ pub async fn find_active_by_id(
     )
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     Ok(row.map(|row| TokenRow {
         id: row.try_get(0).unwrap(),

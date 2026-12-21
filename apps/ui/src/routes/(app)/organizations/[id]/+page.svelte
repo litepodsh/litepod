@@ -16,7 +16,7 @@
 		type OrganizationDto,
 		type OrganizationMemberDto,
 	} from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { tabIndexFromKeydown } from '#lib/utils/tab-shortcut.js';
 	import { cacheOrganizationName } from '#lib/state/page-header.svelte.js';
 	import OrganizationEditDialog from '#lib/components/organizations/organization-edit-dialog.svelte';
@@ -184,7 +184,7 @@
 				.then((status) => (ssoAvailable = !status.is_cloud))
 				.catch(() => {});
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.detail.load_failed'));
+			toastError(err, t('organizations.detail.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -204,7 +204,7 @@
 			// Full-load nav so the persistent sidebar refetches its organization list.
 			window.location.assign('/organizations');
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.detail.delete_failed'));
+			toastError(err, t('organizations.detail.delete_failed'));
 			deletingOrganization = false;
 			confirmDeleteOrganization = false;
 		}

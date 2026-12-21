@@ -197,11 +197,7 @@ async fn refuse_if_sso_required(
     if state.is_cloud || user::is_sysadmin(state, user_id).await {
         return Ok(());
     }
-    let mut conn = state
-        .db
-        .acquire()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let mut conn = state.db.acquire().await?;
     if crate::ee::sso::sso_required(&mut conn, user_id, email).await? {
         return Err(AppError::SsoRequired);
     }

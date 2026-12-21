@@ -32,36 +32,34 @@ pub(crate) struct HealthCheckRow {
 }
 
 fn read_row(row: &sqlx::sqlite::SqliteRow) -> Result<HealthCheckDto, AppError> {
-    let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
     Ok(HealthCheckDto {
-        application_id: row.try_get(0).map_err(err)?,
-        enabled: row.try_get::<i64, _>(1).map_err(err)? != 0,
-        protocol: row.try_get(2).map_err(err)?,
-        path: row.try_get(3).map_err(err)?,
-        port: row.try_get(4).map_err(err)?,
-        interval_seconds: row.try_get(5).map_err(err)?,
-        timeout_seconds: row.try_get(6).map_err(err)?,
-        unhealthy_threshold: row.try_get(7).map_err(err)?,
-        restart_on_unhealthy: row.try_get::<i64, _>(8).map_err(err)? != 0,
-        consecutive_failures: row.try_get(9).map_err(err)?,
-        last_status: row.try_get(10).map_err(err)?,
-        last_checked_at: row.try_get(11).map_err(err)?,
-        last_error: row.try_get(12).map_err(err)?,
-        last_restarted_at: row.try_get(13).map_err(err)?,
+        application_id: row.try_get(0)?,
+        enabled: row.try_get::<i64, _>(1)? != 0,
+        protocol: row.try_get(2)?,
+        path: row.try_get(3)?,
+        port: row.try_get(4)?,
+        interval_seconds: row.try_get(5)?,
+        timeout_seconds: row.try_get(6)?,
+        unhealthy_threshold: row.try_get(7)?,
+        restart_on_unhealthy: row.try_get::<i64, _>(8)? != 0,
+        consecutive_failures: row.try_get(9)?,
+        last_status: row.try_get(10)?,
+        last_checked_at: row.try_get(11)?,
+        last_error: row.try_get(12)?,
+        last_restarted_at: row.try_get(13)?,
     })
 }
 
 fn read_check_row(row: &sqlx::sqlite::SqliteRow) -> Result<HealthCheckRow, AppError> {
-    let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
     Ok(HealthCheckRow {
-        application_id: row.try_get(0).map_err(err)?,
-        protocol: row.try_get(2).map_err(err)?,
-        path: row.try_get(3).map_err(err)?,
-        port: row.try_get(4).map_err(err)?,
-        timeout_seconds: row.try_get(6).map_err(err)?,
-        unhealthy_threshold: row.try_get(7).map_err(err)?,
-        restart_on_unhealthy: row.try_get::<i64, _>(8).map_err(err)? != 0,
-        consecutive_failures: row.try_get(9).map_err(err)?,
+        application_id: row.try_get(0)?,
+        protocol: row.try_get(2)?,
+        path: row.try_get(3)?,
+        port: row.try_get(4)?,
+        timeout_seconds: row.try_get(6)?,
+        unhealthy_threshold: row.try_get(7)?,
+        restart_on_unhealthy: row.try_get::<i64, _>(8)? != 0,
+        consecutive_failures: row.try_get(9)?,
     })
 }
 
@@ -75,8 +73,7 @@ pub async fn get(state: &SharedState, application_id: &str) -> Result<HealthChec
     )))
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     match row {
         Some(row) => read_row(&row),
         None => Ok(HealthCheckDto {
@@ -155,8 +152,7 @@ pub async fn upsert(
     .bind(i64::from(req.restart_on_unhealthy))
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     get(state, application_id).await
 }
 
@@ -181,8 +177,7 @@ async fn tick(state: &SharedState) -> Result<(), AppError> {
     )))
     .bind(now)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut due = Vec::with_capacity(rows.len());
     for row in &rows {
         due.push(read_check_row(row)?);

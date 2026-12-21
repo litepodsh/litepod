@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
@@ -7,7 +8,7 @@
 		type DeliveryDto,
 		type NotificationProviderDto,
 	} from '#lib/clients/notification-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { statusTone, statusLabel } from './status';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -35,16 +36,10 @@
 		try {
 			deliveries = await listDeliveries(organizationId, providerId);
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.notifications.load_history_failed'),
-			);
+			toastError(err, t('organizations.notifications.load_history_failed'));
 		} finally {
 			loading = false;
 		}
-	}
-
-	function when(timestamp: number) {
-		return new Date(timestamp).toLocaleString();
 	}
 </script>
 
@@ -78,7 +73,7 @@
 								{statusLabel(delivery.status, delivery.attempts)}
 							</Badge>
 						</div>
-						<span class="text-muted-foreground text-xs">{when(delivery.created_at)}</span>
+						<span class="text-muted-foreground text-xs">{formatDateTime(delivery.created_at)}</span>
 						{#if delivery.last_error}
 							<!-- The provider's verbatim error: "Invalid Webhook Token" is
 							     actionable in a way that "delivery failed" is not. -->

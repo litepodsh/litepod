@@ -344,8 +344,7 @@ async fn write_compose(
             false,
             false,
         )
-        .await
-        .map_err(AppError::DatabaseError)?;
+        .await?;
     }
     Ok(())
 }
@@ -1605,7 +1604,9 @@ pub(super) async fn apply_source_app(
             )));
         }
         let previous = deployment::source::get(state, application_id).await?;
-        let url = match publish_source_app(state, actor, organization_id, application_id, &app, zip).await {
+        let url = match publish_source_app(state, actor, organization_id, application_id, &app, zip)
+            .await
+        {
             Ok(url) => url,
             Err(error) => {
                 if !previous.source_upload {

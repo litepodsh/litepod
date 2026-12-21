@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { formatDurationMs } from '#lib/utils/duration.js';
 	import type { ScheduledTaskExecution } from '#lib/clients/scheduled-tasks-client.js';
 	import ChartDither from '#lib/components/custom/chart-dither.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { formatDuration, runDurationMs, runOutcome } from './task-utils.js';
+	import { runDurationMs, runOutcome } from './task-utils.js';
 
 	// One column of cells per run, oldest on the left. Height says how long it
 	// took (log buckets); a failed run fills its whole column in red.
@@ -47,7 +48,7 @@
 					: outcome === 'live'
 						? t('organizations.tasks.running')
 						: t('organizations.task_ui.succeeded')}
-				· {formatDuration(runDurationMs(execution))}</title>
+				· {formatDurationMs(runDurationMs(execution))}</title>
 			{#each { length: count }, k (k)}
 				<rect
 					{x}

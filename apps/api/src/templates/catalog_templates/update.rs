@@ -286,10 +286,7 @@ pub async fn check(
     state: &SharedState,
     application_id: &str,
 ) -> Result<Option<CatalogUpdateDto>, AppError> {
-    let Some(base) = project::get_catalog_base(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?
-    else {
+    let Some(base) = project::get_catalog_base(state, application_id).await? else {
         return Ok(None);
     };
     let latest = latest_template(&base.template_id).await?;
@@ -383,8 +380,7 @@ pub async fn pending_for_environment(
     )
     .bind(environment_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut pending = BTreeMap::new();
     for id in ids {
         let Ok(Some(base)) = project::get_catalog_base(state, &id).await else {
@@ -411,8 +407,7 @@ pub async fn apply(
     request: &ApplyCatalogUpdateRequest,
 ) -> Result<CatalogUpdateDto, AppError> {
     let base = project::get_catalog_base(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or_else(|| {
             AppError::ValidationError("Application was not created from a template".into())
         })?;
@@ -463,8 +458,7 @@ pub async fn apply(
         primary,
         crate::utils::now_ms(),
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     project::set_catalog_ports(
         &conn,
         application_id,
@@ -472,8 +466,7 @@ pub async fn apply(
         latest.template.requires_https,
         latest.template.url_persisted,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     project::set_catalog_base(
         &conn,
         application_id,
@@ -481,8 +474,7 @@ pub async fn apply(
         &latest.compose,
         &latest.environment,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     check(state, application_id)
         .await?
         .ok_or_else(|| AppError::InternalError("Application lost its template".into()))

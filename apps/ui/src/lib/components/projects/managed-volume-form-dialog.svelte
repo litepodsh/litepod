@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import SearchableDropdown from '#lib/components/custom/searchable-dropdown.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -11,7 +12,7 @@
 		VolumeRestores,
 	} from '#lib/clients/project-client.js';
 	import { listS3TargetOptions, type S3TargetOption } from '#lib/clients/backup-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -72,7 +73,7 @@
 		try {
 			await action();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.volume.backups_failed'));
+			toastError(error, t('projects.volume.backups_failed'));
 		} finally {
 			loading = false;
 		}
@@ -127,7 +128,7 @@
 			}
 			open = false;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.volume.add_failed'));
+			toastError(error, t('projects.volume.add_failed'));
 		} finally {
 			saving = false;
 		}
@@ -195,7 +196,7 @@
 							items={s3Files.map((file) => ({
 								value: file.key,
 								label: file.key,
-								description: new Date(file.last_modified).toLocaleString(),
+								description: formatDateTime(file.last_modified),
 							}))}
 							bind:selectedValue={s3Key}
 							triggerClass="w-full min-w-0"

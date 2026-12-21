@@ -18,7 +18,7 @@
 		type AppVolumeBackups,
 	} from '#lib/clients/project-client.js';
 	import type { WorkspaceClient } from '#lib/clients/volume-workspace-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -98,7 +98,7 @@
 		try {
 			await action();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : failure);
+			toastError(error, failure);
 		}
 	}
 </script>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import RouteIcon from '@lucide/svelte/icons/route';
@@ -20,7 +21,7 @@
 	import { AnimatedTabs } from '#lib/components/custom/animated-tabs/index.js';
 	import ContainerLogView from '#lib/components/containers/container-log-view.svelte';
 	import ReadOnlyCodeEditor from '#lib/components/read-only-code-editor.svelte';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { listServers, type Server } from '#lib/clients/server-client.js';
 	import { getSystemVersion } from '#lib/clients/system-client.js';
 	import { serverGroups, deploymentTargetNotice } from '#lib/utils/server-visibility.js';
@@ -171,7 +172,7 @@
 			showForm = false;
 			await loadAll();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.caddy.save_failed'));
+			toastError(err, t('organizations.caddy.save_failed'));
 		} finally {
 			actionBusy = false;
 		}
@@ -198,7 +199,7 @@
 			pending = null;
 			await loadAll();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.caddy.delete_failed'));
+			toastError(err, t('organizations.caddy.delete_failed'));
 		} finally {
 			actionBusy = false;
 		}
@@ -219,7 +220,7 @@
 			else toast.success(t('organizations.caddy.reconcile_pushed', { count: result.pushed }));
 			await loadAll();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.caddy.reconcile_failed'));
+			toastError(err, t('organizations.caddy.reconcile_failed'));
 		} finally {
 			actionBusy = false;
 		}
@@ -231,7 +232,7 @@
 			toast.success(t('organizations.caddy.pruned_orphans', { count: dropped }));
 			await loadAll();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.caddy.prune_failed'));
+			toastError(err, t('organizations.caddy.prune_failed'));
 		} finally {
 			actionBusy = false;
 		}
@@ -256,10 +257,7 @@
 					status.status === 'fulfilled' ? JSON.stringify(status.value.active_config, null, 2) : '';
 				manual = list.status === 'fulfilled' ? list.value : [];
 				if (diff.status === 'rejected')
-					error =
-						diff.reason instanceof Error
-							? diff.reason.message
-							: t('organizations.caddy.api_failed');
+					error = getErrorMessage(diff.reason, t('organizations.caddy.api_failed'));
 			} else {
 				const [h, list] = await Promise.allSettled([
 					getCaddyHealth(organizationId, serverId),
@@ -271,13 +269,12 @@
 						? list.value
 						: { rows: [], manages_routes: false, stale_helper: false };
 				if (h.status === 'rejected')
-					error =
-						h.reason instanceof Error ? h.reason.message : t('organizations.caddy.edge_failed');
+					error = getErrorMessage(h.reason, t('organizations.caddy.edge_failed'));
 				routes = null;
 				manual = [];
 			}
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('organizations.caddy.load_failed');
+			error = getErrorMessage(err, t('organizations.caddy.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -313,7 +310,7 @@
 				'';
 			if (serverId) await loadAll();
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('organizations.common.servers_load_failed');
+			error = getErrorMessage(err, t('organizations.common.servers_load_failed'));
 		}
 	});
 </script>

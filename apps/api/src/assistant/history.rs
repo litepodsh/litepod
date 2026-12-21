@@ -260,29 +260,18 @@ pub async fn load(
     .bind(conversation_id)
     .bind(MAX_HISTORY_MESSAGES)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
 
     let mut out: Vec<rig::message::Message> = Vec::with_capacity(rows.len());
     // Reverse so the model sees oldest -> newest; the SQL `DESC` was only there
     // to make `LIMIT` pick the recent end of the transcript.
     for row in rows.iter().rev() {
         use sqlx::Row;
-        let role: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let content: String = row
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let tool_call_id: Option<String> = row
-            .try_get(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let tool_name: Option<String> = row
-            .try_get(3)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let tool_arguments: Option<String> = row
-            .try_get(4)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let role: String = row.try_get(0)?;
+        let content: String = row.try_get(1)?;
+        let tool_call_id: Option<String> = row.try_get(2)?;
+        let tool_name: Option<String> = row.try_get(3)?;
+        let tool_arguments: Option<String> = row.try_get(4)?;
 
         out.push(row_to_message(
             &role,

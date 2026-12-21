@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatFileSize } from '#lib/utils/bytes.js';
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import * as Button from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Input from '#lib/components/ui/input/index.js';
@@ -178,19 +180,6 @@
 		if (status === 'succeeded') return 'projects.db_backup.status_succeeded';
 		return 'projects.db_backup.status_failed';
 	}
-
-	function formatTime(millis: number | null): string {
-		if (millis == null) return '—';
-		return new Date(millis).toLocaleString();
-	}
-
-	function formatSize(bytes: number | null): string {
-		if (bytes == null) return '—';
-		if (bytes < 1024) return `${bytes} B`;
-		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-		if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-		return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-	}
 </script>
 
 <div class="grid min-w-0 items-start gap-4 2xl:grid-cols-[22rem_minmax(0,1fr)]">
@@ -326,8 +315,8 @@
 					<Table.Body>
 						{#each history as run (run.id)}
 							<Table.Row>
-								<Table.Cell>{formatTime(run.started_at)}</Table.Cell>
-								<Table.Cell>{formatTime(run.finished_at)}</Table.Cell>
+								<Table.Cell>{formatDateTime(run.started_at)}</Table.Cell>
+								<Table.Cell>{formatDateTime(run.finished_at)}</Table.Cell>
 								<Table.Cell>
 									<Badge
 										variant={run.status === 'succeeded'
@@ -345,7 +334,7 @@
 										</p>
 									{/if}
 								</Table.Cell>
-								<Table.Cell>{formatSize(run.size_bytes)}</Table.Cell>
+								<Table.Cell>{formatFileSize(run.size_bytes)}</Table.Cell>
 								<Table.Cell class="text-sm text-muted-foreground">
 									{#if run.s3_target_id}
 										{targets.find((target) => target.id === run.s3_target_id)?.name ??

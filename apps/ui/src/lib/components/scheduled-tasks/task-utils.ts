@@ -30,13 +30,6 @@ export function runDurationMs(execution: ScheduledTaskExecution, now = Date.now(
 	return Math.max(0, (execution.finished_at ?? now) - execution.started_at);
 }
 
-export function formatDuration(ms: number | null) {
-	if (ms === null) return '-';
-	const seconds = Math.round(ms / 1000);
-	if (seconds < 60) return `${seconds}s`;
-	return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
-}
-
 /** The saved task back into the request body, so a toggle can resend it unchanged. */
 export function detailToInput(detail: ScheduledTaskDetail): ScheduledTaskInput {
 	return {

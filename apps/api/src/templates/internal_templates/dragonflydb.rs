@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
 use podman_api::{Podman, conn::TtyChunk, opts::ExecCreateOpts};
-use rand::RngExt;
-use uuid::Uuid;
 
+use super::input::{
+    required, resolve_image, resolve_instance_id, resolve_password, resolve_volume_name,
+    validate_password, validate_public_endpoint,
+};
 use crate::{
     cqrs::commands::project as project_cmd,
     cqrs::queries::project as project_query,
@@ -58,65 +59,6 @@ struct PersistedConfig {
     cache_mode: bool,
 }
 
-fn required(value: Option<&str>, default: &str, label: &str) -> Result<String, AppError> {
-    let value = value.unwrap_or(default).trim();
-    if value.is_empty() {
-        return Err(AppError::ValidationError(format!("{label} is required")));
-    }
-    Ok(value.to_string())
-}
-
-fn validate_image(value: &str) -> Result<(), AppError> {
-    let valid = !value.is_empty()
-        && !value.contains(char::is_whitespace)
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(character, '.' | '_' | '-' | '/' | ':' | '@' | '+')
-        });
-    if !valid {
-        return Err(AppError::ValidationError(
-            "Docker image must be a complete image reference without whitespace".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn derive_volume_name(application_name: &str) -> String {
-    let name = application_name
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    let name = name.trim_matches('-');
-    if name.is_empty() {
-        "dragonflydb-data".into()
-    } else {
-        format!("{name}-data")
-    }
-}
-
-fn validate_volume_name(value: &str) -> Result<(), AppError> {
-    let valid = !value.is_empty()
-        && value.len() <= 100
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
-        });
-    if !valid {
-        return Err(AppError::ValidationError(
-            "Volume name must contain only letters, digits, hyphens, underscores, or periods"
-                .into(),
-        ));
-    }
-    Ok(())
-}
-
 fn validate_cron_number(value: &str, min: u32, max: u32) -> bool {
     value
         .parse::<u32>()
@@ -164,29 +106,6 @@ fn validate_snapshot_cron(value: &str) -> Result<(), AppError> {
         ));
     }
     Ok(())
-}
-
-fn generate_password() -> String {
-    URL_SAFE_NO_PAD.encode(rand::rng().random::<[u8; 24]>())
-}
-
-fn validate_password(value: &str) -> Result<(), AppError> {
-    if value.trim() != value || value.contains('\n') || value.contains('\r') {
-        return Err(AppError::ValidationError(
-            "DragonflyDB password must not contain line breaks or surrounding whitespace".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn resolve_password(value: Option<&str>) -> Result<String, AppError> {
-    match value.filter(|value| !value.is_empty()) {
-        Some(value) => {
-            validate_password(value)?;
-            Ok(value.to_string())
-        }
-        None => Ok(generate_password()),
-    }
 }
 
 /// Redis-compatible clients are handed the password verbatim, so the URL shown
@@ -343,9 +262,8 @@ pub fn preview(
     used_ports: &HashSet<u16>,
 ) -> Result<DragonflyDbTemplatePreviewDto, AppError> {
     let application_name = required(Some(&input.application_name), "", "Application name")?;
-    let docker_image = required(input.docker_image.as_deref(), DEFAULT_IMAGE, "Docker image")?;
-    validate_image(&docker_image)?;
-    let password = resolve_password(input.password.as_deref())?;
+    let docker_image = resolve_image(input.docker_image.as_deref(), DEFAULT_IMAGE)?;
+    let password = resolve_password(input.password.as_deref(), "DragonflyDB password")?;
     let snapshot_cron = required(
         input.snapshot_cron.as_deref(),
         DEFAULT_SNAPSHOT_CRON,
@@ -363,23 +281,12 @@ pub fn preview(
             "Max memory MiB must be positive".into(),
         ));
     }
-    let volume_name = input
-        .volume_name
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| value.trim().to_string())
-        .unwrap_or_else(|| derive_volume_name(&application_name));
-    validate_volume_name(&volume_name)?;
-    if private_alias.trim().is_empty() {
-        return Err(AppError::ValidationError(
-            "Private alias is required".into(),
-        ));
-    }
-    let template_instance_id = input
-        .template_instance_id
-        .unwrap_or_else(|| Uuid::now_v7().to_string());
-    Uuid::parse_str(&template_instance_id)
-        .map_err(|_| AppError::ValidationError("Template instance ID is invalid".into()))?;
+    let volume_name = resolve_volume_name(
+        input.volume_name.as_deref(),
+        &application_name,
+        "dragonflydb",
+    )?;
+    let template_instance_id = resolve_instance_id(input.template_instance_id, private_alias)?;
     let public_connection_string = match input.public_host_port {
         Some(port) => {
             if port == 0 {
@@ -387,16 +294,7 @@ pub fn preview(
                     "Public host port must be between 1 and 65535".into(),
                 ));
             }
-            if public_host.trim().is_empty() {
-                return Err(AppError::ValidationError(
-                    "Configure a public server host before publishing DragonflyDB".into(),
-                ));
-            }
-            if reserved_ports.contains(&port) || used_ports.contains(&port) {
-                return Err(AppError::ValidationError(format!(
-                    "Host port {port} is already in use or reserved"
-                )));
-            }
+            validate_public_endpoint("DragonflyDB", public_host, port, reserved_ports, used_ports)?;
             Some(connection_string(&password, public_host.trim(), port))
         }
         None => None,
@@ -592,7 +490,7 @@ pub async fn create(
     mut input: DragonflyDbTemplateInput,
 ) -> Result<DragonflyDbTemplateCreatedDto, AppError> {
     if let Some(password) = input.password.as_deref() {
-        validate_password(password)?;
+        validate_password(password, "DragonflyDB password")?;
     }
     let instance_id = input.template_instance_id.clone().ok_or_else(|| {
         AppError::ValidationError("Preview DragonflyDB before creating it".into())
@@ -711,7 +609,7 @@ pub async fn update_resource(
 ) -> Result<DragonflyDbResourceDetailDto, AppError> {
     source::validate_runtime_limits(input.runtime_cpu_cores, input.runtime_memory_mib)?;
     if let Some(password) = input.password.as_deref() {
-        validate_password(password)?;
+        validate_password(password, "DragonflyDB password")?;
     }
     let (application, config, current_password) = resource_values(
         state,
@@ -836,23 +734,6 @@ pub async fn update_resource(
     .await
 }
 
-async fn save_rotated_runtime_variable(
-    state: &SharedState,
-    application_id: &str,
-    value: &str,
-) -> Result<(), AppError> {
-    let encrypted =
-        crate::utils::security::encrypt_data(value, &crate::utils::security::get_encryption_key())
-            .map_err(AppError::InternalError)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| AppError::InternalError(error.to_string()))?
-        .as_millis() as i64;
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query("INSERT INTO application_environment_variables (application_id, scope, name, encrypted_value, updated_at) VALUES (?1, 'runtime', ?2, ?3, ?4) ON CONFLICT(application_id, scope, name) DO UPDATE SET encrypted_value = excluded.encrypted_value, updated_at = excluded.updated_at").bind(application_id).bind(PASSWORD_VARIABLE).bind(encrypted).bind(now).execute(&conn).await.map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    Ok(())
-}
-
 pub async fn rotate_password(
     state: &SharedState,
     organization_id: &str,
@@ -875,7 +756,7 @@ pub async fn rotate_password(
             "Deploy DragonflyDB before rotating its password".into(),
         ));
     }
-    let password = resolve_password(request.password.as_deref())?;
+    let password = resolve_password(request.password.as_deref(), "DragonflyDB password")?;
     let (runtime_name, _) = deployment::identity(state, application_id).await?;
     let container_name = format!("{runtime_name}-{SERVICE_NAME}");
     let containers = crate::handler::deployments::valid_container_names(
@@ -895,8 +776,13 @@ pub async fn rotate_password(
         AppError::InternalError(format!("Could not connect to Podman: {error}"))
     })?;
     execute_password_change(&podman, &container_name, &current_password, &password).await?;
-    if let Err(persistence_error) =
-        save_rotated_runtime_variable(state, application_id, &password).await
+    if let Err(persistence_error) = super::helpers::save_rotated_runtime_variable(
+        state,
+        application_id,
+        PASSWORD_VARIABLE,
+        &password,
+    )
+    .await
     {
         return match execute_password_change(&podman, &container_name, &password, &current_password)
             .await
@@ -1154,6 +1040,6 @@ mod tests {
             runtime_environment(&preview),
             "DRAGONFLY_PASSWORD=safe-password"
         );
-        assert!(resolve_password(Some("safe\npassword")).is_err());
+        assert!(resolve_password(Some("safe\npassword"), "DragonflyDB password").is_err());
     }
 }

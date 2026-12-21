@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { brandedTitle } from '#lib/ee/branding/branding.svelte.js';
 	import { onMount } from 'svelte';
 	import BoxIcon from '@lucide/svelte/icons/box';
@@ -103,26 +104,22 @@
 			organization = resolveSelectedOrganization(organizations);
 			if (organization) loadDashboard(organization.id);
 		} catch (error) {
-			loadError = error instanceof Error ? error.message : t('projects.projects.no_organization');
+			loadError = getErrorMessage(error, t('projects.projects.no_organization'));
 			toast.error(loadError);
 		} finally {
 			loading = false;
 		}
 	}
 
-	function message(error: unknown, fallback: string) {
-		return error instanceof Error ? error.message : fallback;
-	}
-
 	function loadDashboard(organizationId: string) {
 		appsLoading = tasksLoading = true;
 		loadOrganizationApps(organizationId)
 			.then((next) => (apps = next))
-			.catch((error) => (appsError = message(error, t('common.org_apps.load_failed'))))
+			.catch((error) => (appsError = getErrorMessage(error, t('common.org_apps.load_failed'))))
 			.finally(() => (appsLoading = false));
 		listScheduledTasks(organizationId)
 			.then((next) => (tasks = next))
-			.catch((error) => (tasksError = message(error, t('organizations.tasks.load_failed'))))
+			.catch((error) => (tasksError = getErrorMessage(error, t('organizations.tasks.load_failed'))))
 			.finally(() => (tasksLoading = false));
 	}
 </script>

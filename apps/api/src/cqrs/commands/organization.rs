@@ -66,12 +66,9 @@ pub async fn create_organization(
         organization::create_organization(
             state, &id, &req.name, &req.slug, desc, icon, icon_bg, plan, user_id,
         )
-        .await
-        .map_err(AppError::DatabaseError)?;
+        .await?;
 
-        organization_member::add_member(state, &id, user_id, 1)
-            .await
-            .map_err(AppError::DatabaseError)?;
+        organization_member::add_member(state, &id, user_id, 1).await?;
     }
 
     let row = organization::get_organization_by_id(state, &id)
@@ -170,15 +167,11 @@ pub async fn update_organization(
     .map_err(|e| AppError::DatabaseError(e))?;
 
     if let Some(enabled) = req.mcp_enabled {
-        organization::set_mcp_enabled(state, organization_id, enabled)
-            .await
-            .map_err(AppError::DatabaseError)?;
+        organization::set_mcp_enabled(state, organization_id, enabled).await?;
     }
 
     if let Some(required) = req.require_two_factor {
-        organization::set_require_two_factor(state, organization_id, required)
-            .await
-            .map_err(AppError::DatabaseError)?;
+        organization::set_require_two_factor(state, organization_id, required).await?;
     }
 
     let row = organization::get_organization_by_id(state, organization_id)
@@ -244,8 +237,7 @@ async fn member_role(
     .bind(organization_id)
     .bind(user_id)
     .fetch_optional(&mut *conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::NotOrganizationMember)
 }
 
@@ -257,11 +249,7 @@ pub async fn remove_member(
     organization_id: &str,
     target_user_id: &str,
 ) -> Result<(), AppError> {
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let mut tx = state.db.begin().await?;
     let current = member_role(&mut tx, organization_id, target_user_id).await?;
     ensure_can_grant(caller, &system_role_permissions(current), Target::Org)?;
     // The rbac_on_member_leave trigger drops their assignments and group seats.
@@ -269,8 +257,7 @@ pub async fn remove_member(
         .bind(organization_id)
         .bind(target_user_id)
         .execute(&mut *tx)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     commit_if_admin_remains(tx, organization_id).await
 }
 
@@ -290,11 +277,7 @@ pub async fn update_member_role(
             "role_id must be 1 (Admin), 2 (Editor), 3 (Viewer) or 4 (Member)".into(),
         ));
     }
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let mut tx = state.db.begin().await?;
     let current = member_role(&mut tx, organization_id, target_user_id).await?;
     // Both directions: no promoting past yourself, no demoting someone above you.
     ensure_can_grant(caller, &system_role_permissions(current), Target::Org)?;
@@ -306,8 +289,7 @@ pub async fn update_member_role(
     .bind(organization_id)
     .bind(target_user_id)
     .execute(&mut *tx)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     commit_if_admin_remains(tx, organization_id).await
 }
 

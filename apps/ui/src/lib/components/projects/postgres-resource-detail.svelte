@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { randomTemplatePassword } from '#lib/utils/env-secret-markers.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -20,7 +21,7 @@
 		type PostgresResourceDetail,
 		type ValidationResponse,
 	} from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { deployLabel } from '#lib/utils/deploy-label.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -94,14 +95,6 @@
 	let redeployOpen = $state(false);
 	let redeployPort = $state<number | null>(null);
 
-	function randomPassword() {
-		const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_=!';
-		return Array.from(
-			crypto.getRandomValues(new Uint8Array(24)),
-			(byte) => alphabet[byte % alphabet.length],
-		).join('');
-	}
-
 	function mask(value: string) {
 		return '•'.repeat(Math.min(Math.max(value.length, 12), 48));
 	}
@@ -118,9 +111,7 @@
 			databaseName = detail.database_name;
 			password = detail.password ?? '';
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_postgres.load_failed'),
-			);
+			toastError(error, t('projects.resource_postgres.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -147,9 +138,7 @@
 			);
 			toast.success(t('projects.resource_postgres.credentials_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_postgres.credentials_failed'),
-			);
+			toastError(error, t('projects.resource_postgres.credentials_failed'));
 		} finally {
 			busy = false;
 		}
@@ -182,9 +171,7 @@
 				redeployOpen = true;
 			} else toast.success(t('projects.resource_common.public_access_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_common.public_access_failed'),
-			);
+			toastError(error, t('projects.resource_common.public_access_failed'));
 		} finally {
 			busy = false;
 		}
@@ -208,9 +195,7 @@
 			);
 			toast.success(t('projects.resource_postgres.config_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_postgres.config_failed'),
-			);
+			toastError(error, t('projects.resource_postgres.config_failed'));
 		} finally {
 			busy = false;
 		}
@@ -218,7 +203,7 @@
 
 	async function rotatePassword() {
 		if (!detail || detail.deployment_status !== 'running') return;
-		const password = randomPassword();
+		const password = randomTemplatePassword();
 		if (!window.confirm(t('projects.resource_postgres.rotate_confirm'))) return;
 		busy = true;
 		try {
@@ -234,9 +219,7 @@
 			showPublicUrl = false;
 			toast.success(t('projects.resource_postgres.rotate_done'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_postgres.rotate_failed'),
-			);
+			toastError(error, t('projects.resource_postgres.rotate_failed'));
 		} finally {
 			busy = false;
 		}

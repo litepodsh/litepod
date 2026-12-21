@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -56,7 +57,7 @@
 	import { environmentApplicationsHref } from '#lib/utils/environment-route.js';
 	import { canOpenLocalConsole, serverGroups } from '#lib/utils/server-visibility.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 
 	const organizationId = page.params.id!;
 
@@ -144,8 +145,7 @@
 		try {
 			geo = await listServerGeo(organizationId);
 		} catch (caught) {
-			geoError =
-				caught instanceof Error ? caught.message : t('organizations.topology.globe_load_failed');
+			geoError = getErrorMessage(caught, t('organizations.topology.globe_load_failed'));
 		} finally {
 			geoLoading = false;
 		}
@@ -220,9 +220,7 @@
 				),
 			);
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.server_groups.save_failed'),
-			);
+			toastError(caught, t('organizations.server_groups.save_failed'));
 		}
 		await loadGroups();
 	}
@@ -250,8 +248,7 @@
 				if (systemVersion.is_cloud && canManage && !isSysadmin) {
 					remoteCapacity = await getRemoteServerCapacity(organizationId).catch((caught) => ({
 						available: false,
-						reason:
-							caught instanceof Error ? caught.message : t('organizations.servers.capacity_failed'),
+						reason: getErrorMessage(caught, t('organizations.servers.capacity_failed')),
 					}));
 				}
 				// A missing runtime only costs the local card its OS mark, so it never fails the page.
@@ -261,7 +258,7 @@
 					if (settingUp && !wizardOpen) void refresh().catch(() => {});
 				}, 5000);
 			} catch (caught) {
-				error = caught instanceof Error ? caught.message : t('organizations.servers.load_failed');
+				error = getErrorMessage(caught, t('organizations.servers.load_failed'));
 			} finally {
 				loading = false;
 			}
@@ -309,9 +306,7 @@
 			}
 			await refresh();
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.servers.action_failed'),
-			);
+			toastError(caught, t('organizations.servers.action_failed'));
 		} finally {
 			busy = null;
 		}
@@ -323,9 +318,7 @@
 		try {
 			testResult = { server, result: await testDeployServer(organizationId, server.id) };
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.servers.test_failed'),
-			);
+			toastError(caught, t('organizations.servers.test_failed'));
 		} finally {
 			busy = null;
 		}
@@ -342,9 +335,7 @@
 			await Promise.all([refresh(), loadGroups()]);
 			toast.success(t('organizations.servers.removed_toast', { name: target.name }));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.servers.remove_failed'),
-			);
+			toastError(caught, t('organizations.servers.remove_failed'));
 		} finally {
 			busy = null;
 		}

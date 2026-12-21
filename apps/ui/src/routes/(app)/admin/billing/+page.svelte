@@ -1,15 +1,13 @@
 <script lang="ts">
+	import { formatDateTime, parseTimestamp } from '#lib/utils/date-time.js';
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import AdminCopyField from '#lib/components/admin/admin-copy-field.svelte';
 	import AdminSortHeader from '#lib/components/admin/admin-sort-header.svelte';
-	import {
-		adminTimestamp,
-		createAdminTableSort,
-		formatAdminDate,
-	} from '#lib/components/admin/admin-table-sort.svelte.js';
+	import { createAdminTableSort } from '#lib/components/admin/admin-table-sort.svelte.js';
 	import {
 		assignExternalPayment,
 		getAdminBillingAccounts,
@@ -33,7 +31,7 @@
 	const sortValues = {
 		user: (account) => account.name,
 		email: (account) => account.email,
-		joined: (account) => adminTimestamp(account.created_at),
+		joined: (account) => parseTimestamp(account.created_at),
 		user_id: (account) => account.user_id,
 		status: (account) => account.status,
 		polar_subscription: (account) => account.polar_subscription_id,
@@ -42,7 +40,7 @@
 	const sorted = $derived(sort.rows(accounts));
 
 	function message(error: unknown) {
-		return error instanceof Error ? error.message : t('operations.billing.request_failed');
+		return getErrorMessage(error, t('operations.billing.request_failed'));
 	}
 
 	function trialProgress(account: AdminBillingAccount): string | null {
@@ -176,7 +174,7 @@
 								<td class="p-3 font-medium"><AdminCopyField value={account.name} /></td>
 								<td class="text-muted-foreground p-3"><AdminCopyField value={account.email} /></td>
 								<td class="text-muted-foreground p-3 whitespace-nowrap"
-									>{formatAdminDate(account.created_at)}</td>
+									>{formatDateTime(account.created_at)}</td>
 								<td class="p-3 font-mono text-xs"><AdminCopyField value={account.user_id} /></td>
 								<td class="p-3">
 									<p>{account.status ?? 'No linked payment'}</p>

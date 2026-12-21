@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -23,7 +24,7 @@
 		sshManualCommands,
 		type SecurityStep,
 	} from '#lib/utils/server-security.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -68,7 +69,7 @@
 			report = await auditServerSecurity(organizationId, server.id);
 			if (report.ssh_level) sshLevel = report.ssh_level;
 		} catch (caught) {
-			loadError = caught instanceof Error ? caught.message : t('servers.security.load_failed');
+			loadError = getErrorMessage(caught, t('servers.security.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -88,11 +89,7 @@
 				toast.error(t('servers.security.apply_failed', { name: server.name }));
 			}
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('servers.security.apply_failed', { name: server.name }),
-			);
+			toastError(caught, t('servers.security.apply_failed', { name: server.name }));
 		} finally {
 			running = null;
 		}

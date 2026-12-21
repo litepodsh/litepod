@@ -19,7 +19,7 @@
 	} from '#lib/clients/access-client.js';
 	import { listMembers, type OrganizationMemberDto } from '#lib/clients/organization-client.js';
 	import { allowed } from '#lib/state/permissions.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	/** Who holds which role at one scope, plus what reaches it from above. */
@@ -66,7 +66,7 @@
 			inherited = inheritedAssignments(all, { scopeType, scopeId, projectId });
 			[roles, groups, members] = [r, g, m];
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.access.load_failed'));
+			toastError(err, t('organizations.access.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -87,7 +87,7 @@
 			direct = [...direct, created];
 			principal = '';
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.access.save_failed'));
+			toastError(err, t('organizations.access.save_failed'));
 		} finally {
 			busy = false;
 		}
@@ -98,7 +98,7 @@
 			await deleteAssignment(organizationId, assignment.id);
 			direct = direct.filter((a) => a.id !== assignment.id);
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.access.save_failed'));
+			toastError(err, t('organizations.access.save_failed'));
 		}
 	}
 </script>

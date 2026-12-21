@@ -10,10 +10,6 @@ use super::permission::{Permission, system_role_permissions};
 use super::set::{PermissionSet, Target};
 use crate::dtos::response::AppError;
 
-fn db(e: impl ToString) -> AppError {
-    AppError::DatabaseError(e.to_string())
-}
-
 /// A role as the API names it: `"1"`..`"4"` are the system roles in code,
 /// anything else is a custom role id in `rbac_roles`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,8 +57,7 @@ pub async fn role_permissions(
             .bind(id)
             .bind(organization_id)
             .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
+            .await?;
             if exists.is_none() {
                 return Err(AppError::ResourceNotFound);
             }
@@ -71,8 +66,7 @@ pub async fn role_permissions(
             )
             .bind(id)
             .fetch_all(&mut *conn)
-            .await
-            .map_err(db)?;
+            .await?;
             // Names no longer in the catalog grant nothing (the evaluator skips them too).
             Ok(names.iter().filter_map(|n| Permission::parse(n)).collect())
         }
@@ -168,8 +162,7 @@ pub async fn ensure_admin_remains(
     )
     .bind(organization_id)
     .fetch_one(&mut *conn)
-    .await
-    .map_err(db)?;
+    .await?;
     if admins == 0 {
         return Err(AppError::ResourceInUse(
             "This change would leave the organization without an administrator".into(),
@@ -186,9 +179,9 @@ pub async fn commit_if_admin_remains(
     organization_id: &str,
 ) -> Result<(), AppError> {
     match ensure_admin_remains(&mut tx, organization_id).await {
-        Ok(()) => tx.commit().await.map_err(db),
+        Ok(()) => tx.commit().await.map_err(AppError::from),
         Err(e) => {
-            tx.rollback().await.map_err(db)?;
+            tx.rollback().await?;
             Err(e)
         }
     }

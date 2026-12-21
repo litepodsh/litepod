@@ -23,7 +23,7 @@
 		type DeploymentRunDetailDto,
 		type DeploymentRunDto,
 	} from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import {
 		deploymentActionLabel,
@@ -105,11 +105,7 @@
 		try {
 			await onRollback(rollbackTarget.id);
 		} catch (error) {
-			toast.error(
-				error instanceof Error
-					? error.message
-					: t('projects.application_deployment.rollback_failed_toast'),
-			);
+			toastError(error, t('projects.application_deployment.rollback_failed_toast'));
 		} finally {
 			rollingBack = false;
 			rollbackDialogOpen = false;
@@ -124,11 +120,7 @@
 			await cancelDeploymentQueueJob(selected.job_id);
 			toast.success(t('projects.application_deployment.cancel_requested_toast'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error
-					? error.message
-					: t('projects.application_deployment.cancel_failed_toast'),
-			);
+			toastError(error, t('projects.application_deployment.cancel_failed_toast'));
 		} finally {
 			canceling = false;
 		}

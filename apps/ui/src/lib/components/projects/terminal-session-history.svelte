@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatDurationSeconds } from '#lib/utils/duration.js';
+	import { parseTimestamp, utcIso } from '#lib/utils/date-time.js';
 	import { untrack } from 'svelte';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -68,16 +70,6 @@
 		void refreshOn;
 		untrack(reload);
 	});
-
-	// SQLite `datetime('now')` is UTC without a zone marker.
-	const utcMs = (value: string) => Date.parse(`${value.replace(' ', 'T')}Z`);
-
-	function duration(seconds: number) {
-		if (seconds < 60) return `${seconds}s`;
-		const minutes = Math.floor(seconds / 60);
-		if (minutes < 60) return seconds % 60 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`;
-		return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-	}
 
 	function actor(session: TerminalSessionDto) {
 		if (session.actor_token_name)
@@ -161,9 +153,15 @@
 						</span>
 						<span
 							class="col-start-2 font-mono text-xs text-muted-foreground tabular-nums sm:col-start-auto sm:text-right">
-							<time datetime={`${session.started_at.replace(' ', 'T')}Z`}
-								>{relativeTime(utcMs(session.started_at), Date.now(), i18n.locale)}</time
-							>{#if session.duration_seconds !== null}, {duration(session.duration_seconds)}{/if}
+							<time datetime={utcIso(session.started_at)}
+								>{relativeTime(
+									parseTimestamp(session.started_at) ?? NaN,
+									Date.now(),
+									i18n.locale,
+								)}</time
+							>{#if session.duration_seconds !== null}, {formatDurationSeconds(
+									session.duration_seconds,
+								)}{/if}
 						</span>
 					</li>
 				{/each}

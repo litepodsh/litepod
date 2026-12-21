@@ -51,8 +51,7 @@ pub async fn record(
     .bind(acceptance.ip.as_deref())
     .bind(acceptance.user_agent.as_deref())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 

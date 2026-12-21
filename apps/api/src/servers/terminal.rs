@@ -13,7 +13,7 @@ pub async fn start_session(
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("INSERT INTO remote_terminal_sessions (id, organization_id, server_id, actor_user_id, actor_token_id, actor_token_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
         .bind(&id).bind(organization_id).bind(server_id).bind(&actor.user_id).bind(&actor.token_id).bind(&actor.token_name)
-        .execute(&conn).await.map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .execute(&conn).await?;
     Ok(id)
 }
 

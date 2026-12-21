@@ -4,7 +4,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { listOrganizations, type OrganizationDto } from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import OrganizationIcon from '#lib/components/organization-icon.svelte';
 	import Building2Icon from '@lucide/svelte/icons/building-2';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -18,7 +18,7 @@
 		try {
 			organizations = await listOrganizations();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.list.load_failed'));
+			toastError(err, t('organizations.list.load_failed'));
 		} finally {
 			loading = false;
 		}

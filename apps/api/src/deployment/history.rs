@@ -42,8 +42,7 @@ pub async fn start(
         .bind(created_by)
         .bind(from_cli)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     append(state, &id, "info", "Deployment started").await?;
     Ok(id)
 }
@@ -92,8 +91,7 @@ pub async fn set_commit(
     .bind(author_email)
     .bind(run_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -111,8 +109,7 @@ pub async fn set_artifact(
         .bind(artifact_id)
         .bind(run_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -124,14 +121,11 @@ pub async fn commit_sha(state: &SharedState, run_id: &str) -> Result<Option<Stri
     let Some(row) = sqlx::query("SELECT commit_sha FROM application_deployment_runs WHERE id = ?1")
         .bind(run_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
     else {
         return Ok(None);
     };
-    let sha: Option<String> = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let sha: Option<String> = row.try_get(0)?;
     Ok(sha)
 }
 
@@ -148,8 +142,7 @@ pub async fn set_compose_content(
         .bind(content)
         .bind(run_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -185,25 +178,14 @@ pub async fn rollback_source(
     .bind(run_id)
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
     Ok(RollbackSource {
-        source_type: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        status: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_sha: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        artifact_id: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        compose_content: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        source_type: row.try_get(0)?,
+        status: row.try_get(1)?,
+        commit_sha: row.try_get(2)?,
+        artifact_id: row.try_get(3)?,
+        compose_content: row.try_get(4)?,
     })
 }
 
@@ -216,8 +198,7 @@ pub async fn set_status(state: &SharedState, run_id: &str, status: &str) -> Resu
         .bind(status)
         .bind(run_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -305,8 +286,7 @@ pub async fn set_replica(
     .bind(now)
     .bind(error)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -344,8 +324,7 @@ pub async fn plan_steps(state: &SharedState, run_id: &str, names: &[&str]) -> Re
             .bind(position as i64)
             .bind(name)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
     }
     match names.first() {
         Some(first) => begin_step(state, run_id, &server_id, first).await,
@@ -382,20 +361,19 @@ async fn begin_step(
 ) -> Result<(), AppError> {
     let now = now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let db = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
     sqlx::query("UPDATE application_deployment_run_steps SET status = 'succeeded', finished_at = ?1 WHERE run_id = ?2 AND server_id = ?3 AND status = 'running' AND name <> ?4")
         .bind(now).bind(run_id).bind(server_id).bind(name)
-        .execute(&conn).await.map_err(db)?;
+        .execute(&conn).await?;
     // An unplanned step is appended after the planned ones.
     sqlx::query("INSERT INTO application_deployment_run_steps (run_id, server_id, position, name, status) SELECT ?1, ?2, COALESCE(MAX(position) + 1, 0), ?3, 'pending' FROM application_deployment_run_steps WHERE run_id = ?1 AND server_id = ?2 ON CONFLICT DO NOTHING")
         .bind(run_id).bind(server_id).bind(name)
-        .execute(&conn).await.map_err(db)?;
+        .execute(&conn).await?;
     sqlx::query("UPDATE application_deployment_run_steps SET status = 'skipped' WHERE run_id = ?1 AND server_id = ?2 AND status = 'pending' AND position < (SELECT position FROM application_deployment_run_steps WHERE run_id = ?1 AND server_id = ?2 AND name = ?3)")
         .bind(run_id).bind(server_id).bind(name)
-        .execute(&conn).await.map_err(db)?;
+        .execute(&conn).await?;
     sqlx::query("UPDATE application_deployment_run_steps SET status = 'running', started_at = ?1 WHERE run_id = ?2 AND server_id = ?3 AND name = ?4 AND status = 'pending'")
         .bind(now).bind(run_id).bind(server_id).bind(name)
-        .execute(&conn).await.map_err(db)?;
+        .execute(&conn).await?;
     drop(conn);
     emit_steps(state, run_id).await;
     Ok(())
@@ -457,17 +435,15 @@ pub async fn steps_for(
     let rows = sqlx::query("SELECT name, status, started_at, finished_at, server_id FROM application_deployment_run_steps WHERE run_id = ?1 ORDER BY server_id, position")
         .bind(run_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let db = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
+        .await?;
     rows.iter()
         .map(|row| {
-            let server_id: String = row.try_get(4).map_err(db)?;
+            let server_id: String = row.try_get(4)?;
             Ok(DeploymentRunStepDto {
-                name: row.try_get(0).map_err(db)?,
-                status: row.try_get(1).map_err(db)?,
-                started_at: row.try_get(2).map_err(db)?,
-                finished_at: row.try_get(3).map_err(db)?,
+                name: row.try_get(0)?,
+                status: row.try_get(1)?,
+                started_at: row.try_get(2)?,
+                finished_at: row.try_get(3)?,
                 server_id: (!server_id.is_empty()).then_some(server_id),
             })
         })
@@ -499,16 +475,12 @@ async fn replicas_for(
         query = query.bind(run_id);
     }
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let rows = query
-        .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let db = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
+    let rows = query.fetch_all(&conn).await?;
     for row in &rows {
-        let kind: Option<String> = row.try_get(7).map_err(db)?;
-        let facts: Option<String> = row.try_get(8).map_err(db)?;
-        let public_address: Option<String> = row.try_get(9).map_err(db)?;
-        let ssh_host: Option<String> = row.try_get(10).map_err(db)?;
+        let kind: Option<String> = row.try_get(7)?;
+        let facts: Option<String> = row.try_get(8)?;
+        let public_address: Option<String> = row.try_get(9)?;
+        let ssh_host: Option<String> = row.try_get(10)?;
         let facts = facts
             .and_then(|facts| {
                 serde_json::from_str::<crate::servers::setup::ServerFacts>(&facts).ok()
@@ -516,17 +488,17 @@ async fn replicas_for(
             .unwrap_or_default();
         let (os, distribution, _) =
             crate::dtos::server::os_marks(kind.as_deref().unwrap_or("ssh"), &facts);
-        let run_id: String = row.try_get(0).map_err(db)?;
+        let run_id: String = row.try_get(0)?;
         by_run
             .entry(run_id)
             .or_default()
             .push(DeploymentRunReplicaDto {
-                server_id: row.try_get(1).map_err(db)?,
-                server_name: row.try_get(2).map_err(db)?,
-                status: row.try_get(3).map_err(db)?,
-                started_at: row.try_get(4).map_err(db)?,
-                finished_at: row.try_get(5).map_err(db)?,
-                last_error: row.try_get(6).map_err(db)?,
+                server_id: row.try_get(1)?,
+                server_name: row.try_get(2)?,
+                status: row.try_get(3)?,
+                started_at: row.try_get(4)?,
+                finished_at: row.try_get(5)?,
+                last_error: row.try_get(6)?,
                 os,
                 distribution,
                 address: public_address
@@ -587,8 +559,7 @@ pub async fn finish(
         .bind(error)
         .bind(run_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     crate::notifications::notify_deployment_finished(state, run_id, status, &phase, error).await;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM application_deployment_runs WHERE id IN (
@@ -600,8 +571,7 @@ pub async fn finish(
     )))
     .bind(run_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -622,14 +592,10 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
          AND NOT EXISTS (SELECT 1 FROM deployment_jobs j WHERE j.run_id = application_deployment_runs.id AND j.status = 'queued')",
     )
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut run_ids: Vec<String> = Vec::new();
     for row in &rows {
-        run_ids.push(
-            row.try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        );
+        run_ids.push(row.try_get(0)?);
     }
     for run_id in &run_ids {
         finish(state, run_id, "failed", Some(MESSAGE)).await?;
@@ -638,8 +604,7 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
         .bind(MESSAGE)
         .bind(now_ms())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     if !run_ids.is_empty() {
         tracing::warn!(
             count = run_ids.len(),
@@ -655,34 +620,19 @@ const RUN_JOINS: &str =
     "LEFT JOIN deployment_jobs j ON j.run_id = r.id LEFT JOIN users u ON u.id = r.created_by";
 
 fn row_to_run(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentRunDto, AppError> {
-    let db = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
-    let started_at: i64 = row
-        .try_get(4)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let finished_at: Option<i64> = row
-        .try_get(5)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let started_at: i64 = row.try_get(4)?;
+    let finished_at: Option<i64> = row.try_get(5)?;
     let duration_ms = finished_at.map(|f| f - started_at);
     Ok(DeploymentRunDto {
-        from_cli: row.try_get("from_cli").map_err(db)?,
-        id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        source_type: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_method: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        from_cli: row.try_get("from_cli")?,
+        id: row.try_get(0)?,
+        source_type: row.try_get(1)?,
+        build_method: row.try_get(2)?,
         status: {
-            let status: String = row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            let status: String = row.try_get(3)?;
             // A run is born `building` (its own states have no `queued`), but
             // while its job still waits for a worker slot nothing is building.
-            let job_status: Option<String> = row
-                .try_get(17)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            let job_status: Option<String> = row.try_get(17)?;
             if status == "building" && job_status.as_deref() == Some("queued") {
                 "queued".to_string()
             } else {
@@ -692,52 +642,26 @@ fn row_to_run(row: &sqlx::sqlite::SqliteRow) -> Result<DeploymentRunDto, AppErro
         started_at,
         finished_at,
         duration_ms,
-        queue_ms: row.try_get("queue_ms").map_err(db)?,
-        execution_started_at: row.try_get("execution_started_at").map_err(db)?,
-        last_error: row
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_sha: row
-            .try_get(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_message: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_author_name: row
-            .try_get(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        commit_author_email: row
-            .try_get(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        triggered_by: row
-            .try_get(11)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        queue_ms: row.try_get("queue_ms")?,
+        execution_started_at: row.try_get("execution_started_at")?,
+        last_error: row.try_get(6)?,
+        commit_sha: row.try_get(7)?,
+        commit_message: row.try_get(8)?,
+        commit_author_name: row.try_get(9)?,
+        commit_author_email: row.try_get(10)?,
+        triggered_by: row.try_get(11)?,
         mcp_agent: row
-            .try_get::<Option<String>, _>(18)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .try_get::<Option<String>, _>(18)?
             .map(|client| crate::mcp::agent::agent_for(&client, &[]).to_owned()),
-        mcp_client: row
-            .try_get(18)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        branch: row
-            .try_get(12)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        job_id: row
-            .try_get(13)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        mcp_client: row.try_get(18)?,
+        branch: row.try_get(12)?,
+        job_id: row.try_get(13)?,
         replicas: Vec::new(),
-        actor: match row
-            .try_get::<Option<String>, _>(14)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        {
+        actor: match row.try_get::<Option<String>, _>(14)? {
             Some(id) => Some(DeploymentRunActorDto {
                 id,
-                name: row
-                    .try_get(15)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                email: row
-                    .try_get(16)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+                name: row.try_get(15)?,
+                email: row.try_get(16)?,
             }),
             None => None,
         },
@@ -757,8 +681,7 @@ pub async fn delete_run(
     .bind(run_id)
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     if deleted.rows_affected() > 0 {
         return Ok(());
     }
@@ -766,8 +689,7 @@ pub async fn delete_run(
         .bind(run_id)
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ResourceNotFound)?;
     Err(AppError::ValidationError(
         "Stop the deployment before deleting it".into(),
@@ -781,8 +703,7 @@ pub async fn delete_all(state: &SharedState, application_id: &str) -> Result<(),
     )))
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -804,14 +725,12 @@ pub async fn delete_all_completed(
         )"
     )))
     .fetch_one(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let deployment_runs_deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM application_deployment_runs WHERE {FINISHED_RUN}"
     )))
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .rows_affected() as i64;
     Ok(GlobalHistoryDeleteResult {
         deployment_runs_deleted,
@@ -829,8 +748,7 @@ pub async fn list(
     )))
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     drop(conn);
     let mut runs = rows.iter().map(row_to_run).collect::<Result<Vec<_>, _>>()?;
     let ids = runs.iter().map(|run| run.id.clone()).collect::<Vec<_>>();
@@ -854,8 +772,7 @@ pub async fn get(
     .bind(run_id)
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
     let mut run = row_to_run(&row)?;
     run.replicas = replicas_for(state, std::slice::from_ref(&run.id))
@@ -867,10 +784,8 @@ pub async fn get(
         sqlx::query("SELECT COUNT(*) FROM application_deployment_run_logs WHERE run_id = ?1")
             .bind(run_id)
             .fetch_one(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?
+            .try_get(0)?;
     let logs = sqlx::query(
         // The tail applies per replica, so a group run shows the end of every server's log.
         "SELECT sequence, level, message, created_at, server_id FROM (SELECT sequence, level, message, created_at, server_id, ROW_NUMBER() OVER (PARTITION BY server_id ORDER BY sequence DESC) AS rn FROM application_deployment_run_logs WHERE run_id = ?1) WHERE rn <= ?2 ORDER BY sequence",
@@ -878,21 +793,16 @@ pub async fn get(
     .bind(run_id)
     .bind(tail)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut filters: std::collections::HashMap<
         Option<String>,
         crate::deployment::log_filter::LogFilter,
     > = std::collections::HashMap::new();
     let mut entries = Vec::new();
     for row in &logs {
-        let server_id: Option<String> = row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let message = crate::deployment::log_filter::strip_ansi_sequences(
-            &row.try_get::<String, _>(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        );
+        let server_id: Option<String> = row.try_get(4)?;
+        let message =
+            crate::deployment::log_filter::strip_ansi_sequences(&row.try_get::<String, _>(2)?);
         let Some(message) = filters
             .entry(server_id.clone())
             .or_default()
@@ -901,16 +811,10 @@ pub async fn get(
             continue;
         };
         entries.push(DeploymentRunLogDto {
-            sequence: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            level: row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            sequence: row.try_get(0)?,
+            level: row.try_get(1)?,
             message: crate::deployment::log_filter::truncate_line(message),
-            created_at: row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            created_at: row.try_get(3)?,
             server_id,
         });
     }

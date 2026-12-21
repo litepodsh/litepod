@@ -20,7 +20,7 @@
 		type NotificationCatalog,
 		type NotificationProviderDto,
 	} from '#lib/clients/notification-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { invalidateOnboarding } from '#lib/state/onboarding.svelte.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -75,9 +75,7 @@
 			catalog = loadedCatalog;
 			providers = loadedProviders;
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.notifications.load_failed'),
-			);
+			toastError(err, t('organizations.notifications.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -144,9 +142,7 @@
 			invalidateOnboarding();
 			confirmDelete = null;
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.notifications.delete_failed'),
-			);
+			toastError(err, t('organizations.notifications.delete_failed'));
 		} finally {
 			deleting = false;
 		}
@@ -163,9 +159,7 @@
 				toast.error(result.message);
 			}
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.notifications.test_failed'),
-			);
+			toastError(err, t('organizations.notifications.test_failed'));
 		} finally {
 			testingId = null;
 		}

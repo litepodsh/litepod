@@ -7,10 +7,6 @@ use crate::dtos::response::{AppError, ok};
 use crate::security::middleware::auth::AuthUser;
 use crate::state::state::SharedState;
 
-fn db_err(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 #[derive(Debug, Serialize)]
 pub struct TelemetryDto {
     pub enabled: bool,
@@ -25,11 +21,10 @@ pub struct UpdateTelemetryRequest {
 }
 
 async fn load(state: &SharedState) -> Result<TelemetryDto, AppError> {
-    let id = instance_id(&state.db).await.map_err(db_err)?;
+    let id = instance_id(&state.db).await?;
     let row = sqlx::query("SELECT enabled FROM instance_telemetry WHERE id = 1")
         .fetch_one(&state.db)
-        .await
-        .map_err(db_err)?;
+        .await?;
     Ok(TelemetryDto {
         enabled: row.get::<i64, _>(0) != 0,
         env_locked: env_disabled(),
@@ -61,8 +56,7 @@ pub async fn update_handler(
     )
     .bind(request.enabled as i64)
     .execute(&state.db)
-    .await
-    .map_err(db_err)?;
+    .await?;
     let _ = crate::security::security_events::record(
         &state,
         None,

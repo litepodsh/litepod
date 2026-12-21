@@ -10,7 +10,7 @@
 	import IconNamePicker from './icon-name-picker.svelte';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 	import type { ProjectDto } from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	type ProjectInput = { name: string; description?: string; icon_url?: string | null };
@@ -77,7 +77,7 @@
 			});
 			open = false;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.projects.save_failed'));
+			toastError(error, t('projects.projects.save_failed'));
 		} finally {
 			saving = false;
 		}

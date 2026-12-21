@@ -34,14 +34,10 @@ const SELECT_COLUMNS: &str = "id, organization_id, name, provider_type, host_url
 
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<GitProviderDto, AppError> {
     use sqlx::Row;
-    let read = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    let read_int = |index: usize| -> Result<i64, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let read =
+        |index: usize| -> Result<String, AppError> { row.try_get(index).map_err(AppError::from) };
+    let read_int =
+        |index: usize| -> Result<i64, AppError> { row.try_get(index).map_err(AppError::from) };
     Ok(GitProviderDto {
         id: read(0)?,
         organization_id: read(1)?,
@@ -158,15 +154,10 @@ pub async fn provider_host_url(
     let row = sqlx::query("SELECT provider_type, host_url FROM git_providers WHERE id = ?1")
         .bind(provider_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ProviderNotFound)?;
-    let provider_type: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let host_url: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let provider_type: String = row.try_get(0)?;
+    let host_url: String = row.try_get(1)?;
     Ok((
         effective_host_url(&provider_type, &host_url)?,
         allows_private_addresses(state.is_cloud, &provider_type, &host_url),
@@ -218,8 +209,7 @@ pub async fn list(
     )))
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut providers = Vec::new();
     for row in &rows {
         providers.push(row_to_dto(row)?);
@@ -355,8 +345,7 @@ async fn get(
     .bind(provider_id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ProviderNotFound)?;
     row_to_dto(&row)
 }
@@ -373,18 +362,11 @@ pub async fn credentials(
     )
     .bind(provider_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ProviderNotFound)?;
-    let username: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let encrypted: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let auth_method: String = row
-        .try_get(2)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let username: String = row.try_get(0)?;
+    let encrypted: String = row.try_get(1)?;
+    let auth_method: String = row.try_get(2)?;
     // gitlab_oauth tokens live in a separate column and are refreshed lazily on each use.
     if auth_method == "gitlab_oauth" {
         let token = gitlab_oauth::access_token(state, provider_id).await?;
@@ -426,12 +408,9 @@ pub async fn resolve_credentials(
     let row = sqlx::query("SELECT kind FROM git_providers WHERE id = ?1")
         .bind(provider_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ProviderNotFound)?;
-    let kind: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let kind: String = row.try_get(0)?;
     if kind == "github_app" {
         return Ok(GitCredentials {
             username: "x-access-token".into(),
@@ -587,11 +566,8 @@ pub async fn delete(
     let row = sqlx::query("SELECT COUNT(*) FROM applications WHERE git_provider_id = ?1")
         .bind(provider_id)
         .fetch_one(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let count: i64 = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
+    let count: i64 = row.try_get(0)?;
     if count > 0 {
         return Err(AppError::ResourceInUse(format!(
             "Provider is used by {count} application{} — reconfigure them first",
@@ -602,8 +578,7 @@ pub async fn delete(
         .bind(provider_id)
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -645,15 +620,10 @@ pub async fn application_git_credentials(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let username: Option<String> = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let encrypted: Option<String> = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let username: Option<String> = row.try_get(0)?;
+    let encrypted: Option<String> = row.try_get(1)?;
     match (username, encrypted) {
         (Some(username), Some(encrypted)) => {
             let key = security::get_encryption_key();
