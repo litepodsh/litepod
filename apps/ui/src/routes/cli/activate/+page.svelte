@@ -74,8 +74,13 @@
 	{#if approved !== null}
 		<p role="status" class="mt-6">{approved ? t('auth.cli.approved') : t('auth.cli.denied')}</p>
 	{:else}
-		<form class="mt-6 grid w-full gap-4 text-left text-sm" onpastecapture={paste}
-			onsubmit={(event) => { event.preventDefault(); void decide(true); }}>
+		<form
+			class="mt-6 grid w-full gap-4 text-left text-sm"
+			onpastecapture={paste}
+			onsubmit={(event) => {
+				event.preventDefault();
+				void decide(true);
+			}}>
 			<p>{t('auth.cli.access')}</p>
 			<p class="font-medium">{t('auth.cli.warning')}</p>
 			<div class="flex items-start gap-2">
@@ -88,13 +93,24 @@
 			</div>
 			<Label for="device-code">{t('auth.cli.code')}</Label>
 			<div class="flex justify-center">
-				<TotpInput deviceCode inputId="device-code" disabled={!account || busy}
-					bind:inputRef={input} bind:value={code} aria-describedby="device-hint" />
+				<TotpInput
+					deviceCode
+					inputId="device-code"
+					disabled={!account || busy}
+					bind:inputRef={input}
+					bind:value={code}
+					aria-describedby="device-hint" />
 			</div>
-			<p id="device-hint" class="text-muted-foreground">{error ? t('auth.cli.retry') : t('auth.cli.paste')}</p>
+			<p id="device-hint" class="text-muted-foreground">
+				{error ? t('auth.cli.retry') : t('auth.cli.paste')}
+			</p>
 			{#if error}<p role="alert" class="text-destructive">{t('auth.cli.error')}</p>{/if}
 			<div class="flex justify-end gap-2">
-				<Button type="button" variant="outline" disabled={!account || !complete || busy} onclick={() => decide(false)}>
+				<Button
+					type="button"
+					variant="outline"
+					disabled={!account || !complete || busy}
+					onclick={() => decide(false)}>
 					{t('auth.cli.deny')}
 				</Button>
 				<Button type="submit" disabled={!account || !complete || busy}>

@@ -62,7 +62,10 @@ fn main() {
         && rest.len() <= 1
     {
         // Gateways created before the port was configurable pass no port.
-        let port = rest.first().map_or(Ok(2222), |p| p.parse()).expect("Invalid gateway port");
+        let port = rest
+            .first()
+            .map_or(Ok(2222), |p| p.parse())
+            .expect("Invalid gateway port");
         return crate::servers::ssh_gateway::run(api.clone(), port)
             .expect("Reverse SSH gateway failed");
     }

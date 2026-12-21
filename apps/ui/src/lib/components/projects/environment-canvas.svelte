@@ -4,7 +4,11 @@
 	import { Background, BackgroundVariant, Controls, SvelteFlow, type Node } from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
 	import { buildEnvironmentGraph, type EnvironmentNodeData } from '#lib/utils/environment-graph.js';
-	import type { ApplicationDto, DeploymentDto, LinkedApplicationDto } from '#lib/clients/project-client.js';
+	import type {
+		ApplicationDto,
+		DeploymentDto,
+		LinkedApplicationDto,
+	} from '#lib/clients/project-client.js';
 	import EnvironmentCanvasNode from './environment-canvas-node.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -22,7 +26,9 @@
 		resource: Snippet<[string]>;
 	} = $props();
 
-	type CanvasNode = Node<EnvironmentNodeData & { resource: typeof resource; applicationHref: typeof applicationHref }>;
+	type CanvasNode = Node<
+		EnvironmentNodeData & { resource: typeof resource; applicationHref: typeof applicationHref }
+	>;
 	const nodeTypes = { environment: EnvironmentCanvasNode };
 	const fit = { padding: 0.18, maxZoom: 1 };
 	const graph = $derived(buildEnvironmentGraph(applications, deployments, consumers));
@@ -37,7 +43,8 @@
 	});
 </script>
 
-<div class="environment-canvas relative h-[max(24rem,calc(100dvh-18rem))] overflow-hidden rounded-lg border bg-background sm:h-[max(26rem,calc(100dvh-15rem))]">
+<div
+	class="environment-canvas relative h-[max(24rem,calc(100dvh-18rem))] overflow-hidden rounded-lg border bg-background sm:h-[max(26rem,calc(100dvh-15rem))]">
 	<SvelteFlow
 		bind:nodes
 		edges={graph.edges}

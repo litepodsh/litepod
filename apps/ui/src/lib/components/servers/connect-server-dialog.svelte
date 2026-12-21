@@ -445,7 +445,9 @@
 			<Select.Trigger id="management-key-type" class="w-full">{keyLabels[keyType]}</Select.Trigger>
 			<Select.Content>
 				{#each Object.entries(keyLabels) as [value, label] (value)}
-					<Select.Item {value} disabled={value !== 'auto' && !keyTypes?.includes(value as SshKeyType)}
+					<Select.Item
+						{value}
+						disabled={value !== 'auto' && !keyTypes?.includes(value as SshKeyType)}
 						>{label}</Select.Item>
 				{/each}
 			</Select.Content>
@@ -475,7 +477,8 @@
 {#snippet remoteCommand(command: string)}
 	<div class="flex items-start gap-2 rounded-md border bg-muted/50 p-2 font-mono text-xs">
 		<span class="mt-0.5 shrink-0 select-none text-muted-foreground">$</span>
-		<code class="max-h-52 min-w-0 flex-1 overflow-auto break-all whitespace-pre-wrap">{command}</code>
+		<code class="max-h-52 min-w-0 flex-1 overflow-auto break-all whitespace-pre-wrap"
+			>{command}</code>
 		<CopyButton
 			value={command}
 			label={null}
@@ -906,9 +909,7 @@
 								<p class="text-xs text-muted-foreground">
 									{t('servers.connect.install_root_hint')}
 								</p>
-								{@render remoteCommand(
-									`sudo -u ${user.trim()} bash -lc ${quotedCommand}`,
-								)}
+								{@render remoteCommand(`sudo -u ${user.trim()} bash -lc ${quotedCommand}`)}
 							{/if}
 						{/snippet}
 						{@render onYourServer(t('servers.connect.run_on_server'), installKey)}
@@ -939,7 +940,9 @@
 									<p class="text-xs text-muted-foreground">
 										{t('servers.connect.verify_command_hint')}
 									</p>
-									{@render remoteCommand('for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done')}
+									{@render remoteCommand(
+										'for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done',
+									)}
 								{/snippet}
 								{@render onYourServer(t('servers.connect.run_on_server'), verifyKey)}
 							</div>

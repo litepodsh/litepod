@@ -1630,7 +1630,8 @@ async fn exec(
         }
 
         "move_application" => {
-            let Some(wanted) = string_of(arguments, "server").filter(|value| !value.trim().is_empty())
+            let Some(wanted) =
+                string_of(arguments, "server").filter(|value| !value.trim().is_empty())
             else {
                 return ToolOutcome::failure("`server` is required: a name from `get servers`");
             };
@@ -2844,10 +2845,9 @@ async fn servers_and_groups(
                 server.role == "build" && server.state == crate::servers::model::ServerState::Ready
             })
             .map(|server| {
-                let facts = serde_json::from_str::<crate::servers::setup::ServerFacts>(
-                    &server.facts_json,
-                )
-                .unwrap_or_default();
+                let facts =
+                    serde_json::from_str::<crate::servers::setup::ServerFacts>(&server.facts_json)
+                        .unwrap_or_default();
                 let mut entry = server_marks(server);
                 entry["cpu_cores"] = json!(facts.cpu_cores);
                 entry["memory_bytes"] = json!(facts.memory_bytes);
@@ -2872,9 +2872,8 @@ async fn servers_and_groups(
 fn server_marks(server: &crate::servers::repository::ServerRecord) -> serde_json::Value {
     use crate::servers::model::IngressMode;
     let (os, distribution, address) = crate::dtos::server::replica_marks(server);
-    let facts =
-        serde_json::from_str::<crate::servers::setup::ServerFacts>(&server.facts_json)
-            .unwrap_or_default();
+    let facts = serde_json::from_str::<crate::servers::setup::ServerFacts>(&server.facts_json)
+        .unwrap_or_default();
     let local = server.kind == "local";
     let ingress = if local {
         IngressMode::Central
@@ -4412,11 +4411,18 @@ mod tests {
         let tunnel = by_name("servers", "tunnel");
         assert_eq!(tunnel["connection"], "reverse_ssh");
         assert_eq!(tunnel["public_domains"], false);
-        assert!(tunnel["address"].is_null(), "loopback is not an address: {tunnel}");
+        assert!(
+            tunnel["address"].is_null(),
+            "loopback is not an address: {tunnel}"
+        );
         let builder = by_name("build_servers", "builder");
         assert_eq!(builder["cpu_cores"], 4.0);
         assert!(
-            !listed["servers"].as_array().unwrap().iter().any(|server| server["name"] == "builder"),
+            !listed["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|server| server["name"] == "builder"),
             "a build server never runs applications: {listed}"
         );
 

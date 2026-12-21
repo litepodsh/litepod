@@ -214,10 +214,22 @@
 		background-image:
 			linear-gradient(to right, var(--lp-ground) 1px, transparent 1px),
 			linear-gradient(to bottom, var(--lp-ground) 1px, transparent 1px),
-			radial-gradient(ellipse 32% 38%, color-mix(in oklab, var(--lp-accent) 18%, transparent), transparent),
+			radial-gradient(
+				ellipse 32% 38%,
+				color-mix(in oklab, var(--lp-accent) 18%, transparent),
+				transparent
+			),
 			radial-gradient(ellipse 28% 32%, rgb(250 175 35 / 12%), transparent);
-		background-size: 10px 10px, 10px 10px, 180% 140%, 180% 140%;
-		background-position: 0 0, 0 0, 15% 85%, 85% 45%;
+		background-size:
+			10px 10px,
+			10px 10px,
+			180% 140%,
+			180% 140%;
+		background-position:
+			0 0,
+			0 0,
+			15% 85%,
+			85% 45%;
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		.grid::before {
@@ -226,7 +238,11 @@
 	}
 	@keyframes drift {
 		to {
-			background-position: 0 0, 0 0, 90% 55%, 10% 100%;
+			background-position:
+				0 0,
+				0 0,
+				90% 55%,
+				10% 100%;
 		}
 	}
 	.board {

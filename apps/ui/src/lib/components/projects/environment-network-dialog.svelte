@@ -11,7 +11,16 @@
 	import { toast, toastError } from '#lib/utils/toast.js';
 	import DatabaseNetworkSwitches from './database-network-switches.svelte';
 
-	let { organizationId, projectId, environmentId, applicationId, name, href, onClose, onChange }: {
+	let {
+		organizationId,
+		projectId,
+		environmentId,
+		applicationId,
+		name,
+		href,
+		onClose,
+		onChange,
+	}: {
 		organizationId: string;
 		projectId: string;
 		environmentId: string;
@@ -39,7 +48,9 @@
 		}
 	}
 
-	$effect(() => { void load(); });
+	$effect(() => {
+		void load();
+	});
 
 	async function toggle(id: string, linked: boolean) {
 		try {
@@ -53,16 +64,22 @@
 	}
 </script>
 
-<Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+<Dialog.Root
+	open
+	onOpenChange={(open) => {
+		if (!open) onClose();
+	}}>
 	<Dialog.Content>
 		<Dialog.Header>
 			<Dialog.Title>{t('projects.environment.networks_for', { name })}</Dialog.Title>
-			<Dialog.Description>{t('projects.application_networks.database_networks_hint')}</Dialog.Description>
+			<Dialog.Description
+				>{t('projects.application_networks.database_networks_hint')}</Dialog.Description>
 		</Dialog.Header>
 		{#if failed}
 			<div role="alert" class="flex flex-wrap items-center justify-between gap-2">
 				<span>{t('projects.environment.network_load_failed')}</span>
-				<Button size="sm" variant="outline" onclick={() => void load()}>{t('common.home.retry')}</Button>
+				<Button size="sm" variant="outline" onclick={() => void load()}
+					>{t('common.home.retry')}</Button>
 			</div>
 		{:else}
 			<DatabaseNetworkSwitches {links} {loading} onToggle={toggle} />

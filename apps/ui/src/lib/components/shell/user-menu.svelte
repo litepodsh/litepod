@@ -103,7 +103,9 @@
 									: 'border-border text-muted-foreground',
 							)}>
 							{#if user.is_sysadmin}<ShieldIcon class="size-3" aria-hidden="true" />{/if}
-							{user.is_sysadmin ? t('menu.user_menu.role_sysadmin') : t('menu.user_menu.role_member')}
+							{user.is_sysadmin
+								? t('menu.user_menu.role_sysadmin')
+								: t('menu.user_menu.role_member')}
 						</span>
 						{#if systemVersion}
 							<span

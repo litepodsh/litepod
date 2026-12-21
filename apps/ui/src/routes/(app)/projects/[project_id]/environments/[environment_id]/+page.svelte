@@ -138,9 +138,15 @@
 	let projectRevision = 0;
 	let networkApplication = $state<ApplicationDto | null>(null);
 	const applicationsById = $derived(new Map(environment?.applications.map((app) => [app.id, app])));
-	const canUpdateApps = $derived(allowed('app.update', { projectId, environmentId: environment?.id }));
-	const canDeployApps = $derived(allowed('app.deploy', { projectId, environmentId: environment?.id }));
-	const canDeleteApps = $derived(allowed('app.delete', { projectId, environmentId: environment?.id }));
+	const canUpdateApps = $derived(
+		allowed('app.update', { projectId, environmentId: environment?.id }),
+	);
+	const canDeployApps = $derived(
+		allowed('app.deploy', { projectId, environmentId: environment?.id }),
+	);
+	const canDeleteApps = $derived(
+		allowed('app.delete', { projectId, environmentId: environment?.id }),
+	);
 	let sparklines = $state<Sparklines | null>(null);
 	let hoveredRequests = $state<{ id: string; index: number } | null>(null);
 	// Fuzzy filter over the environment's applications (see `createApplicationSearch`).
@@ -188,7 +194,10 @@
 
 	const statusMeta = $derived({
 		running: { dot: toneDot('ok'), label: t('projects.environment.running') },
-		deploying: { dot: `${toneDot('warn')} motion-safe:animate-pulse`, label: t('projects.environment.deploying') },
+		deploying: {
+			dot: `${toneDot('warn')} motion-safe:animate-pulse`,
+			label: t('projects.environment.deploying'),
+		},
 		failed: { dot: toneDot('danger'), label: t('projects.environment.failed') },
 		stopped: { dot: toneDot('neutral'), label: t('projects.environment.stopped') },
 		ready: { dot: toneDot('info'), label: t('projects.environment.ready') },
@@ -354,7 +363,9 @@
 		}
 		deployments = nextDeployments;
 		consumers = nextConsumers;
-		overviewFailed = [...statusResults, ...linkResults].some((result) => result.status === 'rejected');
+		overviewFailed = [...statusResults, ...linkResults].some(
+			(result) => result.status === 'rejected',
+		);
 		overviewLoaded = true;
 		overviewLoading = false;
 	}
@@ -374,13 +385,20 @@
 		if (canvasView || !org || sparklines) return;
 		let active = true;
 		getRequestSparklines(org).then(
-			(result) => { if (active) sparklines = result; },
+			(result) => {
+				if (active) sparklines = result;
+			},
 			() => {},
 		);
-		return () => { active = false; };
+		return () => {
+			active = false;
+		};
 	});
 
-	async function runApplicationAction(action: 'start' | 'stop' | 'redeploy', ids = [...selectedIds]) {
+	async function runApplicationAction(
+		action: 'start' | 'stop' | 'redeploy',
+		ids = [...selectedIds],
+	) {
 		if (!organizationId || !environment || !ids.length || bulkBusy) return;
 		const env = environment;
 		const fn =
@@ -860,7 +878,11 @@
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
-				<Button {...props} variant="ghost" size="icon-sm" class="nodrag nopan"
+				<Button
+					{...props}
+					variant="ghost"
+					size="icon-sm"
+					class="nodrag nopan"
 					aria-label={t('projects.common.actions_for', { name: application.name })}>
 					<EllipsisIcon />
 				</Button>
@@ -873,15 +895,21 @@
 			{#if canDeployApps}
 				<DropdownMenu.Separator />
 				{#if deployments[application.id]?.status === 'running'}
-					<DropdownMenu.Item disabled={bulkBusy} onclick={() => void runApplicationAction('stop', [application.id])}>
+					<DropdownMenu.Item
+						disabled={bulkBusy}
+						onclick={() => void runApplicationAction('stop', [application.id])}>
 						<SquareIcon />{t('projects.environment.stop')}
 					</DropdownMenu.Item>
 				{:else}
-					<DropdownMenu.Item disabled={bulkBusy} onclick={() => void runApplicationAction('start', [application.id])}>
+					<DropdownMenu.Item
+						disabled={bulkBusy}
+						onclick={() => void runApplicationAction('start', [application.id])}>
 						<PlayIcon />{t('projects.environment.start')}
 					</DropdownMenu.Item>
 				{/if}
-				<DropdownMenu.Item disabled={bulkBusy} onclick={() => void runApplicationAction('redeploy', [application.id])}>
+				<DropdownMenu.Item
+					disabled={bulkBusy}
+					onclick={() => void runApplicationAction('redeploy', [application.id])}>
 					<RotateCwIcon />{t('projects.environment.redeploy')}
 				</DropdownMenu.Item>
 			{/if}
@@ -892,15 +920,21 @@
 			{/if}
 			{#if canUpdateApps}
 				<DropdownMenu.Item onclick={() => openEditApplication(application)}>
-					<PencilIcon />{t('projects.environment.edit_application_named', { name: application.name })}
+					<PencilIcon />{t('projects.environment.edit_application_named', {
+						name: application.name,
+					})}
 				</DropdownMenu.Item>
 			{/if}
 			{#if canDeleteApps && environment}
 				<DropdownMenu.Separator />
-				<DropdownMenu.Item variant="destructive" onclick={() => {
-					if (environment) confirmDeleteApplication(environment, application);
-				}}>
-					<Trash2Icon />{t('projects.environment.delete_application_named', { name: application.name })}
+				<DropdownMenu.Item
+					variant="destructive"
+					onclick={() => {
+						if (environment) confirmDeleteApplication(environment, application);
+					}}>
+					<Trash2Icon />{t('projects.environment.delete_application_named', {
+						name: application.name,
+					})}
 				</DropdownMenu.Item>
 			{/if}
 		</DropdownMenu.Content>
@@ -939,8 +973,10 @@
 			<div class="flex items-center gap-2 px-3 pt-2">
 				<span class="text-muted-foreground">{@render resourceIcon(application)}</span>
 				<div class="min-w-0 flex-1">
-					<a class="nodrag nopan block truncate rounded-sm text-sm font-semibold hover:underline focus-visible:outline-ring"
-						href={applicationHref(id)} title={application.name}>{application.name}</a>
+					<a
+						class="nodrag nopan block truncate rounded-sm text-sm font-semibold hover:underline focus-visible:outline-ring"
+						href={applicationHref(id)}
+						title={application.name}>{application.name}</a>
 					<p class="truncate text-xs text-muted-foreground">
 						{@render resourceType(application)}
 						{#if application.preview_number}
@@ -952,7 +988,8 @@
 			</div>
 			<div class="mt-2 flex min-h-8 items-center justify-between gap-1.5 border-t px-3">
 				{@render resourceStatus(application)}
-				<span class="max-w-[55%] truncate text-xs text-muted-foreground"
+				<span
+					class="max-w-[55%] truncate text-xs text-muted-foreground"
 					title={application.server?.name ?? application.server_group?.name}>
 					{application.server?.name ?? application.server_group?.name ?? ''}
 				</span>
@@ -963,7 +1000,9 @@
 
 <div class="flex w-full flex-col gap-4 px-4 py-5 sm:px-6">
 	{#if loading}
-		<p role="status" class="text-sm text-muted-foreground">{t('projects.common.loading_project')}</p>
+		<p role="status" class="text-sm text-muted-foreground">
+			{t('projects.common.loading_project')}
+		</p>
 	{:else if error}
 		<div class="rounded-lg border border-destructive/30 bg-destructive/5 p-4" role="alert">
 			<p class="font-medium">{t('projects.projects.unable_to_load')}</p>
@@ -979,7 +1018,9 @@
 				<div class="min-w-0">
 					<h1 class="truncate text-xl font-semibold tracking-tight">{detail.project.name}</h1>
 					{#if detail.project.description}
-						<p class="max-w-xl truncate text-xs text-muted-foreground" title={detail.project.description}>
+						<p
+							class="max-w-xl truncate text-xs text-muted-foreground"
+							title={detail.project.description}>
 							{detail.project.description}
 						</p>
 					{/if}
@@ -1002,7 +1043,9 @@
 							<DropdownMenu.Item onclick={() => openEditEnvironment(currentEnvironment)}>
 								<PencilIcon />{t('projects.environment.edit_environment')}
 							</DropdownMenu.Item>
-							<DropdownMenu.Item variant="destructive" onclick={() => confirmDeleteEnvironment(currentEnvironment)}>
+							<DropdownMenu.Item
+								variant="destructive"
+								onclick={() => confirmDeleteEnvironment(currentEnvironment)}>
 								<Trash2Icon />{t('projects.environment.delete_environment')}
 							</DropdownMenu.Item>
 						{/if}
@@ -1023,12 +1066,17 @@
 		</header>
 
 		{#if deploymentNotice}
-			<div class={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm ${toneBadge('warn')}`} role="alert">
+			<div
+				class={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm ${toneBadge('warn')}`}
+				role="alert">
 				<span class="flex items-center gap-2">
 					<TriangleAlertIcon class="size-4 shrink-0" />{deploymentNotice}
 				</span>
 				{#if organizationId}
-					<Button variant="outline" size="sm" href={`/organizations/${encodeURIComponent(organizationId)}/servers`}>
+					<Button
+						variant="outline"
+						size="sm"
+						href={`/organizations/${encodeURIComponent(organizationId)}/servers`}>
 						{t('projects.environment.connect_server')}
 					</Button>
 				{/if}
@@ -1036,20 +1084,29 @@
 		{/if}
 
 		<div class="flex flex-wrap items-center justify-between gap-x-3 border-b">
-			<div role="group" aria-label={t('projects.environment.resource_views')}
+			<div
+				role="group"
+				aria-label={t('projects.environment.resource_views')}
 				class="flex h-10 items-center gap-3 text-sm font-medium">
 				<span class="flex items-center gap-2" class:text-muted-foreground={canvasView}>
 					<LayoutGridIcon class="size-4" />{t('projects.environment.cards')}
 				</span>
-				<Switch size="sm" checked={canvasView} onCheckedChange={changeView}
+				<Switch
+					size="sm"
+					checked={canvasView}
+					onCheckedChange={changeView}
 					aria-label={t('projects.environment.canvas')} />
 				<span class="flex items-center gap-2" class:text-muted-foreground={!canvasView}>
 					<NetworkIcon class="size-4" />{t('projects.environment.canvas')}
 				</span>
 			</div>
 			{#if currentEnvironment.applications.length}
-				<Button variant="ghost" size="icon-sm" title={t('projects.application_general.refresh')}
-					aria-label={t('projects.application_general.refresh')} disabled={overviewLoading}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					title={t('projects.application_general.refresh')}
+					aria-label={t('projects.application_general.refresh')}
+					disabled={overviewLoading}
 					onclick={() => void refreshOverview(currentEnvironment)}>
 					<RotateCwIcon class={overviewLoading ? 'motion-safe:animate-spin' : ''} />
 				</Button>
@@ -1057,15 +1114,21 @@
 		</div>
 
 		{#if overviewFailed}
-			<p role="status" class="text-sm text-muted-foreground">{t('projects.environment.overview_incomplete')}</p>
+			<p role="status" class="text-sm text-muted-foreground">
+				{t('projects.environment.overview_incomplete')}
+			</p>
 		{/if}
 
 		{#if currentEnvironment.applications.length === 0}
 			<div class="grid min-h-64 place-items-center rounded-lg border bg-card p-6 text-center">
 				<div>
 					<BoxesIcon class="mx-auto size-6 text-muted-foreground" />
-					<h2 class="mt-3 font-medium">{t('projects.environment.no_applications', { name: currentEnvironment.name })}</h2>
-					<p class="mt-1 text-sm text-muted-foreground">{t('projects.environment.no_applications_hint')}</p>
+					<h2 class="mt-3 font-medium">
+						{t('projects.environment.no_applications', { name: currentEnvironment.name })}
+					</h2>
+					<p class="mt-1 text-sm text-muted-foreground">
+						{t('projects.environment.no_applications_hint')}
+					</p>
 					{#if !deploymentNotice}
 						<div class="mt-4">{@render createResource('outline')}</div>
 					{/if}
@@ -1086,10 +1149,15 @@
 				{#key currentEnvironment.id}
 					<EnvironmentCanvas
 						applications={currentEnvironment.applications}
-						{deployments} {consumers} {applicationHref} resource={canvasResource} />
+						{deployments}
+						{consumers}
+						{applicationHref}
+						resource={canvasResource} />
 				{/key}
 			{:else}
-				<p role="status" class="grid min-h-64 place-items-center rounded-lg border text-sm text-muted-foreground">
+				<p
+					role="status"
+					class="grid min-h-64 place-items-center rounded-lg border text-sm text-muted-foreground">
 					{t('projects.environment.loading_canvas')}
 				</p>
 			{/if}
@@ -1110,39 +1178,62 @@
 						}} />
 					{#if appQuery}
 						<InputGroup.Addon align="inline-end">
-							<InputGroup.Button size="icon-xs" aria-label={t('projects.common.clear')}
+							<InputGroup.Button
+								size="icon-xs"
+								aria-label={t('projects.common.clear')}
 								onclick={() => (appQuery = '')}><XIcon class="size-3.5" /></InputGroup.Button>
 						</InputGroup.Addon>
 					{/if}
 				</InputGroup.Root>
 				<div class="flex flex-wrap items-center gap-2">
-					<Button variant="outline" size="sm" aria-pressed={selectMode} onclick={() => (selectMode = !selectMode)}>
+					<Button
+						variant="outline"
+						size="sm"
+						aria-pressed={selectMode}
+						onclick={() => (selectMode = !selectMode)}>
 						{t('projects.environment.select_multiple')}
 					</Button>
 					{#if selectMode}
 						<Button variant="ghost" size="sm" onclick={toggleSelectAll}>
 							{allSelected ? t('projects.common.clear') : t('projects.environment.select_all')}
 						</Button>
-						<span class="text-xs text-muted-foreground">{t('projects.environment.selected', { count: selectedIds.size })}</span>
+						<span class="text-xs text-muted-foreground"
+							>{t('projects.environment.selected', { count: selectedIds.size })}</span>
 					{/if}
 				</div>
 			</div>
 			{#if selectMode}
 				<div class="flex flex-wrap items-center gap-2">
 					{#if canDeployApps}
-						<Button variant="outline" size="sm" disabled={selectedIds.size === 0 || bulkBusy} onclick={() => runApplicationAction('start')}>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={selectedIds.size === 0 || bulkBusy}
+							onclick={() => runApplicationAction('start')}>
 							<PlayIcon />{t('projects.environment.start')}
 						</Button>
-						<Button variant="outline" size="sm" disabled={selectedIds.size === 0 || bulkBusy} onclick={() => runApplicationAction('stop')}>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={selectedIds.size === 0 || bulkBusy}
+							onclick={() => runApplicationAction('stop')}>
 							<SquareIcon />{t('projects.environment.stop')}
 						</Button>
-						<Button variant="outline" size="sm" disabled={selectedIds.size === 0 || bulkBusy} onclick={() => runApplicationAction('redeploy')}>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={selectedIds.size === 0 || bulkBusy}
+							onclick={() => runApplicationAction('redeploy')}>
 							<RotateCwIcon />{t('projects.environment.redeploy')}
 						</Button>
 					{/if}
 					{#if canDeleteApps}
-						<Button variant="outline" size="sm" class="text-destructive hover:text-destructive"
-							disabled={selectedIds.size === 0 || bulkBusy} onclick={() => (bulkDeleteDialogOpen = true)}>
+						<Button
+							variant="outline"
+							size="sm"
+							class="text-destructive hover:text-destructive"
+							disabled={selectedIds.size === 0 || bulkBusy}
+							onclick={() => (bulkDeleteDialogOpen = true)}>
 							<Trash2Icon />{t('projects.common.delete')}
 						</Button>
 					{/if}
@@ -1288,8 +1379,11 @@
 	{@const currentEnvironment = environment}
 	{#key networkApplication.id}
 		<EnvironmentNetworkDialog
-			{organizationId} {projectId} environmentId={currentEnvironment.id}
-			applicationId={networkApplication.id} name={networkApplication.name}
+			{organizationId}
+			{projectId}
+			environmentId={currentEnvironment.id}
+			applicationId={networkApplication.id}
+			name={networkApplication.name}
 			href={applicationHref(networkApplication.id)}
 			onClose={() => (networkApplication = null)}
 			onChange={() => void refreshOverview(currentEnvironment)} />

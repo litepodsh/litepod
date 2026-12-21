@@ -6,8 +6,8 @@ use crate::dtos::deployment::{
     DeploymentRunActorDto, DeploymentRunDetailDto, DeploymentRunDto, DeploymentRunLogDto,
     DeploymentRunReplicaDto, DeploymentRunStepDto,
 };
-use crate::{dtos::response::AppError, state::state::SharedState};
 use crate::security::middleware::request_context;
+use crate::{dtos::response::AppError, state::state::SharedState};
 
 const DEFAULT_LOG_TAIL: usize = 500;
 const MAX_LOG_TAIL: usize = 1_000;
@@ -29,8 +29,9 @@ pub async fn start(
 ) -> Result<String, AppError> {
     let id = Uuid::now_v7().to_string();
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let from_cli = created_by.is_some() && request_context::current()
-        .is_some_and(|ctx| request_context::is_litepod_cli(ctx.user_agent.as_deref()));
+    let from_cli = created_by.is_some()
+        && request_context::current()
+            .is_some_and(|ctx| request_context::is_litepod_cli(ctx.user_agent.as_deref()));
     sqlx::query("INSERT INTO application_deployment_runs (id, application_id, source_type, build_method, status, started_at, triggered_by, branch, created_by, from_cli) VALUES (?1, ?2, ?3, ?4, 'building', ?5, ?6, ?7, ?8, ?9)")
         .bind(id.clone())
         .bind(application_id)
@@ -1495,12 +1496,34 @@ mod tests {
         let (state, path) = test_state().await;
         let inner = state.clone();
         let router = Router::new()
-            .route("/", post(move || async move {
-                start(&inner, "application-1", "git", "docker", "manual_deploy", None, Some("user-1")).await.unwrap()
-            }))
-            .layer(axum::middleware::from_fn(request_context::request_context_middleware));
-        router.oneshot(Request::post("/").header("user-agent", "litepod-cli/0.1.0")
-            .body(Body::empty()).unwrap()).await.unwrap();
+            .route(
+                "/",
+                post(move || async move {
+                    start(
+                        &inner,
+                        "application-1",
+                        "git",
+                        "docker",
+                        "manual_deploy",
+                        None,
+                        Some("user-1"),
+                    )
+                    .await
+                    .unwrap()
+                }),
+            )
+            .layer(axum::middleware::from_fn(
+                request_context::request_context_middleware,
+            ));
+        router
+            .oneshot(
+                Request::post("/")
+                    .header("user-agent", "litepod-cli/0.1.0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         let run = list(&state, "application-1").await.unwrap().remove(0);
         assert!(run.from_cli);
         assert_eq!(run.actor.unwrap().id, "user-1");

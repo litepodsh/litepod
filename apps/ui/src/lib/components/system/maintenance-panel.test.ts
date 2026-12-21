@@ -22,7 +22,12 @@ it('can clean just Railpack and report skipped caches', async () => {
 	await fireEvent.click(screen.getByRole('button', { name: 'Run Prune' }));
 	expect(api).toHaveBeenCalledWith('/api/v1/maintenance/prune', {
 		method: 'POST',
-		body: JSON.stringify({ containers: false, images: false, volumes: false, railpack_cache: true }),
+		body: JSON.stringify({
+			containers: false,
+			images: false,
+			volumes: false,
+			railpack_cache: true,
+		}),
 	});
 	expect(await screen.findByText('2.0 KB freed')).toBeTruthy();
 	expect(screen.getByText(/1 skipped/)).toBeTruthy();

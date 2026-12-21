@@ -107,7 +107,7 @@ it('offers only supported management keys for direct SSH and submits the selecti
 		}),
 	);
 	const asRoot = await screen.findByText(/sudo -u litepod bash -lc/);
-	expect(asRoot.textContent).toContain("key one\nkey two");
+	expect(asRoot.textContent).toContain('key one\nkey two');
 	await fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
 	await fireEvent.click(await screen.findByRole('button', { name: 'Trust this fingerprint' }));
 	expect(await screen.findByText('Permission denied (publickey).')).toBeTruthy();
