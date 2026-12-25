@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::oauth::{
     OauthRow, StateEntry, clear_tokens, client, ensure_webhook_secret, load_row, load_row_unscoped,
-    put_state, take_state,
+    put_state, send_refresh, take_state,
 };
 use crate::{dtos::response::AppError, state::state::SharedState, utils::security};
 
@@ -424,19 +424,15 @@ async fn refresh(state: &SharedState, provider_id: &str, row: &OauthRow) -> Resu
         );
     guard_outbound_url(&token_endpoint, allow_private).await?;
     let http = client()?;
-    let response = http
-        .post(token_endpoint)
-        .form(&[
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-            ("refresh_token", refresh_token.as_str()),
-            ("grant_type", "refresh_token"),
-        ])
-        .send()
-        .await
-        .map_err(|e| {
-            AppError::ValidationError(format!("Could not reach GitLab to refresh: {e}"))
-        })?;
+    let request = http.post(token_endpoint).form(&[
+        ("client_id", client_id.as_str()),
+        ("client_secret", client_secret.as_str()),
+        ("refresh_token", refresh_token.as_str()),
+        ("grant_type", "refresh_token"),
+    ]);
+    let response = send_refresh(request).await.map_err(|e| {
+        AppError::ValidationError(format!("Could not reach GitLab to refresh: {e}"))
+    })?;
     let status = response.status();
     if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNAUTHORIZED {
         // Refresh token rejected — wipe the stored tokens so the UI can show a clear

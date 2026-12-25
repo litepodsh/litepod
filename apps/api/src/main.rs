@@ -73,6 +73,10 @@ fn main() {
         std::process::exit(cli::run(argv));
     }
 
+    // SAFETY: no other thread has started yet.
+    unsafe { crate::git::git_providers::limit_git_network_waits() }
+        .expect("libgit2 network timeouts");
+
     eprintln!("[boot] starting");
 
     // Both `ring` and `aws-lc-rs` are in the dependency tree (reqwest,

@@ -582,6 +582,46 @@ pub async fn delete(
     Ok(())
 }
 
+/// Tries before giving up on a Git host that does not accept the connection. Each one leaves
+/// from another source port, which also gets past a network path that drops only some of them.
+pub const CONNECT_ATTEMPTS: u32 = 3;
+pub const CONNECT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Bounds libgit2's network waits: without them an unanswered connection takes over two
+/// minutes to fail. The two go together, because a connect timeout alone leaves the socket
+/// non-blocking and libgit2 only waits for data when a server timeout is set.
+///
+/// # Safety
+/// Writes libgit2 globals: call it before any other thread starts.
+pub unsafe fn limit_git_network_waits() -> Result<(), git2::Error> {
+    unsafe {
+        git2::opts::set_server_connect_timeout_in_milliseconds(10_000)?;
+        git2::opts::set_server_timeout_in_milliseconds(120_000)
+    }
+}
+
+/// Whether libgit2 failed before the host accepted the connection: nothing was sent, so
+/// trying again is safe.
+pub fn is_connect_failure(error: &git2::Error) -> bool {
+    error.message().starts_with("failed to connect to ")
+}
+
+/// Runs a blocking libgit2 call, again if it could not connect.
+pub fn retry_connect<T>(
+    mut call: impl FnMut() -> Result<T, git2::Error>,
+) -> Result<T, git2::Error> {
+    let mut attempt = 1;
+    loop {
+        match call() {
+            Err(error) if attempt < CONNECT_ATTEMPTS && is_connect_failure(&error) => {
+                attempt += 1;
+                std::thread::sleep(CONNECT_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Strips credentials from git error messages before they reach logs or clients.
 pub fn sanitize_git_error(message: &str, password: &str) -> String {
     if password.is_empty() {

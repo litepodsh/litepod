@@ -21,7 +21,7 @@ use crate::utils::now_ms;
 
 use super::oauth::{
     OauthRow, StateEntry, clear_tokens, client, ensure_webhook_secret, load_row, load_row_unscoped,
-    put_state, take_state,
+    put_state, send_refresh, take_state,
 };
 use crate::{dtos::response::AppError, state::state::SharedState, utils::security};
 
@@ -402,18 +402,16 @@ async fn refresh(state: &SharedState, provider_id: &str, row: &OauthRow) -> Resu
 
     guard_outbound_url(TOKEN_URL).await?;
     let http = client()?;
-    let response = http
+    let request = http
         .post(TOKEN_URL)
         .basic_auth(&client_id, Some(&client_secret))
         .form(&[
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token.as_str()),
-        ])
-        .send()
-        .await
-        .map_err(|e| {
-            AppError::ValidationError(format!("Could not reach Bitbucket to refresh: {e}"))
-        })?;
+        ]);
+    let response = send_refresh(request).await.map_err(|e| {
+        AppError::ValidationError(format!("Could not reach Bitbucket to refresh: {e}"))
+    })?;
     let status = response.status();
     if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNAUTHORIZED {
         clear_tokens(state, provider_id).await?;

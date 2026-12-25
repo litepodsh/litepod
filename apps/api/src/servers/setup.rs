@@ -1741,6 +1741,43 @@ const SWAP_ADVICE: &str = "This server has 16 GiB of RAM or less and no swap. Wh
 /// Advisory, like the swap note: Setup turned the tunable on, and only a reboot applies it.
 const FREEBSD_RACCT_ADVICE: &str = "Resource accounting (kern.racct.enable) takes effect after a reboot. Until then CPU and memory charts stay empty and CPU and memory limits are not applied. Restart the server from its card, or run on the server: shutdown -r now";
 
+/// First pasta release that drops connections nobody closed (https://bugs.passt.top/show_bug.cgi?id=179).
+/// Same date as `warn_outdated_pasta()` in `scripts/install.sh`.
+const PASTA_FIXED_RELEASE: u32 = 20260507;
+
+/// Advisory: the package comes from the distribution, and replacing it needs a reboot.
+const PASTA_ADVICE: &str = "This server's pasta (package passt), the network helper of rootless Podman, is older than 2026-05-07. It keeps dead connections forever, so after some days containers start to time out at random when they call a domain on this same server: Git clones, webhooks, monitors. Install a newer passt package and reboot the server. If this release of the distribution has none, a newer one does: Ubuntu 26.10 and Debian 13 backports ship it.";
+
+/// What `podman info` prints for the rootless network helper it uses and that helper's version.
+/// Podman releases without these fields fail the command, and they do not default to pasta.
+const ROOTLESS_NETWORK_FORMAT: &str = "{{.Host.RootlessNetworkCmd}} {{.Host.Pasta.Version}}";
+
+fn pasta_outdated(network: &str) -> bool {
+    let line = network.lines().next().unwrap_or_default();
+    line.strip_prefix("pasta ")
+        .and_then(pasta_release)
+        .is_some_and(|release| release < PASTA_FIXED_RELEASE)
+}
+
+/// Release date in a pasta version, as a number. Upstream writes `2026_01_20.386b5f5`, Debian
+/// `0.0~git20260120.386b5f5-1` and Fedora `0^20260120.g386b5f5-1.fc44.x86_64`.
+fn pasta_release(version: &str) -> Option<u32> {
+    version.char_indices().find_map(|(start, _)| {
+        let mut digits = String::new();
+        for character in version[start..].chars() {
+            match character {
+                '0'..='9' => digits.push(character),
+                '_' | '.' | '-' if matches!(digits.len(), 4 | 6) => {}
+                _ => break,
+            }
+            if digits.len() == 8 {
+                break;
+            }
+        }
+        (digits.len() == 8 && digits.starts_with("20")).then(|| digits.parse().ok())?
+    })
+}
+
 pub fn swap_recommended(facts: &ServerFacts) -> bool {
     facts.swap_bytes == Some(0)
         && facts
@@ -2245,6 +2282,13 @@ where
     if swap_recommended(&facts) {
         on_step("check-swap", SWAP_ADVICE.to_string()).await?;
     }
+    if server.podman_mode == PodmanMode::Rootless
+        && podman_command(server, &["info", "--format", ROOTLESS_NETWORK_FORMAT])
+            .await
+            .is_ok_and(|network| pasta_outdated(&network))
+    {
+        on_step("check-pasta", PASTA_ADVICE.to_string()).await?;
+    }
     Ok(facts)
 }
 
@@ -2276,6 +2320,30 @@ mod tests {
         assert!(!swap_recommended(&facts(16 * gib + 1, Some(0))));
         assert!(!swap_recommended(&facts(4 * gib, Some(gib))));
         assert!(!swap_recommended(&facts(4 * gib, None)));
+    }
+
+    #[test]
+    fn only_a_pasta_that_keeps_dead_connections_gets_the_advice() {
+        use super::pasta_outdated;
+        for old in [
+            "pasta pasta 0.0~git20260120.386b5f5-1ubuntu0.1\nCopyright Red Hat",
+            "pasta pasta 0^20250919.g623dbf6-1.fc43.x86_64-pasta",
+            "pasta pasta 2026_01_20.386b5f5",
+        ] {
+            assert!(pasta_outdated(old), "{old}");
+        }
+        for fine in [
+            "pasta pasta 0.0~git20260728.f8df3f1-1ubuntu0.1\nCopyright Red Hat",
+            "pasta pasta 0^20261002.gcba3570-1.fc44.x86_64-pasta",
+            "pasta pasta 2026_05_07.1afd4ed",
+            // Installed, but Podman uses the other helper.
+            "slirp4netns pasta 0.0~git20240220.1e6f92b-1",
+            "pasta pasta unknown version",
+            "pasta ",
+            "",
+        ] {
+            assert!(!pasta_outdated(fine), "{fine}");
+        }
     }
 
     #[test]

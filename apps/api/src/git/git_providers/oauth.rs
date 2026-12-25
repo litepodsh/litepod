@@ -1,5 +1,6 @@
 use sqlx::Row;
 
+use super::{CONNECT_ATTEMPTS, CONNECT_RETRY_DELAY};
 use crate::{dtos::response::AppError, state::state::SharedState, utils::now_ms};
 
 const NONCE_TTL_MS: i64 = 600_000;
@@ -60,6 +61,23 @@ pub(super) fn client() -> Result<reqwest::Client, AppError> {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| AppError::InternalError(format!("HTTP client build failed: {e}")))
+}
+
+/// Sends a token refresh, again only if it could not connect. A refresh token works once, so a
+/// request that may have reached the provider is never repeated.
+pub(super) async fn send_refresh(
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, reqwest::Error> {
+    for _ in 1..CONNECT_ATTEMPTS {
+        let Some(copy) = request.try_clone() else {
+            break;
+        };
+        match copy.send().await {
+            Err(error) if error.is_connect() => tokio::time::sleep(CONNECT_RETRY_DELAY).await,
+            result => return result,
+        }
+    }
+    request.send().await
 }
 
 const OAUTH_COLUMNS: &str = "oauth_client_id, oauth_client_secret_encrypted, oauth_redirect_uri, \
@@ -190,6 +208,8 @@ pub(super) async fn clear_tokens(state: &SharedState, provider_id: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[tokio::test]
     async fn expired_callbacks_are_rejected_and_pruned() {
@@ -210,5 +230,49 @@ mod tests {
         ));
         assert!(state.oauth_states.lock().unwrap().is_empty());
         crate::testing::cleanup_database(&path);
+    }
+
+    fn refresh_request(port: u16) -> reqwest::RequestBuilder {
+        client()
+            .unwrap()
+            .post(format!("http://127.0.0.1:{port}/token"))
+            .form(&[("refresh_token", "once")])
+    }
+
+    #[tokio::test]
+    async fn refresh_is_sent_again_until_the_provider_accepts_the_connection() {
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let provider = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        let response = send_refresh(refresh_request(port)).await.unwrap();
+        assert!(response.status().is_success());
+        assert!(provider.await.unwrap().starts_with("POST /token"));
+    }
+
+    #[tokio::test]
+    async fn refresh_that_may_have_arrived_is_not_sent_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let provider = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await;
+            drop(stream);
+            let wait = std::time::Duration::from_secs(2);
+            tokio::time::timeout(wait, listener.accept()).await.is_ok()
+        });
+        assert!(send_refresh(refresh_request(port)).await.is_err());
+        assert!(!provider.await.unwrap(), "the refresh token was sent twice");
     }
 }
