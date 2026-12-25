@@ -14,6 +14,8 @@ vi.mock('#lib/clients/auth-client.js', async (importOriginal) => ({
 }));
 
 beforeEach(() => {
+	// Bits UI schedules PIN autofill events that can outlive the jsdom window.
+	vi.useFakeTimers({ shouldAdvanceTime: true });
 	vi.stubGlobal(
 		'ResizeObserver',
 		class {
@@ -25,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 });

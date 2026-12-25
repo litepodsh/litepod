@@ -88,15 +88,12 @@ pub async fn environment(
         .bind(application_id)
         .bind(scope)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut out = Vec::new();
     for row in &rows {
         out.push(EnvironmentVariableDto {
             scope: scope.into(),
-            name: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            name: row.try_get(0)?,
             value: MASK.into(),
             masked: true,
         });
@@ -141,22 +138,15 @@ pub(crate) async fn save_environment_once(
     parsed: &[(String, String)],
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let mut tx = conn
-        .begin()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let mut tx = conn.begin().await?;
     let old = sqlx::query("SELECT name FROM application_environment_variables WHERE application_id = ?1 AND scope = ?2")
         .bind(application_id)
         .bind(scope)
         .fetch_all(&mut *tx)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut existing = std::collections::HashSet::new();
     for row in &old {
-        existing.insert(
-            row.try_get::<String, _>(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        );
+        existing.insert(row.try_get::<String, _>(0)?);
     }
     let key = security::get_encryption_key();
     for (name, value) in parsed {
@@ -173,8 +163,7 @@ pub(crate) async fn save_environment_once(
             .bind(encrypted)
             .bind(now_ms())
             .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         existing.remove(name);
     }
     for name in existing {
@@ -183,12 +172,9 @@ pub(crate) async fn save_environment_once(
             .bind(scope)
             .bind(name)
             .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
     }
-    tx.commit()
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -243,8 +229,7 @@ pub async fn set_environment_variable(
                 .bind(encrypted)
                 .bind(now_ms())
                 .execute(&conn)
-                .await
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                .await?;
             Ok(())
         }
     })
@@ -274,8 +259,7 @@ pub async fn delete_environment_variable(
             .bind(scope)
             .bind(name)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         Ok(result.rows_affected() > 0)
     })
     .await
@@ -327,17 +311,12 @@ pub(crate) async fn stored_environment(
         .bind(application_id)
         .bind(scope)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let key = security::get_encryption_key();
     let mut environment = Vec::new();
     for variable in &variable_rows {
-        let name: String = variable
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let encrypted: String = variable
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let name: String = variable.try_get(0)?;
+        let encrypted: String = variable.try_get(1)?;
         let value = security::decrypt_data(&encrypted, &key).map_err(AppError::InternalError)?;
         environment.push((name, value));
     }

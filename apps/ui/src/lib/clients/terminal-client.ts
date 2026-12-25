@@ -116,7 +116,12 @@ export class TerminalSocket {
 	private closeListeners = new Set<Listener<void>>();
 	private openListeners = new Set<Listener<void>>();
 	private errorListeners = new Set<Listener<string>>();
+	private sessionListeners = new Set<Listener<{ id: string; offset: number }>>();
 	private closed = false;
+	/** Absolute output offset the server reports, plus every byte received since. */
+	private offset = 0;
+	/** Machine-readable code of the last error frame, e.g. `session_ended`. */
+	errorCode: string | null = null;
 	private gotData = false;
 	private gotError = false;
 
@@ -141,21 +146,35 @@ export class TerminalSocket {
 		const data = event.data;
 		if (data instanceof ArrayBuffer) {
 			this.gotData = true;
+			this.offset += data.byteLength;
 			const copy = new Uint8Array(data.byteLength);
 			copy.set(new Uint8Array(data));
 			this.dataListeners.forEach((cb) => cb(copy));
 		} else if (ArrayBuffer.isView(data)) {
 			this.gotData = true;
 			const view = data as ArrayBufferView;
+			this.offset += view.byteLength;
 			const copy = new Uint8Array(view.byteLength);
 			copy.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
 			this.dataListeners.forEach((cb) => cb(copy));
 		} else if (typeof data === 'string') {
 			// Server may send a JSON control error frame if exec.start fails.
 			try {
-				const parsed = JSON.parse(data) as { type?: string; message?: string };
-				if (parsed?.type === 'error' && typeof parsed.message === 'string') {
+				const parsed = JSON.parse(data) as {
+					type?: string;
+					message?: string;
+					code?: string;
+					id?: string;
+					offset?: number;
+				};
+				if (parsed?.type === 'session' && typeof parsed.id === 'string') {
+					// A resumable server shell: where its output replay starts.
+					this.offset = typeof parsed.offset === 'number' ? parsed.offset : 0;
+					const session = { id: parsed.id, offset: this.offset };
+					this.sessionListeners.forEach((cb) => cb(session));
+				} else if (parsed?.type === 'error' && typeof parsed.message === 'string') {
 					this.gotError = true;
+					this.errorCode = typeof parsed.code === 'string' ? parsed.code : null;
 					this.errorListeners.forEach((cb) => cb(parsed.message as string));
 				}
 			} catch {
@@ -194,6 +213,26 @@ export class TerminalSocket {
 	onOpen(cb: () => void): () => void {
 		this.openListeners.add(cb);
 		return () => this.openListeners.delete(cb);
+	}
+
+	onSession(cb: (session: { id: string; offset: number }) => void): () => void {
+		this.sessionListeners.add(cb);
+		return () => this.sessionListeners.delete(cb);
+	}
+
+	/** Output bytes this client holds, for resuming a server shell without gaps. */
+	get receivedOffset(): number {
+		return this.offset;
+	}
+
+	/**
+	 * Ends a resumable server shell for good. A plain close only detaches it,
+	 * so the API keeps the shell alive for a reconnect.
+	 */
+	closeSession(): void {
+		if (this.closed) return;
+		if (this.socket.readyState === WebSocket.OPEN) this.socket.send('{"type":"close"}');
+		this.close();
 	}
 
 	onError(cb: (message: string) => void): () => void {

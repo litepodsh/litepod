@@ -29,12 +29,19 @@
 		zoomedTerminalFontSize,
 	} from '#lib/utils/terminal-font-zoom.js';
 
+	type Status = 'connecting' | 'connected' | 'reconnecting' | 'error' | 'disconnected';
 	let {
 		active,
 		organizationId,
 		serverId,
-	}: { active: boolean; organizationId: string; serverId: string } = $props();
-	type Status = 'connecting' | 'connected' | 'error' | 'disconnected';
+		onStatusChange,
+	}: {
+		active: boolean;
+		organizationId: string;
+		serverId: string;
+		/** Status and OSC 9;4 progress (null when none), for the floating terminal dock. */
+		onStatusChange?: (status: Status, progress: number | null) => void;
+	} = $props();
 	let shell = $state<ServerTerminalShell>('bash');
 	let status = $state<Status>('connecting');
 	let problem = $state('');
@@ -52,6 +59,15 @@
 	let disposeRenderer: (() => void) | null = null;
 	let progress = $state<IProgressState>({ state: 0, value: 0 });
 	let fontSize = $state<number>(TERMINAL_FONT_SIZE.initial);
+	// A dropped socket does not end the shell: the API keeps it for a while and
+	// we reattach to the same session, so an install keeps running meanwhile.
+	const MAX_ATTEMPTS = 10;
+	const RETRY_SECONDS = 10;
+	let resumable: { id: string; offset: number } | null = null;
+	let attempt = $state(0);
+	let secondsLeft = $state(0);
+	let notice = $state('');
+	let retryTimer: ReturnType<typeof setInterval> | null = null;
 	// OSC 9;4 progress states -> bar colour (1 normal, 2 error, 3 busy, 4 paused).
 	const PROGRESS_COLOR: Record<1 | 2 | 3 | 4, string> = {
 		1: 'bg-success',
@@ -74,6 +90,9 @@
 	const isDark = () => document.documentElement.classList.contains('dark');
 	function fitNow() {
 		if (!fit || !terminal || !active) return;
+		// Detached or hidden while it moves between the page and the dock: fitting
+		// now would shrink the remote PTY to one row and rewrap what is running.
+		if (!host?.clientWidth || !host.clientHeight) return;
 		try {
 			fit.fit();
 		} catch {
@@ -100,11 +119,51 @@
 		event.stopPropagation();
 		applyFontSize(zoomedTerminalFontSize(fontSize, zoom));
 	}
-	function disconnect() {
-		socket?.close();
+	function stopRetrying() {
+		if (retryTimer) clearInterval(retryTimer);
+		retryTimer = null;
+	}
+	/** Drops the socket; `end` also tells the API to close the shell for good. */
+	function disconnect(end = true) {
+		stopRetrying();
+		const current = socket;
 		socket = null;
+		if (end) current?.closeSession();
+		else current?.close();
+		if (end) resumable = null;
 		disposeInput?.();
 		disposeInput = null;
+	}
+	function scheduleRetry() {
+		attempt += 1;
+		status = 'reconnecting';
+		secondsLeft = RETRY_SECONDS;
+		notice = t('servers.terminal.reconnecting', {
+			seconds: secondsLeft,
+			attempt,
+			max: MAX_ATTEMPTS,
+		});
+		stopRetrying();
+		retryTimer = setInterval(() => {
+			secondsLeft -= 1;
+			if (secondsLeft > 0) {
+				notice = t('servers.terminal.reconnecting', {
+					seconds: secondsLeft,
+					attempt,
+					max: MAX_ATTEMPTS,
+				});
+				return;
+			}
+			stopRetrying();
+			connect(true);
+		}, 1000);
+	}
+	/** Reconnect button: back to the same shell when the API still keeps it. */
+	function reconnect() {
+		if (resumable) {
+			attempt = 0;
+			connect(true);
+		} else connect();
 	}
 	function cleanup() {
 		disconnect();
@@ -122,19 +181,42 @@
 		fit = null;
 		searchAddon = null;
 	}
-	function connect() {
-		disconnect();
-		status = 'connecting';
+	function connect(resume = false) {
+		const target = resume ? resumable : null;
+		disconnect(!target);
 		problem = '';
-		progress = { state: 0, value: 0 };
-		terminal?.clear();
-		const current = openServerTerminalSocket(organizationId, serverId, shell);
+		if (target) {
+			status = 'reconnecting';
+			notice = t('servers.terminal.reconnecting_now', { attempt, max: MAX_ATTEMPTS });
+		} else {
+			status = 'connecting';
+			notice = '';
+			attempt = 0;
+			progress = { state: 0, value: 0 };
+			terminal?.clear();
+		}
+		const current = openServerTerminalSocket(
+			organizationId,
+			serverId,
+			shell,
+			target ? { id: target.id, offset: target.offset } : undefined,
+		);
 		socket = current;
+		let attached = false;
+		current.onSession((session) => {
+			if (socket !== current) return;
+			attached = true;
+			resumable = { ...session };
+			status = 'connected';
+			attempt = 0;
+			notice = '';
+			requestAnimationFrame(fitNow);
+		});
 		current.onData((data) => terminal?.write(data));
 		disposeInput = terminal?.onData((data) => current.sendStdin(data)).dispose ?? null;
 		current.onOpen(() => {
 			if (socket !== current) return;
-			status = 'connected';
+			if (!target) status = 'connected';
 			requestAnimationFrame(() => {
 				fitNow();
 				terminal?.focus();
@@ -142,6 +224,13 @@
 		});
 		current.onError((message) => {
 			if (socket !== current) return;
+			if (current.errorCode === 'session_ended') {
+				resumable = null;
+				notice = '';
+				status = 'disconnected';
+				terminal?.write(`\r\n[${t('servers.terminal.shell_ended')}]\r\n`);
+				return;
+			}
 			status = 'error';
 			problem = message;
 		});
@@ -150,10 +239,20 @@
 			disposeInput?.();
 			disposeInput = null;
 			socket = null;
-			if (status !== 'error') {
-				status = 'disconnected';
-				terminal?.write('\r\n[connection closed]\r\n');
+			// Only a socket that reattached knows how far the output got.
+			if (attached && resumable) resumable.offset = current.receivedOffset;
+			if (resumable && status !== 'error' && attempt < MAX_ATTEMPTS) {
+				scheduleRetry();
+				return;
 			}
+			if (status === 'error' || status === 'disconnected') return;
+			status = 'disconnected';
+			if (resumable) {
+				// The API ends a shell nobody came back for; stop pretending.
+				resumable = null;
+				notice = t('servers.terminal.reconnect_failed');
+			} else notice = '';
+			terminal?.write('\r\n[connection closed]\r\n');
 		});
 	}
 	async function start() {
@@ -215,7 +314,15 @@
 		connect();
 	}
 	$effect(() => {
-		if (active) requestAnimationFrame(fitNow);
+		if (!active) return;
+		requestAnimationFrame(() => {
+			fitNow();
+			// The renderer may have skipped frames while the element was detached.
+			terminal?.refresh(0, terminal.rows - 1);
+		});
+	});
+	$effect(() => {
+		onStatusChange?.(status, progress.state === 0 || progress.state === 3 ? null : progress.value);
 	});
 	onMount(() => {
 		window.addEventListener('keydown', handleZoomKeydown, { capture: true });
@@ -233,11 +340,16 @@
 			<ShellSelect
 				bind:value={shell}
 				options={SERVER_TERMINAL_SHELLS}
-				onValueChange={connect}
+				onValueChange={() => connect()}
 				id={`server-console-shell-${serverId}`}
 				triggerClass="font-mono text-foreground" />
-		</span><Button size="sm" variant="outline" onclick={connect} disabled={status === 'connecting'}
-			><RefreshCwIcon class={`size-3.5 ${status === 'connecting' ? 'animate-spin' : ''}`} />{t(
+		</span><Button
+			size="sm"
+			variant="outline"
+			onclick={reconnect}
+			disabled={status === 'connecting'}
+			><RefreshCwIcon
+				class={`size-3.5 ${status === 'connecting' || status === 'reconnecting' ? 'animate-spin' : ''}`} />{t(
 				'organizations.servers.reconnect',
 			)}</Button
 		><Button
@@ -248,7 +360,7 @@
 			><SearchIcon class="size-3.5" />{t('organizations.servers.search')}</Button
 		><span class="ml-auto flex items-center gap-1.5 text-muted-foreground"
 			><CircleDotIcon
-				class={`size-3.5 ${status === 'connected' ? 'text-success' : status === 'connecting' ? 'text-warning' : status === 'error' ? 'text-destructive' : 'text-muted-foreground'}`} />{status}</span>
+				class={`size-3.5 ${status === 'connected' ? 'text-success' : status === 'connecting' || status === 'reconnecting' ? 'text-warning' : status === 'error' ? 'text-destructive' : 'text-muted-foreground'}`} />{status}</span>
 	</div>
 	<div class="relative min-h-0 flex-1 bg-[#fafafa] dark:bg-[#18181b]">
 		{#if progress.state !== 0}
@@ -269,6 +381,12 @@
 				{/if}
 			</div>
 		{/if}
+		{#if notice && !problem}<div
+				role="status"
+				class="absolute inset-x-3 top-3 z-10 flex items-center gap-2 rounded-lg border border-warning/30 bg-background/95 px-3 py-2 text-xs text-warning shadow-sm">
+				<RefreshCwIcon
+					class={`size-4 shrink-0 ${status === 'reconnecting' ? 'animate-spin' : ''}`} />{notice}
+			</div>{/if}
 		{#if problem}<div
 				class="absolute inset-x-3 top-3 z-10 flex items-center gap-2 rounded-lg border border-destructive/30 bg-background/95 px-3 py-2 text-xs text-destructive shadow-sm">
 				<CircleAlertIcon class="size-4 shrink-0" />{problem}

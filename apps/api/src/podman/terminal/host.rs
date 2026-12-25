@@ -4,14 +4,10 @@ use axum::{
     extract::{Path, Query, State, WebSocketUpgrade},
     routing::get,
 };
-use futures_util::{SinkExt, StreamExt};
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use futures_util::SinkExt;
 use serde::Deserialize;
-use std::{
-    io::{Read, Write},
-    sync::{Arc, Mutex},
-};
-use tokio::sync::mpsc;
+
+use super::host_session::{self, Owner};
 
 /// Login shell for the browser PTY, as a bare name (`bash`, `sh`, `fish`, `nu`, `zsh`, `pwsh`).
 /// `SshExecutor::resolve_shell` maps it to the absolute path we actually run, so
@@ -20,6 +16,10 @@ use tokio::sync::mpsc;
 pub struct HostTerminalQuery {
     #[serde(default = "default_shell")]
     shell: String,
+    /// Session id to reattach to after a dropped socket, instead of a new shell.
+    resume: Option<String>,
+    /// Bytes of output the client already has, so a reattach replays only the rest.
+    offset: Option<u64>,
 }
 
 fn default_shell() -> String {
@@ -175,6 +175,25 @@ pub async fn handler(
         .await?
         .ok_or(AppError::ResourceNotFound)?;
     let terminal_kind = authorize_terminal(org.user.is_sysadmin, &server.kind, server.state)?;
+    let owner = Owner {
+        organization_id: org.organization_id.clone(),
+        server_id: server.id.clone(),
+        user_id: org.user.user_id.clone(),
+    };
+    if let Some(id) = query.resume.as_deref() {
+        let session = host_session::find(id, &owner);
+        tracing::info!(server = %server_id, session = %id, found = session.is_some(), "terminal: resuming server console");
+        let offset = query.offset;
+        return Ok(ws.on_upgrade(move |mut ws| async move {
+            match session {
+                Some(session) => host_session::serve(ws, session, offset).await,
+                None => {
+                    let _ = ws.send(host_session::session_ended()).await;
+                    let _ = ws.close().await;
+                }
+            }
+        }));
+    }
     tracing::info!(
         server = %server_id,
         kind = ?terminal_kind,
@@ -212,7 +231,7 @@ pub async fn handler(
         "server.terminal_opened",
     )
     .await;
-    Ok(ws.on_upgrade(move |ws| bridge(ws, state, session, launch)))
+    Ok(ws.on_upgrade(move |ws| bridge(ws, state, session, owner, launch)))
 }
 
 /// Resolves the SSH argv for either the host console or a remote server. Kept
@@ -308,14 +327,18 @@ async fn build_launch(
     }
 }
 
-async fn bridge(mut ws: WebSocket, state: SharedState, session: String, launch: TerminalLaunch) {
+async fn bridge(
+    mut ws: WebSocket,
+    state: SharedState,
+    session: String,
+    owner: Owner,
+    launch: TerminalLaunch,
+) {
     let TerminalLaunch {
         argv,
         secret_files,
         env,
     } = launch;
-    // SSH reads these paths while the terminal is alive. Local launches carry an empty guard.
-    let _secret_files = secret_files;
 
     // The full argv is only the ssh binary, its flags, the pinned-key/known-hosts
     // temp paths, the target, and the login shell — no secrets — so logging it is
@@ -327,41 +350,18 @@ async fn bridge(mut ws: WebSocket, state: SharedState, session: String, launch: 
         .join(" ");
     tracing::info!(session = %session, command = %command_line, "terminal: spawning PTY");
 
-    let result = tokio::task::spawn_blocking(move || {
-        let pty = native_pty_system();
-        let pair = pty
-            .openpty(PtySize {
-                rows: 40,
-                cols: 120,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| format!("openpty failed: {e}"))?;
-        let mut cmd = CommandBuilder::new(&argv[0]);
-        for arg in &argv[1..] {
-            cmd.arg(arg);
-        }
-        for (key, value) in &env {
-            cmd.env(key, value);
-        }
-        let child = pair
-            .slave
-            .spawn_command(cmd)
-            .map_err(|e| format!("spawn {:?} failed: {e}", argv[0]))?;
-        let reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|e| format!("clone reader failed: {e}"))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| format!("take writer failed: {e}"))?;
-        Ok::<_, String>((pair.master, child, reader, writer))
-    })
-    .await;
-    let (master, mut child, mut reader, mut writer) = match result {
-        Ok(Ok(parts)) => parts,
-        Ok(Err(reason)) => {
+    match host_session::spawn(
+        state.clone(),
+        session.clone(),
+        owner,
+        argv,
+        env,
+        secret_files,
+    )
+    .await
+    {
+        Ok(live) => host_session::serve(ws, live, None).await,
+        Err(reason) => {
             tracing::error!(session = %session, reason = %reason, "terminal: could not start PTY");
             let _ = ws
                 .send(Message::Binary(
@@ -372,127 +372,8 @@ async fn bridge(mut ws: WebSocket, state: SharedState, session: String, launch: 
                 .await;
             let _ = ws.close().await;
             terminal::finish_session(&state, &session, "failed", Some(&reason)).await;
-            return;
-        }
-        Err(join) => {
-            let reason = format!("PTY setup task panicked: {join}");
-            tracing::error!(session = %session, reason = %reason, "terminal: PTY task join error");
-            terminal::finish_session(&state, &session, "failed", Some(&reason)).await;
-            return;
-        }
-    };
-    let master = Arc::new(Mutex::new(master));
-    let (mut tx, mut rx) = ws.split();
-    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
-    let reader_session = session.clone();
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 8192];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) => {
-                    tracing::debug!(session = %reader_session, "terminal: PTY reached EOF");
-                    break;
-                }
-                Ok(n) => {
-                    if out_tx.blocking_send(buf[..n].to_vec()).is_err() {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(session = %reader_session, error = %e, "terminal: PTY read error");
-                    break;
-                }
-            }
-        }
-    });
-    let send = tokio::spawn(async move {
-        while let Some(bytes) = out_rx.recv().await {
-            if tx.send(Message::Binary(bytes.into())).await.is_err() {
-                break;
-            }
-        }
-    });
-    let mut closed_by_client = false;
-    while let Some(Ok(message)) = rx.next().await {
-        match message {
-            Message::Binary(bytes) => {
-                let _ = writer.write_all(&bytes);
-                let _ = writer.flush();
-            }
-            Message::Text(text) => {
-                if let Ok(crate::podman::terminal::exec::TerminalControl::Resize { cols, rows }) =
-                    serde_json::from_str(&text)
-                {
-                    let _ = master.lock().unwrap().resize(PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    });
-                }
-            }
-            Message::Close(_) => {
-                closed_by_client = true;
-                break;
-            }
-            _ => {}
         }
     }
-    send.abort();
-
-    // Close the PTY master so ssh gets SIGHUP and winds down, then read its
-    // status without blocking. If the child had *already* exited on its own,
-    // that exit code is the real reason a session that "just closed" ended — a
-    // non-zero code here is usually the remote login shell rejecting the
-    // requested shell (e.g. `nu` not on the remote PATH).
-    drop(master);
-    let exit = tokio::task::spawn_blocking(move || {
-        for _ in 0..20 {
-            match child.try_wait() {
-                Ok(Some(status)) => return Some(status),
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-                Err(_) => return None,
-            }
-        }
-        let _ = child.kill();
-        child.try_wait().ok().flatten()
-    })
-    .await
-    .ok()
-    .flatten();
-    match &exit {
-        Some(status) if status.success() => {
-            tracing::info!(session = %session, "terminal: ssh child exited cleanly");
-        }
-        Some(status) => {
-            tracing::warn!(
-                session = %session,
-                code = status.exit_code(),
-                "terminal: ssh child exited non-zero"
-            );
-        }
-        None => {
-            tracing::debug!(session = %session, "terminal: ssh child status unavailable at teardown");
-        }
-    }
-
-    let note = match &exit {
-        Some(status) if !status.success() => {
-            Some(format!("ssh exited with code {}", status.exit_code()))
-        }
-        _ => None,
-    };
-    terminal::finish_session(
-        &state,
-        &session,
-        if closed_by_client {
-            "closed"
-        } else {
-            "disconnected"
-        },
-        note.as_deref(),
-    )
-    .await;
 }
 
 #[cfg(test)]

@@ -10,10 +10,13 @@
 //! via `X-Gitea-Signature`, `webhooks::handle_gitea`); this module only adds
 //! the OAuth connect flow and token access for git operations.
 
-use chrono::Utc;
-use sqlx::Row;
+use crate::utils::now_ms;
 use uuid::Uuid;
 
+use super::oauth::{
+    OauthRow, StateEntry, clear_tokens, client, ensure_webhook_secret, load_row, load_row_unscoped,
+    put_state, send_refresh, take_state,
+};
 use crate::{dtos::response::AppError, state::state::SharedState, utils::security};
 
 const PROVIDER_TYPES: [&str; 2] = ["gitea", "forgejo"];
@@ -24,12 +27,6 @@ const PROVIDER_TYPES: [&str; 2] = ["gitea", "forgejo"];
 const SCOPES: &str = "read:user read:organization read:repository";
 
 const TOKEN_SKEW_MS: i64 = 300_000;
-const NONCE_TTL_MS: i64 = 600_000;
-
-const OAUTH_COLUMNS: &str = "oauth_client_id, oauth_client_secret_encrypted, oauth_redirect_uri, \
-     oauth_access_token_encrypted, oauth_refresh_token_encrypted, oauth_expires_at, \
-     oauth_scopes, oauth_user_id, oauth_user_login, oauth_connected_at, webhook_secret, \
-     provider_type, host_url";
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GiteaOauthStatus {
@@ -41,151 +38,6 @@ pub struct GiteaOauthStatus {
     pub expires_at: Option<i64>,
     pub has_client_credentials: bool,
     pub has_webhook_secret: bool,
-}
-
-#[derive(Debug, Clone)]
-struct OauthRow {
-    oauth_client_id: Option<String>,
-    oauth_client_secret_encrypted: Option<String>,
-    #[allow(dead_code)]
-    oauth_redirect_uri: Option<String>,
-    oauth_access_token_encrypted: Option<String>,
-    oauth_refresh_token_encrypted: Option<String>,
-    oauth_expires_at: Option<i64>,
-    oauth_scopes: Option<String>,
-    oauth_user_id: Option<String>,
-    oauth_user_login: Option<String>,
-    oauth_connected_at: Option<i64>,
-    webhook_secret: Option<String>,
-    provider_type: String,
-    host_url: String,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct StateEntry {
-    organization_id: String,
-    user_id: String,
-    provider_id: String,
-    purpose: String,
-    created_at: i64,
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
-fn client() -> Result<reqwest::Client, AppError> {
-    reqwest::Client::builder()
-        .user_agent("litepod")
-        // Idle limits, not a total one: archives and paged listings can take a while.
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| AppError::InternalError(format!("HTTP client build failed: {e}")))
-}
-
-fn nonce() -> String {
-    use rand::Rng;
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    URL_SAFE_NO_PAD.encode(bytes)
-}
-
-fn put_state(state: &SharedState, entry: &StateEntry) -> Result<String, AppError> {
-    let token = nonce();
-    let encoded =
-        serde_json::to_string(entry).map_err(|e| AppError::InternalError(e.to_string()))?;
-    let mut guard = state
-        .oauth_states
-        .lock()
-        .map_err(|_| AppError::InternalError("State lock poisoned".into()))?;
-    let cutoff = now_ms() - NONCE_TTL_MS;
-    guard.retain(|_, value| {
-        serde_json::from_str::<StateEntry>(value).is_ok_and(|entry| entry.created_at >= cutoff)
-    });
-    guard.insert(token.clone(), encoded);
-    Ok(token)
-}
-
-fn take_state(state: &SharedState, token: &str, purpose: &str) -> Result<StateEntry, AppError> {
-    let mut guard = state
-        .oauth_states
-        .lock()
-        .map_err(|_| AppError::InternalError("State lock poisoned".into()))?;
-    let raw = guard.remove(token).ok_or_else(|| {
-        AppError::ValidationError("This link has expired or was already used — start again".into())
-    })?;
-    let entry: StateEntry =
-        serde_json::from_str(&raw).map_err(|e| AppError::InternalError(e.to_string()))?;
-    if entry.purpose != purpose || entry.created_at < now_ms() - NONCE_TTL_MS {
-        return Err(AppError::ValidationError(
-            "This link has expired or was already used — start again".into(),
-        ));
-    }
-    Ok(entry)
-}
-
-fn parse_oauth_row(row: &sqlx::sqlite::SqliteRow) -> Result<OauthRow, AppError> {
-    let read = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    let read_opt = |index: usize| -> Result<Option<String>, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    let read_opt_i64 = |index: usize| -> Result<Option<i64>, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    Ok(OauthRow {
-        oauth_client_id: read_opt(0)?,
-        oauth_client_secret_encrypted: read_opt(1)?,
-        oauth_redirect_uri: read_opt(2)?,
-        oauth_access_token_encrypted: read_opt(3)?,
-        oauth_refresh_token_encrypted: read_opt(4)?,
-        oauth_expires_at: read_opt_i64(5)?,
-        oauth_scopes: read_opt(6)?,
-        oauth_user_id: read_opt(7)?,
-        oauth_user_login: read_opt(8)?,
-        oauth_connected_at: read_opt_i64(9)?,
-        webhook_secret: read_opt(10)?,
-        provider_type: read(11)?,
-        host_url: read(12)?,
-    })
-}
-
-async fn load_row(
-    state: &SharedState,
-    provider_id: &str,
-    organization_id: &str,
-) -> Result<OauthRow, AppError> {
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {OAUTH_COLUMNS} FROM git_providers WHERE id = ?1 AND organization_id = ?2"
-    )))
-    .bind(provider_id)
-    .bind(organization_id)
-    .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
-    .ok_or(AppError::ProviderNotFound)?;
-    parse_oauth_row(&row)
-}
-
-async fn load_row_unscoped(state: &SharedState, provider_id: &str) -> Result<OauthRow, AppError> {
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {OAUTH_COLUMNS} FROM git_providers WHERE id = ?1"
-    )))
-    .bind(provider_id)
-    .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
-    .ok_or(AppError::ProviderNotFound)?;
-    parse_oauth_row(&row)
 }
 
 fn require_gitea_host(host_url: &str) -> Result<String, AppError> {
@@ -224,14 +76,6 @@ async fn guard_outbound_url(raw: &str, allow_private: bool) -> Result<(), AppErr
         .map_err(AppError::ValidationError)
 }
 
-fn random_token(bytes: usize) -> String {
-    use rand::Rng;
-    let mut buf = vec![0u8; bytes];
-    rand::rng().fill_bytes(&mut buf);
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    URL_SAFE_NO_PAD.encode(buf)
-}
-
 pub async fn public_url(state: &SharedState) -> Result<String, AppError> {
     let url = crate::handler::settings::public_base_url(state).await;
     let is_loopback =
@@ -250,39 +94,6 @@ pub fn redirect_uri(public_url: &str, provider_id: &str) -> String {
         "{}/api/v1/git-providers/{provider_id}/gitea-oauth/callback",
         public_url.trim_end_matches('/')
     )
-}
-
-/// Gitea/Forgejo webhooks HMAC-sign the body; the same unified route as GitLab.
-pub fn git_webhook_url(public_url: &str, provider_id: &str) -> String {
-    format!(
-        "{}/api/v1/webhooks/git/{provider_id}",
-        public_url.trim_end_matches('/')
-    )
-}
-
-/// Webhook secret shared with the Gitea/Forgejo instance (the HMAC key).
-pub async fn ensure_webhook_secret(
-    state: &SharedState,
-    provider_id: &str,
-    organization_id: &str,
-) -> Result<String, AppError> {
-    let row = load_row(state, provider_id, organization_id).await?;
-    if let Some(secret) = row.webhook_secret.as_ref().filter(|s| !s.is_empty()) {
-        return Ok(secret.clone());
-    }
-    let secret = random_token(32);
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query(
-        "UPDATE git_providers SET webhook_secret = ?1, updated_at = ?2 WHERE id = ?3 AND organization_id = ?4",
-    )
-    .bind(secret.clone())
-    .bind(now_ms())
-    .bind(provider_id)
-    .bind(organization_id)
-    .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    Ok(secret)
 }
 
 /// Called by `create()` / `update()` when the user pastes client_id + client_secret.
@@ -321,8 +132,7 @@ pub async fn save_client_credentials(
     .bind(provider_id)
     .bind(organization_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let _ = ensure_webhook_secret(state, provider_id, organization_id).await?;
     Ok(())
 }
@@ -373,11 +183,11 @@ pub async fn begin_authorize(
     let redirect = redirect_uri(&public, provider_id);
     let token = put_state(
         state,
-        &StateEntry {
+        StateEntry {
             organization_id: organization_id.to_string(),
-            user_id: user_id.to_string(),
+            _user_id: user_id.to_string(),
             provider_id: provider_id.to_string(),
-            purpose: "gitea_oauth".to_string(),
+            purpose: "gitea_oauth",
             created_at: now_ms(),
         },
     )?;
@@ -565,8 +375,7 @@ async fn persist_tokens(
     .bind(now_ms())
     .bind(provider_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -626,21 +435,17 @@ async fn refresh(state: &SharedState, provider_id: &str, row: &OauthRow) -> Resu
         );
     guard_outbound_url(&token_endpoint, allow_private).await?;
     let http = client()?;
-    let response = http
-        .post(token_endpoint)
-        .form(&[
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-            ("refresh_token", refresh_token.as_str()),
-            ("grant_type", "refresh_token"),
-        ])
-        .send()
-        .await
-        .map_err(|e| {
-            AppError::ValidationError(format!(
-                "Could not reach the Gitea instance to refresh: {e}"
-            ))
-        })?;
+    let request = http.post(token_endpoint).form(&[
+        ("client_id", client_id.as_str()),
+        ("client_secret", client_secret.as_str()),
+        ("refresh_token", refresh_token.as_str()),
+        ("grant_type", "refresh_token"),
+    ]);
+    let response = send_refresh(request).await.map_err(|e| {
+        AppError::ValidationError(format!(
+            "Could not reach the Gitea instance to refresh: {e}"
+        ))
+    })?;
     let status = response.status();
     if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNAUTHORIZED {
         clear_tokens(state, provider_id).await?;
@@ -666,27 +471,6 @@ async fn refresh(state: &SharedState, provider_id: &str, row: &OauthRow) -> Resu
         login: user_login,
     };
     persist_tokens(state, provider_id, &token, &user).await?;
-    Ok(())
-}
-
-async fn clear_tokens(state: &SharedState, provider_id: &str) -> Result<(), AppError> {
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query(
-        "UPDATE git_providers SET \
-            oauth_access_token_encrypted = NULL, \
-            oauth_refresh_token_encrypted = NULL, \
-            oauth_expires_at = NULL, \
-            oauth_user_id = NULL, \
-            oauth_user_login = NULL, \
-            oauth_connected_at = NULL, \
-            updated_at = ?1 \
-         WHERE id = ?2",
-    )
-    .bind(now_ms())
-    .bind(provider_id)
-    .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 

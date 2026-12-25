@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
+	import { formatDateTime } from '#lib/utils/date-time.js';
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import SoftCheckbox from '#lib/components/custom/soft-checkbox.svelte';
 	import { onMount } from 'svelte';
@@ -18,7 +21,7 @@
 	import CopyButton from '#lib/components/custom/copy-button.svelte';
 	import VolumeFileWorkspace from '#lib/components/volumes/volume-file-workspace.svelte';
 	import { AnimatedTabs } from '#lib/components/custom/animated-tabs/index.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import {
 		listServers,
 		listServerPorts,
@@ -73,6 +76,7 @@
 	import ResourceGauge from '#lib/components/containers/resource-gauge.svelte';
 	import {
 		containerSizeBytes,
+		hostMemoryUsed,
 		resourcePercent,
 		sortContainerUsage,
 		type UsageSort,
@@ -221,11 +225,7 @@
 		const host = info?.host;
 		const store = info?.store;
 		const memoryTotal = host?.memTotal as number | undefined;
-		const memoryAvailable = (host?.memAvailable ?? host?.memFree) as number | undefined;
-		const memoryUsed =
-			memoryTotal !== undefined && memoryAvailable !== undefined
-				? memoryTotal - memoryAvailable
-				: undefined;
+		const memoryUsed = hostMemoryUsed(host);
 		return [
 			{
 				key: 'cpu',
@@ -245,7 +245,7 @@
 				detail:
 					memoryUsed === undefined || memoryTotal === undefined
 						? t('organizations.containers.unavailable')
-						: `${formatBytes(memoryUsed)} / ${formatBytes(memoryTotal)}`,
+						: `${formatPodmanSize(memoryUsed)} / ${formatPodmanSize(memoryTotal)}`,
 			},
 			{
 				key: 'storage',
@@ -254,7 +254,7 @@
 				detail:
 					store?.graphRootAllocated === undefined
 						? t('organizations.containers.unavailable')
-						: `${formatBytes(store?.graphRootUsed)} / ${formatBytes(store?.graphRootAllocated)}`,
+						: `${formatPodmanSize(store?.graphRootUsed)} / ${formatPodmanSize(store?.graphRootAllocated)}`,
 			},
 		];
 	});
@@ -305,17 +305,10 @@
 		return toneBadge(containerStatusTone(containerState(entry)));
 	}
 
-	function formatBytes(value: unknown): string {
+	function formatPodmanSize(value: unknown): string {
 		const n = typeof value === 'string' ? Number(value) : (value as number);
 		if (!Number.isFinite(n)) return String(value ?? '—');
-		const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-		let v = n;
-		let u = 0;
-		while (v >= 1024 && u < units.length - 1) {
-			v /= 1024;
-			u += 1;
-		}
-		return `${v >= 10 || Number.isInteger(v) ? v.toFixed(0) : v.toFixed(1)} ${units[u]}`;
+		return formatBytes(n);
 	}
 
 	function createdMs(value: unknown): number | null {
@@ -352,7 +345,7 @@
 		return entry.Dangling === true || entry.dangling === true || imageRepoTags(entry).length === 0;
 	}
 	function imageSize(entry: PodmanRecord): string {
-		return formatBytes(entry.Size ?? entry.size ?? entry.VirtualSize ?? entry.virtualSize);
+		return formatPodmanSize(entry.Size ?? entry.size ?? entry.VirtualSize ?? entry.virtualSize);
 	}
 	function imageShortId(entry: PodmanRecord): string {
 		return entryId(entry)
@@ -412,8 +405,8 @@
 			return clean([
 				['Tags', d.RepoTags],
 				['Digest', d.RepoDigests?.[0] ?? d.Digest],
-				['Size', formatBytes(d.Size ?? d.VirtualSize)],
-				['Created', d.Created ? new Date(d.Created).toLocaleString() : ''],
+				['Size', formatPodmanSize(d.Size ?? d.VirtualSize)],
+				['Created', d.Created ? formatDateTime(d.Created) : ''],
 				['Platform', [d.Os, d.Architecture].filter(Boolean).join('/')],
 				['Entrypoint', (cfg.Entrypoint ?? []).join(' ')],
 				['Cmd', (cfg.Cmd ?? []).join(' ')],
@@ -438,10 +431,10 @@
 				['Image', d.ImageName ?? d.Image],
 				['Status', state.Status],
 				['Health', state.Health?.Status],
-				['Started', state.StartedAt ? new Date(state.StartedAt).toLocaleString() : ''],
+				['Started', state.StartedAt ? formatDateTime(state.StartedAt) : ''],
 				['Exit code', state.Running ? '' : state.ExitCode],
 				['Restarts', d.RestartCount],
-				['Created', d.Created ? new Date(d.Created).toLocaleString() : ''],
+				['Created', d.Created ? formatDateTime(d.Created) : ''],
 				['Networks', Object.keys(net.Networks ?? {})],
 				['Ports', ports],
 				['Mounts', mounts],
@@ -487,12 +480,15 @@
 				rows: [
 					['Total', String(row.Total ?? row.TotalCount ?? '—')],
 					['Active', String(row.Active ?? row.ActiveCount ?? '—')],
-					['Size', typeof row.Size === 'number' ? formatBytes(row.Size) : String(row.Size ?? '—')],
+					[
+						'Size',
+						typeof row.Size === 'number' ? formatPodmanSize(row.Size) : String(row.Size ?? '—'),
+					],
 
 					[
 						'Reclaimable',
 						typeof row.Reclaimable === 'number'
-							? formatBytes(row.Reclaimable)
+							? formatPodmanSize(row.Reclaimable)
 							: String(row.Reclaimable ?? '—'),
 					],
 				],
@@ -508,7 +504,7 @@
 						title: key,
 						rows: [
 							['Count', String(arr.length)],
-							['Size', formatBytes(size)],
+							['Size', formatPodmanSize(size)],
 						],
 					};
 				});
@@ -619,7 +615,7 @@
 				entries = containers;
 			}
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('organizations.containers.reach_failed');
+			error = getErrorMessage(err, t('organizations.containers.reach_failed'));
 		} finally {
 			loading = false;
 		}
@@ -647,9 +643,7 @@
 		try {
 			selected = { id, data: await getPodmanResource(organizationId, serverId, resource, id) };
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.containers.inspect_failed'),
-			);
+			toastError(err, t('organizations.containers.inspect_failed'));
 		}
 	}
 	async function inspectAndAskContainerAction(entry: PodmanRecord) {
@@ -720,7 +714,7 @@
 				if (termView?.id === current && termView.mode === 'top')
 					termView = {
 						...termView,
-						lines: [err instanceof Error ? err.message : 'top failed'],
+						lines: [getErrorMessage(err, 'top failed')],
 					};
 			} finally {
 				busy = false;
@@ -827,9 +821,7 @@
 			toast.success(t('organizations.common.done'));
 			await loadTab();
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.containers.operation_failed'),
-			);
+			toastError(err, t('organizations.containers.operation_failed'));
 		} finally {
 			actionBusy = false;
 			pending = null;
@@ -850,9 +842,7 @@
 			toast.success(t('organizations.containers.volume_created'));
 			await loadTab();
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.containers.volume_create_failed'),
-			);
+			toastError(err, t('organizations.containers.volume_create_failed'));
 		} finally {
 			actionBusy = false;
 		}
@@ -873,9 +863,7 @@
 			toast.success(t('organizations.containers.network_created'));
 			await loadTab();
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.containers.network_create_failed'),
-			);
+			toastError(err, t('organizations.containers.network_create_failed'));
 		} finally {
 			actionBusy = false;
 		}
@@ -962,7 +950,7 @@
 
 			if (serverId) await loadTab();
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('organizations.common.servers_load_failed');
+			error = getErrorMessage(err, t('organizations.common.servers_load_failed'));
 		}
 	});
 </script>
@@ -1575,14 +1563,14 @@
 													{t('organizations.containers.ram_label')}
 													{item.memory === null
 														? t('organizations.containers.unavailable')
-														: formatBytes(item.memory)}
+														: formatPodmanSize(item.memory)}
 												</span>
 												<span
 													class="font-mono text-xs tabular-nums text-muted-foreground sm:text-right">
 													{t('organizations.containers.disk_label')}
 													{item.disk === null
 														? t('organizations.containers.unavailable')
-														: formatBytes(item.disk)}
+														: formatPodmanSize(item.disk)}
 												</span>
 											</button>
 										{/each}

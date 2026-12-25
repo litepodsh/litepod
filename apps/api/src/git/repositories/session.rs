@@ -130,8 +130,7 @@ pub async fn get_session_by_token_result(
     )
     .bind(digest(token))
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     Ok(row.map(|row| SessionRow {
         id: row.try_get(0).unwrap(),
@@ -156,8 +155,7 @@ pub async fn get_session_identity_result(
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(digest(token))
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     Ok(row.map(|row| SessionIdentity {
         expires_at: row.get(0),
@@ -315,10 +313,8 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
-                let at =
-                    chrono::NaiveDateTime::parse_from_str(&row.expires_at, "%Y-%m-%d %H:%M:%S")
-                        .unwrap();
-                (at - chrono::Utc::now().naive_utc()).num_minutes()
+                let at = crate::utils::parse_sqlite_timestamp(&row.expires_at).unwrap();
+                at.duration_since(jiff::Timestamp::now()).as_mins()
             }
         };
         assert!(
@@ -391,9 +387,9 @@ mod tests {
     async fn purge_keeps_sessions_expired_less_than_ten_days_ago() {
         let (state, path) = test_state().await;
         let ago = |days: i64| {
-            (chrono::Utc::now() - chrono::Duration::days(days))
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string()
+            crate::utils::sqlite_timestamp(
+                jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * days),
+            )
         };
         let (old, recent, live) = (generate_token(), generate_token(), generate_token());
         create_session(&state, "old", "editor", &old, &ago(11), None)

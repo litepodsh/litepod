@@ -9,7 +9,7 @@ vi.mock('#lib/clients/container-metrics-client.js', async (importActual) => ({
 	getMetricsRetention: (...args: unknown[]) => getMock(...args),
 	updateMetricsRetention: (...args: unknown[]) => updateMock(...args),
 }));
-vi.mock('#lib/utils/toast.js', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import MetricsRetentionSetting from './metrics-retention-setting.svelte';
 

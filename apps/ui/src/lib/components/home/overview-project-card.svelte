@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatFileSize } from '#lib/utils/bytes.js';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import FlaskConicalIcon from '@lucide/svelte/icons/flask-conical';
@@ -47,17 +48,6 @@
 	let live = $derived(overview.apps.filter((app) => app.stats?.cpu_percent != null));
 	let cpu = $derived(live.reduce((sum, app) => sum + (app.stats!.cpu_percent ?? 0), 0));
 	let memory = $derived(live.reduce((sum, app) => sum + (app.stats!.mem_usage_bytes ?? 0), 0));
-
-	function formatBytes(bytes: number): string {
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		let value = bytes;
-		let unitIndex = 0;
-		while (value >= 1024 && unitIndex < units.length - 1) {
-			value /= 1024;
-			unitIndex++;
-		}
-		return `${value.toFixed(unitIndex === 0 || value >= 10 ? 0 : 1)} ${units[unitIndex]}`;
-	}
 </script>
 
 <article
@@ -121,7 +111,7 @@
 		</div>
 		{#if live.length}
 			<p class="font-mono text-xs text-muted-foreground tabular-nums">
-				{cpu.toFixed(0)}% CPU · {formatBytes(memory)}
+				{cpu.toFixed(0)}% CPU · {formatFileSize(memory)}
 			</p>
 		{/if}
 	{/if}

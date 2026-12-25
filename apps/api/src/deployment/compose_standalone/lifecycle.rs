@@ -67,7 +67,7 @@ pub(super) async fn run_lifecycle_command(
             .execute(&conn)
             .await
             .map(|_| ())
-            .map_err(|error| AppError::DatabaseError(error.to_string()))
+            .map_err(AppError::from)
         }
         Err(error) => Err(AppError::InternalError(error)),
     };

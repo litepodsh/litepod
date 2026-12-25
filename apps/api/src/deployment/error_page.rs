@@ -62,17 +62,12 @@ pub struct UpdateErrorPageRequest {
     pub page_html: Option<String>,
 }
 
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 pub async fn load_enabled(state: &SharedState) -> Result<bool, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let enabled: Option<i64> =
         sqlx::query_scalar("SELECT enabled FROM error_page_settings WHERE id = 1")
             .fetch_optional(&conn)
-            .await
-            .map_err(db)?;
+            .await?;
     Ok(enabled.unwrap_or(1) != 0)
 }
 
@@ -82,8 +77,7 @@ pub async fn set_enabled(state: &SharedState, enabled: bool) -> Result<(), AppEr
     sqlx::query("UPDATE error_page_settings SET enabled = ?1 WHERE id = 1")
         .bind(enabled)
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     // An empty edit is enough: `sync` runs on every edit.
     super::operations::edit_caddy_config(state, |_| Ok(())).await?;
     // Public-edge servers carry the page in their own manifest.
@@ -104,8 +98,7 @@ pub async fn load(state: &SharedState) -> Result<Pages, AppError> {
          JOIN application_domains d ON d.application_id = p.application_id",
     )
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let mut chosen = HashMap::new();
     for row in rows {
         let domain_id: String = row.get(0);
@@ -133,8 +126,7 @@ pub async fn get(state: &SharedState, application_id: &str) -> Result<ErrorPageD
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let (enabled, page_html) = row.map_or((true, None), |row| (row.get(0), row.get(1)));
     Ok(ErrorPageDto {
         enabled,
@@ -182,10 +174,9 @@ pub async fn update(
     .bind(application_id)
     .bind(enabled)
     .bind(page_html.as_deref())
-    .bind(chrono::Utc::now().timestamp())
+    .bind(crate::utils::now_secs())
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     super::operations::edit_caddy_config(state, |_| Ok(())).await?;
     if !super::domains::application_uses_local_caddy(state, application_id).await? {
         crate::servers::ingress::sync_application(state, application_id).await?;

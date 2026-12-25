@@ -13,7 +13,6 @@ use std::{
 };
 
 use base64::Engine;
-use chrono::Utc;
 use sqlx::Row;
 
 use super::{image_tag, remote_docker_build, remote_railpack_build, stream_podman_step};
@@ -128,12 +127,11 @@ async fn deploy_servers(
         let row = sqlx::query("SELECT server_id, server_group_id FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(db_error)?
+            .await?
             .ok_or(AppError::ApplicationNotFound)?;
-        match row.try_get::<Option<String>, _>(0).map_err(db_error)? {
+        match row.try_get::<Option<String>, _>(0)? {
             Some(server_id) => vec![server_id],
-            None => match row.try_get::<Option<String>, _>(1).map_err(db_error)? {
+            None => match row.try_get::<Option<String>, _>(1)? {
                 Some(group_id) => {
                     return crate::servers::groups::list_members(state, &group_id).await;
                 }
@@ -167,10 +165,6 @@ async fn check_against_deploy_servers(
         .map_err(AppError::ValidationError)?;
     }
     Ok(())
-}
-
-fn db_error(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
 }
 
 fn registry_host(repository: &str) -> &str {
@@ -209,13 +203,12 @@ pub async fn get(state: &SharedState, application_id: &str) -> Result<BuildServe
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db_error)?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
     Ok(BuildServerDto {
-        build_server_id: row.try_get(0).map_err(db_error)?,
-        image_repository: row.try_get(1).map_err(db_error)?,
-        delivery: row.try_get(2).map_err(db_error)?,
+        build_server_id: row.try_get(0)?,
+        image_repository: row.try_get(1)?,
+        delivery: row.try_get(2)?,
     })
 }
 
@@ -279,11 +272,10 @@ pub async fn save(
     .bind(server_id)
     .bind(repository)
     .bind(delivery)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(db_error)?;
+    .await?;
     get(state, application_id).await
 }
 

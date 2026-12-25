@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatFileSize } from '#lib/utils/bytes.js';
+	import { hostMemoryUsed } from '#lib/utils/podman-monitoring.js';
 	import { onMount, type Snippet } from 'svelte';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import NetworkIcon from '@lucide/svelte/icons/network';
@@ -30,8 +32,8 @@
 		type DebugOverview,
 	} from '#lib/clients/debug-client.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';
-	import { formatDuration } from '#lib/utils/duration.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { formatDurationSeconds } from '#lib/utils/duration.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
 	type PodmanInfo = {
@@ -97,15 +99,14 @@
 			});
 		}
 
-		if (host?.memTotal && (host.memAvailable ?? host.memFree) !== undefined) {
-			const memAvailable = host.memAvailable ?? host.memTotal - (host.memFree ?? 0);
-			const used = host.memTotal - memAvailable;
+		const used = hostMemoryUsed(host);
+		if (host?.memTotal && used !== undefined) {
 			tiles.push({
 				key: 'memory',
 				title: t('common.home.memory'),
 				icon: MemoryStickIcon,
 				percent: Math.max(0, Math.min(100, (used / host.memTotal) * 100)),
-				detail: `${formatBytes(used)} / ${formatBytes(host.memTotal)}`,
+				detail: `${formatFileSize(used)} / ${formatFileSize(host.memTotal)}`,
 			});
 		}
 
@@ -118,7 +119,7 @@
 					0,
 					Math.min(100, ((store.graphRootUsed ?? 0) / store.graphRootAllocated) * 100),
 				),
-				detail: `${formatBytes(store.graphRootUsed)} / ${formatBytes(store.graphRootAllocated)}`,
+				detail: `${formatFileSize(store.graphRootUsed)} / ${formatFileSize(store.graphRootAllocated)}`,
 			});
 		}
 
@@ -131,16 +132,16 @@
 		const total =
 			(database.file_bytes ?? 0) + (database.wal_bytes ?? 0) + (database.shm_bytes ?? 0);
 		const facts: [string, string][] = [
-			[t('common.home.database_total'), formatBytes(total)],
-			[t('common.home.database_file'), formatBytes(database.file_bytes)],
-			[t('common.home.database_wal'), formatBytes(database.wal_bytes)],
-			[t('common.home.database_shm'), formatBytes(database.shm_bytes)],
-			[t('common.home.database_free'), formatBytes(database.free_bytes)],
+			[t('common.home.database_total'), formatFileSize(total)],
+			[t('common.home.database_file'), formatFileSize(database.file_bytes)],
+			[t('common.home.database_wal'), formatFileSize(database.wal_bytes)],
+			[t('common.home.database_shm'), formatFileSize(database.shm_bytes)],
+			[t('common.home.database_free'), formatFileSize(database.free_bytes)],
 		];
 		if (database.page_count !== null && database.page_size !== null)
 			facts.push([
 				t('common.home.database_pages'),
-				`${database.page_count.toLocaleString(i18n.locale)} × ${formatBytes(database.page_size)}`,
+				`${database.page_count.toLocaleString(i18n.locale)} × ${formatFileSize(database.page_size)}`,
 			]);
 		return facts;
 	});
@@ -150,10 +151,10 @@
 		if (!metricsStats) return [];
 		const when = (ms: number | null) => (ms === null ? '—' : relativeTime(ms, now, i18n.locale));
 		const facts: [string, string][] = [
-			[t('common.home.database_file'), formatBytes(metricsStats.file_bytes)],
+			[t('common.home.database_file'), formatFileSize(metricsStats.file_bytes)],
 		];
 		if (metricsStats.wal_bytes !== null)
-			facts.push([t('common.home.database_wal'), formatBytes(metricsStats.wal_bytes)]);
+			facts.push([t('common.home.database_wal'), formatFileSize(metricsStats.wal_bytes)]);
 		facts.push(
 			[t('common.home.metrics_samples'), metricsStats.sample_count.toLocaleString(i18n.locale)],
 			[
@@ -166,7 +167,7 @@
 			],
 			[t('common.home.metrics_oldest'), when(metricsStats.oldest_sample_at)],
 			[t('common.home.metrics_newest'), when(metricsStats.newest_sample_at)],
-			[t('common.home.metrics_interval'), formatDuration(metricsStats.sample_interval_secs)],
+			[t('common.home.metrics_interval'), formatDurationSeconds(metricsStats.sample_interval_secs)],
 			[
 				t('common.home.metrics_retention'),
 				t('common.home.metrics_retention_days', { count: metricsStats.default_retention_days }),
@@ -186,16 +187,16 @@
 			[t('operations.debug.version'), stats.version],
 			[
 				t('operations.debug.uptime'),
-				stats.uptime_secs === null ? null : formatDuration(stats.uptime_secs),
+				stats.uptime_secs === null ? null : formatDurationSeconds(stats.uptime_secs),
 			],
 			[t('common.home.dragonfly_keys'), count(stats.key_count)],
-			[t('common.home.dragonfly_memory'), formatBytes(stats.used_memory_bytes)],
-			[t('common.home.dragonfly_peak_memory'), formatBytes(stats.peak_memory_bytes)],
+			[t('common.home.dragonfly_memory'), formatFileSize(stats.used_memory_bytes)],
+			[t('common.home.dragonfly_peak_memory'), formatFileSize(stats.peak_memory_bytes)],
 			[
 				t('common.home.dragonfly_max_memory'),
 				stats.max_memory_bytes === 0
 					? t('common.home.dragonfly_no_limit')
-					: formatBytes(stats.max_memory_bytes),
+					: formatFileSize(stats.max_memory_bytes),
 			],
 			[t('common.home.dragonfly_clients'), count(stats.connected_clients)],
 			[t('common.home.dragonfly_commands'), count(stats.total_commands)],
@@ -231,7 +232,7 @@
 			percent: (amount(table) / max) * 100,
 			label:
 				database!.per_table_mode === 'bytes'
-					? formatBytes(table.bytes)
+					? formatFileSize(table.bytes)
 					: t('common.home.database_rows', {
 							count: (table.rows ?? 0).toLocaleString(i18n.locale),
 						}),
@@ -245,7 +246,7 @@
 		return tables.map((table) => ({
 			name: table.name,
 			percent: (table.bytes / max) * 100,
-			label: `${formatBytes(table.bytes)} · ${t('common.home.database_rows', {
+			label: `${formatFileSize(table.bytes)} · ${t('common.home.database_rows', {
 				count: table.rows.toLocaleString(i18n.locale),
 			})}`,
 		}));
@@ -298,23 +299,11 @@
 		return typeof current.detail?.message === 'string' ? current.detail.message : null;
 	}
 
-	function formatBytes(bytes: number | null | undefined): string {
-		if (bytes === undefined || bytes === null || Number.isNaN(bytes)) return '—';
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		let value = bytes;
-		let unitIndex = 0;
-		while (value >= 1024 && unitIndex < units.length - 1) {
-			value /= 1024;
-			unitIndex++;
-		}
-		return `${value.toFixed(unitIndex === 0 || value >= 10 ? 0 : 1)} ${units[unitIndex]}`;
-	}
-
 	async function refreshDatabase() {
 		try {
 			database = await getDatabaseStorage();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('common.home.database_load_failed'));
+			toastError(error, t('common.home.database_load_failed'));
 		}
 	}
 
@@ -328,9 +317,7 @@
 			checkedAt = Date.now();
 			podman = overview.podman.status === 'up' ? (overview.podman.detail as PodmanInfo) : null;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('common.home.system_status_load_failed'),
-			);
+			toastError(error, t('common.home.system_status_load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -350,7 +337,7 @@
 	{@const tone = relative ? 'ok' : utilizationTone(percent)}
 	<span class="lp-well block h-1.5 overflow-hidden rounded-full bg-muted">
 		<i
-			class="block h-full rounded-full motion-safe:transition-[width] motion-safe:duration-300"
+			class="lp-chart-bar block h-full rounded-full motion-safe:transition-[width] motion-safe:duration-300"
 			style="width: {percent}%; background: {tone === 'ok'
 				? 'var(--muted-foreground)'
 				: toneFill(tone)}"></i>

@@ -5,7 +5,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import type { EnvironmentDto } from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -43,7 +43,7 @@
 			await onSubmit({ name: trimmedName, description: description.trim() });
 			open = false;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.environment.save_failed'));
+			toastError(error, t('projects.environment.save_failed'));
 		} finally {
 			saving = false;
 		}

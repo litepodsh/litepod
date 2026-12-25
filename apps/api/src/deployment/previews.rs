@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -48,14 +48,6 @@ const OWN_COLUMNS: &[&str] = &[
     "updated_at",
 ];
 
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
 /// A pull request event, already normalized across providers.
 #[derive(Debug)]
 pub struct PullRequestEvent {
@@ -87,14 +79,13 @@ pub(super) async fn settings(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(match row {
         Some(row) => Settings {
-            enabled: row.try_get::<i64, _>(0).map_err(db)? != 0,
-            max_previews: row.try_get(1).map_err(db)?,
-            auth_username: row.try_get(2).map_err(db)?,
-            auth_password_hash: row.try_get(3).map_err(db)?,
+            enabled: row.try_get::<i64, _>(0)? != 0,
+            max_previews: row.try_get(1)?,
+            auth_username: row.try_get(2)?,
+            auth_password_hash: row.try_get(3)?,
         },
         None => Settings {
             enabled: false,
@@ -135,8 +126,7 @@ pub async fn on_pull_request(
     .bind(event.open)
     .bind(event.number)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let matched = parents.len();
     for parent in parents {
         let state = state.clone();
@@ -168,7 +158,7 @@ async fn find(
     .bind(number)
     .fetch_optional(&conn)
     .await
-    .map_err(db)
+    .map_err(AppError::from)
 }
 
 async fn upsert(
@@ -190,8 +180,7 @@ async fn upsert(
             .bind(&id)
             .bind(branch)
             .execute(&crate::git::repositories::db::get_conn(state).await)
-            .await
-            .map_err(db)?;
+            .await?;
             id
         }
         None => {
@@ -201,8 +190,7 @@ async fn upsert(
                 )
                 .bind(parent_id)
                 .fetch_one(&conn)
-                .await
-                .map_err(db)?;
+                .await?;
             if count >= settings.max_previews {
                 tracing::info!(%parent_id, number, count, "previews: limit reached, not creating");
                 return Ok(());
@@ -233,14 +221,12 @@ async fn create(
     let parent_name: String = sqlx::query_scalar("SELECT name FROM applications WHERE id = ?1")
         .bind(parent_id)
         .fetch_one(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     // Read from the schema so a column added later is copied without touching this.
     let columns: Vec<String> =
         sqlx::query_scalar("SELECT name FROM pragma_table_info('applications')")
             .fetch_all(&conn)
-            .await
-            .map_err(db)?;
+            .await?;
     let copied = columns
         .iter()
         .filter(|column| !OWN_COLUMNS.contains(&column.as_str()))
@@ -263,8 +249,7 @@ async fn create(
         .bind(number)
         .bind(now_ms())
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     let addressed = async {
         super::ensure_deployment(state, &id).await?;
         add_domain(state, parent_id, &id, number).await
@@ -362,8 +347,7 @@ async fn teardown(state: &SharedState, preview_id: &str) -> Result<(), AppError>
     )
     .bind(preview_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?
+    .await?
     .flatten();
     let Some(number) = number else { return Ok(()) };
     super::queue::cancel_for_preview(state, preview_id).await?;
@@ -372,8 +356,7 @@ async fn teardown(state: &SharedState, preview_id: &str) -> Result<(), AppError>
     sqlx::query("DELETE FROM applications WHERE id = ?1 AND preview_of IS NOT NULL")
         .bind(preview_id)
         .execute(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
     Ok(())
 }
 
@@ -385,8 +368,7 @@ pub async fn teardown_all(state: &SharedState, parent_id: &str) -> Result<(), Ap
     )
     .bind(parent_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     for id in ids {
         teardown(state, &id).await?;
     }
@@ -446,7 +428,7 @@ pub(crate) async fn parent(
         .bind(application_id)
         .fetch_optional(&conn)
         .await
-        .map_err(db)
+        .map_err(AppError::from)
         .map(Option::flatten)
 }
 
@@ -487,8 +469,7 @@ async fn masked_variables(
     .bind(application_id)
     .bind(scope)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(names
         .iter()
         .map(|name| format!("{name}={}", super::MASK))
@@ -507,7 +488,7 @@ async fn save_variables(
     let parsed = super::parse_environment_content(content)?;
     let key = security::get_encryption_key();
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let mut tx = conn.begin().await.map_err(db)?;
+    let mut tx = conn.begin().await?;
     let kept: Vec<&str> = parsed.iter().map(|(name, _)| name.as_str()).collect();
     let existing: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM application_preview_variables WHERE application_id = ?1 AND scope = ?2",
@@ -515,8 +496,7 @@ async fn save_variables(
     .bind(application_id)
     .bind(scope)
     .fetch_all(&mut *tx)
-    .await
-    .map_err(db)?;
+    .await?;
     for name in existing
         .iter()
         .filter(|name| !kept.contains(&name.as_str()))
@@ -526,8 +506,7 @@ async fn save_variables(
             .bind(scope)
             .bind(name)
             .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+            .await?;
     }
     for (name, value) in &parsed {
         if value == super::MASK && existing.contains(name) {
@@ -544,10 +523,9 @@ async fn save_variables(
         .bind(encrypted)
         .bind(now_ms())
         .execute(&mut *tx)
-        .await
-        .map_err(db)?;
+        .await?;
     }
-    tx.commit().await.map_err(db)
+    tx.commit().await.map_err(AppError::from)
 }
 
 pub async fn get(
@@ -563,11 +541,10 @@ pub async fn get(
     )
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let mut previews = Vec::new();
     for row in &rows {
-        let id: String = row.try_get(0).map_err(db)?;
+        let id: String = row.try_get(0)?;
         let domain = super::domains::list(state, &id)
             .await?
             .into_iter()
@@ -575,13 +552,10 @@ pub async fn get(
         previews.push(PreviewDto {
             url: domain.map(|domain| domain.url),
             id,
-            number: row.try_get(1).map_err(db)?,
-            branch: row
-                .try_get::<Option<String>, _>(2)
-                .map_err(db)?
-                .unwrap_or_default(),
-            created_at: row.try_get(3).map_err(db)?,
-            status: row.try_get(4).map_err(db)?,
+            number: row.try_get(1)?,
+            branch: row.try_get::<Option<String>, _>(2)?.unwrap_or_default(),
+            created_at: row.try_get(3)?,
+            status: row.try_get(4)?,
         });
     }
     Ok(PreviewSettingsDto {
@@ -595,18 +569,91 @@ pub async fn get(
     })
 }
 
-pub async fn save(
+/// A partial change to the preview settings: what is absent stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PreviewChange {
+    pub enabled: Option<bool>,
+    pub max_previews: Option<i64>,
+    pub auth_username: Option<String>,
+    pub auth_password: Option<String>,
+    /// The whole `.env` document of the scope, as in [`UpdatePreviewSettingsRequest`].
+    pub runtime_variables: Option<String>,
+    pub build_variables: Option<String>,
+}
+
+/// The full request `change` amounts to on top of the current settings, already
+/// checked, so it can be refused before anything is stored.
+pub async fn merged(
     state: &SharedState,
     application_id: &str,
-    request: UpdatePreviewSettingsRequest,
-) -> Result<PreviewSettingsDto, AppError> {
+    change: PreviewChange,
+) -> Result<UpdatePreviewSettingsRequest, AppError> {
+    let current = get(state, application_id).await?;
+    let variables = |new: Option<String>, stored: String| match new {
+        None => Ok(stored),
+        Some(content) => {
+            let known = super::parse_environment_content(&stored)?;
+            for (name, value) in super::parse_environment_content(&content)? {
+                if value == super::MASK && !known.iter().any(|(stored, _)| *stored == name) {
+                    return Err(AppError::ValidationError(format!(
+                        "`{name}` has no stored value to keep: send its value"
+                    )));
+                }
+            }
+            Ok(content)
+        }
+    };
+    let request = UpdatePreviewSettingsRequest {
+        enabled: change.enabled.unwrap_or(current.enabled),
+        max_previews: change.max_previews.unwrap_or(current.max_previews),
+        auth_username: change
+            .auth_username
+            .unwrap_or(current.auth_username.unwrap_or_default()),
+        auth_password: change.auth_password,
+        runtime_variables: variables(change.runtime_variables, current.runtime_variables)?,
+        build_variables: variables(change.build_variables, current.build_variables)?,
+    };
+    check(state, application_id, &request, current.has_password).await?;
+    if request.enabled && !receives_pull_requests(state, application_id).await? {
+        return Err(AppError::ValidationError(
+            "Previews need the repository to come from a GitHub, Gitea or Forgejo provider: no other source sends pull request events".into(),
+        ));
+    }
+    Ok(request)
+}
+
+/// Whether the application's Git provider delivers pull requests here.
+async fn receives_pull_requests(
+    state: &SharedState,
+    application_id: &str,
+) -> Result<bool, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let provider: Option<String> = sqlx::query_scalar(
+        "SELECT p.provider_type FROM applications a JOIN git_providers p ON p.id = a.git_provider_id WHERE a.id = ?1",
+    )
+    .bind(application_id)
+    .fetch_optional(&conn)
+    .await?;
+    Ok(matches!(
+        provider.as_deref(),
+        Some("github" | "gitea" | "forgejo")
+    ))
+}
+
+/// Everything that makes a request unusable, without writing anything.
+async fn check(
+    state: &SharedState,
+    application_id: &str,
+    request: &UpdatePreviewSettingsRequest,
+    has_password: bool,
+) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let (deploy_type, preview_of): (String, Option<String>) =
         sqlx::query_as("SELECT deploy_type, preview_of FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(db)?
+            .await?
             .ok_or(AppError::ApplicationNotFound)?;
     if deploy_type != "git" || preview_of.is_some() {
         return Err(AppError::ValidationError(
@@ -618,23 +665,15 @@ pub async fn save(
             "The preview limit must be between 1 and 20".into(),
         ));
     }
-    let _guard = PREVIEW_LOCK.lock().await;
-    let current = settings(state, application_id).await?;
     let username = request.auth_username.trim();
-    let hash = match request.auth_password.as_deref().filter(|p| !p.is_empty()) {
-        Some(password) => {
-            super::basic_auth::validate_password(password)?;
-            Some(
-                bcrypt::hash(password, super::basic_auth::BCRYPT_COST)
-                    .map_err(|e| AppError::InternalError(format!("bcrypt hash failed: {e}")))?,
-            )
-        }
-        None => current.auth_password_hash,
-    };
+    let password = request.auth_password.as_deref().filter(|p| !p.is_empty());
+    if let Some(password) = password {
+        super::basic_auth::validate_password(password)?;
+    }
     if !username.is_empty() {
         super::basic_auth::validate_username(username)?;
     }
-    if request.enabled && (username.is_empty() || hash.is_none()) {
+    if request.enabled && (username.is_empty() || (password.is_none() && !has_password)) {
         return Err(AppError::ValidationError(
             "Set a username and password first: previews are always behind basic auth".into(),
         ));
@@ -642,6 +681,32 @@ pub async fn save(
     // Validate both documents before writing either.
     super::parse_environment_content(&request.runtime_variables)?;
     super::parse_environment_content(&request.build_variables)?;
+    Ok(())
+}
+
+pub async fn save(
+    state: &SharedState,
+    application_id: &str,
+    request: UpdatePreviewSettingsRequest,
+) -> Result<PreviewSettingsDto, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let _guard = PREVIEW_LOCK.lock().await;
+    let current = settings(state, application_id).await?;
+    check(
+        state,
+        application_id,
+        &request,
+        current.auth_password_hash.is_some(),
+    )
+    .await?;
+    let username = request.auth_username.trim();
+    let hash = match request.auth_password.as_deref().filter(|p| !p.is_empty()) {
+        Some(password) => Some(
+            bcrypt::hash(password, super::basic_auth::BCRYPT_COST)
+                .map_err(|e| AppError::InternalError(format!("bcrypt hash failed: {e}")))?,
+        ),
+        None => current.auth_password_hash,
+    };
     if !request.enabled {
         teardown_all(state, application_id).await?;
     }
@@ -658,8 +723,7 @@ pub async fn save(
     .bind(&hash)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     save_variables(state, application_id, "runtime", &request.runtime_variables).await?;
     save_variables(state, application_id, "build", &request.build_variables).await?;
     if request.enabled {
@@ -669,8 +733,7 @@ pub async fn save(
         )
         .bind(application_id)
         .fetch_all(&conn)
-        .await
-        .map_err(db)?;
+        .await?;
         for domain in domains {
             super::reconcile_domain_route(state, &domain).await?;
         }

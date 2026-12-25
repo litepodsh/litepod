@@ -14,7 +14,7 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import AssistantConnectionDialog from './assistant-connection-dialog.svelte';
 	import AssistantProviderIcon from '#lib/components/custom/assistant-provider-icon.svelte';
 	import {
@@ -69,7 +69,7 @@
 				listConnections(organizationId),
 			]);
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('common.connections.load_failed'));
+			toastError(error, t('common.connections.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -92,9 +92,7 @@
 		try {
 			replace(await refreshConnection(organizationId, connection.id));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.assistant.reload_failed'),
-			);
+			toastError(error, t('organizations.assistant.reload_failed'));
 		} finally {
 			busy = null;
 		}
@@ -105,9 +103,7 @@
 		try {
 			replace(await updateConnection(organizationId, connection.id, { is_default: true }));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.assistant.default_failed'),
-			);
+			toastError(error, t('organizations.assistant.default_failed'));
 		} finally {
 			busy = null;
 		}
@@ -124,9 +120,7 @@
 			connections = await listConnections(organizationId);
 			deleting = null;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.assistant.delete_failed'),
-			);
+			toastError(error, t('organizations.assistant.delete_failed'));
 		} finally {
 			busy = null;
 		}

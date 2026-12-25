@@ -30,7 +30,7 @@ pub async fn open(
     index: usize,
 ) -> Result<(), &'static str> {
     let target = &view.containers[index].container_name;
-    let app = &view.apps[view.app];
+    let app = &view.data.apps[view.app];
     let shell = SHELLS[view.shell];
     let title = format!(
         " >_ {}   ·   {}   /   {}   ·   {} ",

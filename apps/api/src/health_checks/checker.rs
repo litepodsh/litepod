@@ -44,8 +44,7 @@ pub(super) async fn probe(
     )
     .bind(&row.application_id)
     .fetch_one(&state.db)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let port = match row.port {
         Some(port) => port,
         None => crate::deployment::app_container_port(state, &row.application_id).await?,

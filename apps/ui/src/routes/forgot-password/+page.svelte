@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
 	import {
 		FieldGroup,
@@ -36,7 +37,7 @@
 			await requestPasswordReset(email);
 			submitted = true;
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('auth.forgot_password.send_failed');
+			error = getErrorMessage(err, t('auth.forgot_password.send_failed'));
 		} finally {
 			loading = false;
 		}

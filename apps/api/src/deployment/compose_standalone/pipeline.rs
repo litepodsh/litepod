@@ -571,17 +571,9 @@ pub(super) async fn owner_ids(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    Ok((
-        row.try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-    ))
+    Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
 }
 
 /// Queues a Compose deployment so it observes the shared concurrency limit and
@@ -643,7 +635,7 @@ pub async fn enqueue(
         .bind(application_id)
         .execute(&conn)
         .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
     })
     .await?;
     super::super::queue::enqueue(
@@ -832,8 +824,7 @@ pub(super) async fn deploy_started(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let _ = history::set_status(state, &run_id, "deploying").await;
 
     // Pre-pull every registry image declared in the Compose file. We bypass

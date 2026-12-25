@@ -20,7 +20,7 @@
 		type PortMapping,
 		type ValidationResponse,
 	} from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { deployLabel } from '#lib/utils/deploy-label.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -106,9 +106,7 @@
 			password = detail.password ?? '';
 			rootPassword = detail.root_password ?? '';
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_mariadb.load_failed'),
-			);
+			toastError(error, t('projects.resource_mariadb.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -135,9 +133,7 @@
 			);
 			toast.success(t('projects.resource_mariadb.credentials_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_mariadb.credentials_failed'),
-			);
+			toastError(error, t('projects.resource_mariadb.credentials_failed'));
 		} finally {
 			busy = false;
 		}
@@ -167,9 +163,7 @@
 				redeployOpen = true;
 			} else toast.success(t('projects.resource_common.public_access_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_common.public_access_failed'),
-			);
+			toastError(error, t('projects.resource_common.public_access_failed'));
 		} finally {
 			busy = false;
 		}
@@ -192,9 +186,7 @@
 			);
 			toast.success(t('projects.resource_mariadb.config_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_mariadb.config_failed'),
-			);
+			toastError(error, t('projects.resource_mariadb.config_failed'));
 		} finally {
 			busy = false;
 		}
@@ -227,9 +219,7 @@
 					: t('projects.resource_mariadb.rotate_db_done'),
 			);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_mariadb.rotate_failed'),
-			);
+			toastError(error, t('projects.resource_mariadb.rotate_failed'));
 		} finally {
 			busy = false;
 		}

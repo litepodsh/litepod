@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -18,7 +18,16 @@ pub struct CreateTokenRequest {
     pub scopes: Vec<String>,
     /// `None` = never expires. When set, must be in the future and at most
     /// `MAX_EXPIRY_DAYS` out.
-    pub expires_at: Option<NaiveDate>,
+    #[schema(value_type = Option<String>, format = Date)]
+    #[serde(default, deserialize_with = "expiry_date")]
+    pub expires_at: Option<Date>,
+}
+
+// Jiff also accepts datetimes as dates. The API accepts only the calendar date.
+fn expiry_date<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Date>, D::Error> {
+    Option::<String>::deserialize(de)?
+        .map(|value| Date::strptime("%F", value).map_err(serde::de::Error::custom))
+        .transpose()
 }
 
 #[derive(Serialize, ToSchema)]

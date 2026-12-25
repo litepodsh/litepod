@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use futures_util::StreamExt;
 use podman_api::{
     Podman,
@@ -22,10 +22,6 @@ use crate::{
     git::repositories::db::get_conn,
     state::state::SharedState,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 async fn log_stage(
     state: &SharedState,
@@ -69,15 +65,10 @@ async fn registry_credentials(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let username: Option<String> = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let encrypted: Option<String> = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let username: Option<String> = row.try_get(0)?;
+    let encrypted: Option<String> = row.try_get(1)?;
     let Some(username) = username else {
         return Ok(None);
     };
@@ -130,7 +121,7 @@ pub async fn enqueue(
         .bind(application_id)
         .execute(&conn)
         .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
     })
     .await?;
     queue::enqueue(
@@ -276,7 +267,7 @@ pub async fn run(state: &SharedState, application_id: &str, run_id: &str) -> Res
     .bind(application_id)
     .execute(&conn)
     .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))
+    .map_err(AppError::from)
     .map_err(|e| e.to_string())?;
     let _ = history::set_status(state, run_id, "deploying").await;
 

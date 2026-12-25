@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -15,7 +16,7 @@
 		ResourceNetworkLinkDto,
 	} from '#lib/clients/project-client.js';
 	import { networkMember } from '#lib/clients/podman-console-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { pollWhileVisible } from '#lib/utils/poll.js';
 
@@ -106,9 +107,7 @@
 			probes = await onProbe();
 			if (probes.length === 0) toast.info(t('projects.application_map.nothing_to_probe'));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('projects.application_map.probe_failed'),
-			);
+			toastError(caught, t('projects.application_map.probe_failed'));
 		} finally {
 			probing = false;
 		}
@@ -122,8 +121,7 @@
 			toast.success(t('projects.application_map.detached_toast', { container, network }));
 			await refresh();
 		} catch (caught) {
-			const message =
-				caught instanceof Error ? caught.message : t('projects.application_map.could_not_detach');
+			const message = getErrorMessage(caught, t('projects.application_map.could_not_detach'));
 			toast.error(
 				/403|forbidden|admin/i.test(message)
 					? t('projects.application_map.detach_admin_required')

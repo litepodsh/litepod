@@ -36,7 +36,7 @@
 	import { hasDeprecatedComposeVersion } from '#lib/utils/compose-version.js';
 	import { findReservedServices } from '#lib/utils/compose-reserved-services.js';
 	import { deployLabel } from '#lib/utils/deploy-label.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import type {
@@ -373,7 +373,7 @@
 			formatPreview = formatted;
 			formatDialogOpen = true;
 		} catch (error) {
-			toast.error(error instanceof Error ? error : t('projects.application_compose.format_failed'));
+			toastError(error, t('projects.application_compose.format_failed'));
 		}
 	}
 

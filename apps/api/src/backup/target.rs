@@ -12,7 +12,6 @@
 //! every run row. Falling back to the global config when a policy names no
 //! target is self-hosted only: on cloud that config is the operator's bucket.
 
-use chrono::Utc;
 use sqlx::Row;
 use zeroize::Zeroize;
 
@@ -96,17 +95,16 @@ fn validate(req: &CreateS3TargetRequest, require_secret: bool) -> Result<(), App
 }
 
 fn read_target_row(row: &sqlx::sqlite::SqliteRow) -> Result<S3Target, AppError> {
-    let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
-    let id: String = row.try_get(0).map_err(err)?;
-    let name: String = row.try_get(1).map_err(err)?;
-    let endpoint_url: String = row.try_get(2).map_err(err)?;
-    let bucket: String = row.try_get(3).map_err(err)?;
-    let region: String = row.try_get(4).map_err(err)?;
-    let access_key_id: String = row.try_get(5).map_err(err)?;
-    let wrapped_dek: Vec<u8> = row.try_get(6).map_err(err)?;
-    let dek_nonce: Vec<u8> = row.try_get(7).map_err(err)?;
-    let ciphertext: Vec<u8> = row.try_get(8).map_err(err)?;
-    let nonce: Vec<u8> = row.try_get(9).map_err(err)?;
+    let id: String = row.try_get(0)?;
+    let name: String = row.try_get(1)?;
+    let endpoint_url: String = row.try_get(2)?;
+    let bucket: String = row.try_get(3)?;
+    let region: String = row.try_get(4)?;
+    let access_key_id: String = row.try_get(5)?;
+    let wrapped_dek: Vec<u8> = row.try_get(6)?;
+    let dek_nonce: Vec<u8> = row.try_get(7)?;
+    let ciphertext: Vec<u8> = row.try_get(8)?;
+    let nonce: Vec<u8> = row.try_get(9)?;
     let sealed = Encrypted {
         wrapped_dek,
         dek_nonce,
@@ -132,11 +130,10 @@ fn read_target_row(row: &sqlx::sqlite::SqliteRow) -> Result<S3Target, AppError> 
 /// DTO from a row that includes `created_at`, `updated_at` at columns 10-11 and
 /// `is_default` at column 12.
 fn read_dto(row: &sqlx::sqlite::SqliteRow) -> Result<S3TargetDto, AppError> {
-    let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
     let target = read_target_row(row)?;
-    let created_at: i64 = row.try_get(10).map_err(err)?;
-    let updated_at: i64 = row.try_get(11).map_err(err)?;
-    let is_default: i64 = row.try_get(12).map_err(err)?;
+    let created_at: i64 = row.try_get(10)?;
+    let updated_at: i64 = row.try_get(11)?;
+    let is_default: i64 = row.try_get(12)?;
     Ok(S3TargetDto {
         id: target.id,
         name: target.name,
@@ -166,8 +163,7 @@ pub async fn list(
     )))
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(|row| read_dto(row)).collect()
 }
 
@@ -184,16 +180,11 @@ pub async fn list_meta(
     )
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter()
         .map(|row| {
-            let id: String = row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-            let name: String = row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            let id: String = row.try_get(0)?;
+            let name: String = row.try_get(1)?;
             Ok((id, name))
         })
         .collect()
@@ -214,8 +205,7 @@ pub async fn get(
     .bind(id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     match row {
         Some(row) => Ok(Some(read_target_row(&row)?)),
         None => Ok(None),
@@ -293,8 +283,7 @@ pub async fn resolve_recorded(
     .bind(id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let Some(row) = row else {
         return Err(AppError::ValidationError(
             "The S3 target this backup was uploaded to no longer exists".into(),
@@ -339,7 +328,7 @@ pub async fn create(
     created_by: Option<&str>,
 ) -> Result<S3TargetDto, AppError> {
     validate(req, true)?;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let id = uuid::Uuid::now_v7().to_string();
     let mut secret_bytes = req.secret_access_key.as_bytes().to_vec();
     let sealed =
@@ -425,22 +414,20 @@ pub async fn update(
                 .bind(id)
                 .bind(organization_id)
                 .fetch_optional(&conn)
-                .await
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                .await?;
                 let Some(row) = row else {
                     return Err(AppError::ResourceNotFound);
                 };
-                let err = |e: sqlx::Error| AppError::DatabaseError(e.to_string());
                 (
-                    row.try_get(0).map_err(err)?,
-                    row.try_get(1).map_err(err)?,
-                    row.try_get(2).map_err(err)?,
-                    row.try_get(3).map_err(err)?,
+                    row.try_get(0)?,
+                    row.try_get(1)?,
+                    row.try_get(2)?,
+                    row.try_get(3)?,
                 )
             }
         };
 
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let result = sqlx::query(
         "UPDATE backup_s3_targets SET name = ?1, endpoint_url = ?2, bucket = ?3, region = ?4, \
          access_key_id = ?5, wrapped_dek = ?6, dek_nonce = ?7, ciphertext = ?8, nonce = ?9, updated_at = ?10 \
@@ -492,8 +479,7 @@ pub async fn delete(state: &SharedState, organization_id: &str, id: &str) -> Res
     .bind(id)
     .bind(organization_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::ResourceNotFound);
     }

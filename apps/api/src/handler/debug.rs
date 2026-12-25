@@ -77,26 +77,15 @@ async fn billing_status_handler(
     let conn = crate::git::repositories::db::get_conn(&state).await;
     let rows = sqlx::query("SELECT polar_event_id, event_type, occurred_at, outcome, last_error FROM billing_events ORDER BY received_at DESC LIMIT 25")
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut events = Vec::new();
     for row in &rows {
         events.push(BillingDebugEvent {
-            event_id: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            event_type: row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            occurred_at: row
-                .try_get(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            outcome: row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            last_error: row
-                .try_get(4)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            event_id: row.try_get(0)?,
+            event_type: row.try_get(1)?,
+            occurred_at: row.try_get(2)?,
+            outcome: row.try_get(3)?,
+            last_error: row.try_get(4)?,
         });
     }
     let deliveries = repository::recent_webhook_deliveries(&state, 25).await?;

@@ -15,7 +15,7 @@
 		deploymentActionLabel,
 		isActiveDeployment,
 	} from '#lib/utils/deployment-run-presentation.js';
-	import { formatDuration } from '#lib/utils/format-duration.js';
+	import { formatDurationMs } from '#lib/utils/duration.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
@@ -202,7 +202,7 @@
 									<span
 										>{t('projects.application_deployment.queue_time')}
 										<b class="font-medium text-foreground"
-											>{#if wait != null}{formatDuration(wait) ?? '0s'}{:else}<LiveTimer
+											>{#if wait != null}{formatDurationMs(wait)}{:else}<LiveTimer
 													startedAt={queuedAt} />{/if}</b
 										></span>
 								{/if}
@@ -210,9 +210,9 @@
 									<span
 										>{t('projects.application_deployment.execution_time')}
 										<b class="font-medium text-foreground">
-											{#if row.finished_at != null}{formatDuration(
+											{#if row.finished_at != null}{formatDurationMs(
 													Math.max(0, row.finished_at - (start ?? queuedAt)),
-												) ?? '0s'}
+												)}
 											{:else if isActiveDeployment(status)}<LiveTimer
 													startedAt={start ?? queuedAt} />
 											{:else}—{/if}

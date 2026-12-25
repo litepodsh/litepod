@@ -36,13 +36,12 @@ pub fn spawn(state: SharedState) {
 
 async fn tick(state: &SharedState) -> Result<(), crate::dtos::response::AppError> {
     use sqlx::Row;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT id, organization_id, cron_expression FROM scheduled_tasks WHERE enabled = 1 AND next_run_at <= ?1")
         .bind(now)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut due = Vec::new();
     for row in &rows {
         due.push((
@@ -59,8 +58,7 @@ async fn tick(state: &SharedState) -> Result<(), crate::dtos::response::AppError
             .bind(organization_id.clone())
             .bind(now)
             .execute(&conn)
-            .await
-            .map_err(|e| crate::dtos::response::AppError::DatabaseError(e.to_string()))?
+            .await?
             .rows_affected();
         if changed > 0 {
             let execution =

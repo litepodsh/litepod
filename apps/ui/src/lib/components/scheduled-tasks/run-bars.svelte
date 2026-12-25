@@ -1,13 +1,16 @@
 <script lang="ts">
+	import { formatDurationMs } from '#lib/utils/duration.js';
 	import type { ScheduledTaskExecution } from '#lib/clients/scheduled-tasks-client.js';
+	import ChartDither from '#lib/components/custom/chart-dither.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { formatDuration, runDurationMs, runOutcome } from './task-utils.js';
+	import { runDurationMs, runOutcome } from './task-utils.js';
 
 	// One column of cells per run, oldest on the left. Height says how long it
 	// took (log buckets); a failed run fills its whole column in red.
 	let { executions, limit = 20 }: { executions: ScheduledTaskExecution[]; limit?: number } =
 		$props();
 
+	const pattern = $props.id();
 	const S = 3.2;
 	const G = 1.3;
 	const P = S + G;
@@ -33,8 +36,10 @@
 	viewBox="0 0 {limit * STEP} {H}"
 	role="img"
 	aria-label={t('organizations.task_ui.col_runs')}>
+	<defs><ChartDither id={pattern} /></defs>
 	{#each runs as execution, index (execution.id)}
 		{@const outcome = runOutcome(execution)}
+		{@const count = cells(execution)}
 		{@const x = index * STEP}
 		<g class="run {outcome}" data-testid="run-bar">
 			<title
@@ -43,17 +48,25 @@
 					: outcome === 'live'
 						? t('organizations.tasks.running')
 						: t('organizations.task_ui.succeeded')}
-				· {formatDuration(runDurationMs(execution))}</title>
-			{#each { length: cells(execution) }, k (k)}
-				<rect {x} y={H - S - k * P} width={S} height={S} rx="0.6" />
+				· {formatDurationMs(runDurationMs(execution))}</title>
+			{#each { length: count }, k (k)}
+				<rect
+					{x}
+					y={H - S - k * P}
+					width={S}
+					height={S}
+					rx="0.6"
+					fill={k < count - 1 ? `url(#${pattern})` : 'currentColor'} />
 			{/each}
 		</g>
 	{/each}
 </svg>
 
 <style>
+	.run-bars {
+		color: var(--success);
+	}
 	.run rect {
-		fill: var(--success);
 		opacity: 0.85;
 	}
 	.run.err rect {

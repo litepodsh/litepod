@@ -46,13 +46,40 @@ pub fn get(key: &str) -> Result<Option<&'static str>, &'static str> {
 
 pub fn update(entries: &[(&str, Option<&str>)]) -> Result<(), &'static str> {
     let mut doc = read()?;
-    let file = path()?;
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     for &(key, entry) in entries {
         if let Some(v) = entry {
             doc[key] = value(v);
         }
     }
+    save(doc)
+}
+
+pub fn last_org(host: &str) -> Result<Option<String>, &'static str> {
+    Ok(read()?
+        .get("organizations")
+        .and_then(|orgs| orgs.get(host))
+        .and_then(|id| id.as_str())
+        .map(str::to_owned))
+}
+
+pub fn remember_org(host: &str, id: &str) -> Result<(), &'static str> {
+    let mut doc = read()?;
+    if !doc.contains_key("organizations") {
+        doc["organizations"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    let orgs = doc["organizations"]
+        .as_table_like_mut()
+        .ok_or(t("write_config"))?;
+    if orgs.get(host).and_then(|v| v.as_str()) == Some(id) {
+        return Ok(());
+    }
+    orgs.insert(host, value(id));
+    save(doc)
+}
+
+fn save(doc: DocumentMut) -> Result<(), &'static str> {
+    let file = path()?;
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     let err = t("write_config");
     fs::create_dir_all(file.parent().unwrap()).map_err(|_| err)?;
     let mut out = fs::File::create_new(&tmp).map_err(|_| err)?;

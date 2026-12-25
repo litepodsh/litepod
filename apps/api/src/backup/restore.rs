@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -25,27 +24,13 @@ const COLUMNS: &str =
 fn row_to_record(row: &sqlx::sqlite::SqliteRow) -> Result<RestoreRecordDto, AppError> {
     use sqlx::Row;
     Ok(RestoreRecordDto {
-        id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        backup_history_id: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        started_at: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        finished_at: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        status: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        error_message: row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        created_by: row
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        id: row.try_get(0)?,
+        backup_history_id: row.try_get(1)?,
+        started_at: row.try_get(2)?,
+        finished_at: row.try_get(3)?,
+        status: row.try_get(4)?,
+        error_message: row.try_get(5)?,
+        created_by: row.try_get(6)?,
     })
 }
 
@@ -55,8 +40,7 @@ pub async fn list(state: &SharedState) -> Result<Vec<RestoreRecordDto>, AppError
         "SELECT {COLUMNS} FROM restore_history ORDER BY started_at DESC"
     )))
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(row_to_record).collect()
 }
 
@@ -67,8 +51,7 @@ async fn get(state: &SharedState, id: &str) -> Result<Option<RestoreRecordDto>, 
     )))
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     else {
         return Ok(None);
     };
@@ -91,8 +74,7 @@ async fn insert_running(
     .bind(started_at)
     .bind(created_by)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -107,12 +89,11 @@ async fn finish(
         "UPDATE restore_history SET status = ?1, finished_at = ?2, error_message = ?3 WHERE id = ?4",
     )
     .bind(status)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(error_message)
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -123,10 +104,9 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
         "UPDATE restore_history SET status = 'failed', error_message = ?1, finished_at = ?2 WHERE status = 'running'",
     )
     .bind(MESSAGE)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -167,7 +147,7 @@ pub async fn start(
     tracing::warn!(backup_id, s3_key = %s3_key, "starting restore — this backup's S3 key will not be visible in history once the restore completes");
 
     let id = Uuid::now_v7().to_string();
-    let started_at = Utc::now().timestamp_millis();
+    let started_at = crate::utils::now_ms();
     insert_running(state, &id, backup_id, started_at, created_by.as_deref()).await?;
     let record = get(state, &id).await?.ok_or(AppError::ResourceNotFound)?;
 
@@ -477,10 +457,7 @@ async fn apply_db_dump(pool: &sqlx::SqlitePool, db_sql_path: &Path) -> Result<()
             AppError::InternalError(format!("Could not read db.sql for restore: {error}"))
         })?;
     let pool = pool.clone();
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let mut conn = pool.acquire().await?;
     // Foreign keys are switched off on this connection below; never hand it
     // back to the pool in that state.
     conn.close_on_drop();
@@ -490,25 +467,18 @@ async fn apply_db_dump(pool: &sqlx::SqlitePool, db_sql_path: &Path) -> Result<()
     // order inserts children (`environments`) before parents (`projects`).
     sqlx::query("PRAGMA foreign_keys = OFF")
         .execute(&mut *conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
 
     // `BEGIN EXCLUSIVE` rather than sqlx's `Transaction` (which only issues a
     // plain `BEGIN`): nothing else may read or write while the whole database
     // is dropped and replayed from the dump inside this one transaction.
-    sqlx::query("BEGIN EXCLUSIVE")
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    sqlx::query("BEGIN EXCLUSIVE").execute(&mut *conn).await?;
 
     let outcome = replay_dump(&mut conn, &sql).await;
 
     match outcome {
         Ok(()) => {
-            sqlx::query("COMMIT")
-                .execute(&mut *conn)
-                .await
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            sqlx::query("COMMIT").execute(&mut *conn).await?;
         }
         Err(error) => {
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
@@ -542,30 +512,23 @@ async fn replay_dump(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<(),
         "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'trigger' THEN 1 WHEN 'view' THEN 2 WHEN 'table' THEN 3 ELSE 4 END",
     )
     .fetch_all(&mut *conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
 
     let mut objects = Vec::new();
     for row in &object_rows {
-        let kind: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let name: String = row
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let kind: String = row.try_get(0)?;
+        let name: String = row.try_get(1)?;
         let escaped = name.replace('"', "\"\"");
         objects.push(format!("DROP {kind} IF EXISTS \"{escaped}\";"));
     }
 
     sqlx::query("PRAGMA foreign_keys = OFF;")
         .execute(&mut *conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     for statement in &objects {
         sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
             .execute(&mut *conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
     }
     let replay_sql: String = sql
         .lines()
@@ -587,8 +550,7 @@ async fn replay_dump(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<(),
     for statement in split_sql_statements(&replay_sql) {
         sqlx::query(sqlx::AssertSqlSafe(statement))
             .execute(&mut *conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
     }
 
     // A backup taken by a newer litepod carries migrations this binary has
@@ -597,12 +559,9 @@ async fn replay_dump(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<(),
     let known = crate::migrations::runner::names();
     let restored = sqlx::query("SELECT name FROM _migrations ORDER BY name")
         .fetch_all(&mut *conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     for row in &restored {
-        let name: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let name: String = row.try_get(0)?;
         if !known.contains(&name) {
             return Err(AppError::ValidationError(format!(
                 "This backup comes from a newer litepod version (unknown migration {name}). Update litepod, then restore it."
@@ -612,12 +571,9 @@ async fn replay_dump(conn: &mut sqlx::SqliteConnection, sql: &str) -> Result<(),
 
     let violation = sqlx::query("PRAGMA foreign_key_check")
         .fetch_optional(&mut *conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     if let Some(row) = violation {
-        let table: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let table: String = row.try_get(0)?;
         return Err(AppError::ValidationError(format!(
             "Backup is inconsistent: table {table} has rows pointing at missing parents"
         )));

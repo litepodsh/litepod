@@ -1,3 +1,4 @@
+use crate::utils::parse_sqlite_timestamp;
 use axum::{
     extract::{MatchedPath, Request, State},
     http::{HeaderValue, Method, StatusCode, header},
@@ -5,7 +6,6 @@ use axum::{
     response::Response,
 };
 use axum_extra::extract::cookie::CookieJar;
-use chrono::Utc;
 
 use crate::git::repositories::{personal_access_token, session, user};
 use crate::state::state::SharedState;
@@ -84,10 +84,9 @@ pub async fn auth_middleware(
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
 
-        let now = Utc::now().naive_utc();
-        let expires =
-            chrono::NaiveDateTime::parse_from_str(&identity.expires_at, "%Y-%m-%d %H:%M:%S")
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let now = jiff::Timestamp::now();
+        let expires = parse_sqlite_timestamp(&identity.expires_at)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if now > expires {
             let _ = session::revoke_session(&state, &token).await;
             return Err(StatusCode::UNAUTHORIZED);
@@ -160,9 +159,9 @@ pub async fn auth_middleware(
                 .ok_or(StatusCode::UNAUTHORIZED)?;
 
         if let Some(expires_at) = &token_row.expires_at {
-            let now = Utc::now().naive_utc();
-            let expires = chrono::NaiveDateTime::parse_from_str(expires_at, "%Y-%m-%d %H:%M:%S")
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            let now = jiff::Timestamp::now();
+            let expires =
+                parse_sqlite_timestamp(expires_at).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
             if now >= expires {
                 let _ = personal_access_token::revoke(&state, &token_row.id).await;
                 return Err(StatusCode::UNAUTHORIZED);

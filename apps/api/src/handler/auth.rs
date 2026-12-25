@@ -100,10 +100,7 @@ pub(crate) async fn audit_auth_event(
 pub async fn setup_check_handler(
     State(state): State<SharedState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let setup_required = user::count_sysadmins(&state)
-        .await
-        .map_err(AppError::DatabaseError)?
-        == 0;
+    let setup_required = user::count_sysadmins(&state).await? == 0;
     // No user count: it is public, and would tell anyone the size of the instance.
     Ok(ok(SetupCheckResponse { setup_required }))
 }
@@ -117,10 +114,7 @@ pub async fn setup_check_handler(
 pub async fn registration_status_handler(
     State(state): State<SharedState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let setup_required = user::count_sysadmins(&state)
-        .await
-        .map_err(AppError::DatabaseError)?
-        == 0;
+    let setup_required = user::count_sysadmins(&state).await? == 0;
     Ok(ok(RegistrationStatusResponse {
         setup_required,
         public_registration_open: state.is_cloud || setup_required,

@@ -57,9 +57,11 @@ describe('Railpack clean build', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
 	it('saves the preference and leaves it intact on subsequent deploys', async () => {
-		const fetchMock = vi.fn().mockImplementation(async () =>
-			new Response(JSON.stringify({ data: { clean_build: true }, error: null })),
-		);
+		const fetchMock = vi
+			.fn()
+			.mockImplementation(
+				async () => new Response(JSON.stringify({ data: { clean_build: true }, error: null })),
+			);
 		vi.stubGlobal('fetch', fetchMock);
 		await setCleanBuild('org', 'project', 'env', 'app', true);
 		await deployApplication('org', 'project', 'env', 'app');

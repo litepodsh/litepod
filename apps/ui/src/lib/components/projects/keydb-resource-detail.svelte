@@ -22,7 +22,7 @@
 		type PortMapping,
 		type ValidationResponse,
 	} from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { deployLabel } from '#lib/utils/deploy-label.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -99,9 +99,7 @@
 			memory = detail.runtime_memory_mib ?? '';
 			password = detail.password ?? '';
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_keydb.load_failed'),
-			);
+			toastError(error, t('projects.resource_keydb.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -123,9 +121,7 @@
 			});
 			toast.success(t('projects.resource_keydb.password_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_keydb.password_failed'),
-			);
+			toastError(error, t('projects.resource_keydb.password_failed'));
 		} finally {
 			busy = false;
 		}
@@ -149,9 +145,7 @@
 				redeployOpen = true;
 			} else toast.success(t('projects.resource_common.public_access_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_common.public_access_failed'),
-			);
+			toastError(error, t('projects.resource_common.public_access_failed'));
 		} finally {
 			busy = false;
 		}
@@ -174,9 +168,7 @@
 			});
 			toast.success(t('projects.resource_keydb.config_saved'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_keydb.config_failed'),
-			);
+			toastError(error, t('projects.resource_keydb.config_failed'));
 		} finally {
 			busy = false;
 		}
@@ -199,9 +191,7 @@
 			showPublicUrl = false;
 			toast.success(t('projects.resource_keydb.rotate_done'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.resource_keydb.rotate_failed'),
-			);
+			toastError(error, t('projects.resource_keydb.rotate_failed'));
 		} finally {
 			busy = false;
 		}

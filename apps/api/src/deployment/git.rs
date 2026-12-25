@@ -6,7 +6,7 @@ use std::{
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use futures_util::StreamExt;
 use podman_api::Podman;
 
@@ -21,10 +21,6 @@ pub mod build_server;
 pub mod compose;
 mod containerfile;
 pub mod railpack;
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 fn image_tag(application_id: &str) -> String {
     format!("litepod-app-{application_id}:latest")
@@ -175,8 +171,7 @@ fn update_submodules(
         fetch.remote_callbacks(callbacks);
         let mut update_opts = git2::SubmoduleUpdateOptions::new();
         update_opts.fetch(fetch);
-        submodule
-            .update(true, Some(&mut update_opts))
+        git_providers::retry_connect(|| submodule.update(true, Some(&mut update_opts)))
             .map_err(|e| format!("Submodule '{name}': {e}"))?;
         // Recurse: the submodule's own working tree may declare its own
         // submodules, only discoverable once `update` has checked it out. The
@@ -296,13 +291,23 @@ fn clone_repo(
     let mut last_phase = "";
     let mut last_percent = -1;
 
-    // Retry on macOS APFS race condition where git2 tries to create lock files
-    // before the pack directory exists internally.
-    let mut last_err = None;
-    for attempt in 0..3 {
-        if attempt > 0 {
+    // Retry when the host does not accept the connection, and on macOS APFS race condition
+    // where git2 tries to create lock files before the pack directory exists internally.
+    let mut last_err: Option<git2::Error> = None;
+    for attempt in 1..=git_providers::CONNECT_ATTEMPTS {
+        if let Some(error) = &last_err {
             let _ = std::fs::remove_dir_all(destination);
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            if git_providers::is_connect_failure(error) {
+                if let Some(tx) = &progress_tx {
+                    let _ = tx.send(format!(
+                        "Could not connect to {parent_host}, trying again ({attempt}/{})",
+                        git_providers::CONNECT_ATTEMPTS
+                    ));
+                }
+                std::thread::sleep(git_providers::CONNECT_RETRY_DELAY);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
         }
 
         let username = username.clone();
@@ -416,7 +421,10 @@ fn clone_repo(
                         let mut pin_fetch = git2::FetchOptions::new();
                         pin_fetch.depth(1);
                         pin_fetch.remote_callbacks(pin_callbacks);
-                        remote.fetch(&[sha], Some(&mut pin_fetch), None).map_err(|e| {
+                        git_providers::retry_connect(|| {
+                            remote.fetch(&[sha], Some(&mut pin_fetch), None)
+                        })
+                        .map_err(|e| {
                             format!(
                                 "Could not fetch commit {sha}: {e} — the remote may no longer have this commit, or may not allow fetching by exact commit SHA"
                             )
@@ -448,7 +456,9 @@ fn clone_repo(
             }
             Err(e) => {
                 let msg = e.to_string();
-                if msg.contains(".lock") && msg.contains("No such file or directory") {
+                if git_providers::is_connect_failure(&e)
+                    || (msg.contains(".lock") && msg.contains("No such file or directory"))
+                {
                     last_err = Some(e);
                     continue;
                 }
@@ -521,7 +531,7 @@ pub async fn enqueue(
             .bind(application_id)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
     super::queue::enqueue(
@@ -614,7 +624,7 @@ pub async fn enqueue_rollback(
             .bind(application_id)
             .execute(&conn)
             .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+            .map_err(AppError::from)
     })
     .await?;
     super::queue::enqueue(
@@ -1459,7 +1469,53 @@ async fn pipeline(state: &SharedState, application_id: &str, run_id: &str) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::{pull_lfs_if_needed, railpack_container_context, vet_submodule_url};
+    use super::{clone_repo, pull_lfs_if_needed, railpack_container_context, vet_submodule_url};
+
+    /// Clones from a local port and returns the error and the progress lines.
+    fn failed_clone(port: u16) -> (String, Vec<String>) {
+        let destination = std::env::temp_dir().join(format!("litepod-clone-{port}"));
+        let url = format!("http://127.0.0.1:{port}/acme/app.git");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let error = clone_repo(&url, "main", None, None, &destination, Some(tx), true).unwrap_err();
+        let _ = std::fs::remove_dir_all(destination);
+        (error, rx.try_iter().collect())
+    }
+
+    #[test]
+    fn clone_tries_again_when_the_host_does_not_accept_the_connection() {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let (error, progress) = failed_clone(port);
+        assert!(
+            error.starts_with("failed to connect to 127.0.0.1"),
+            "{error}"
+        );
+        assert_eq!(
+            progress,
+            [
+                "Could not connect to 127.0.0.1, trying again (2/3)",
+                "Could not connect to 127.0.0.1, trying again (3/3)",
+            ]
+        );
+    }
+
+    #[test]
+    fn clone_does_not_repeat_an_answer_from_the_host() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                );
+            }
+        });
+        assert_eq!(failed_clone(port).1, Vec::<String>::new());
+    }
 
     #[test]
     fn submodule_credentials_cross_a_host_boundary_only_when_hosts_match() {

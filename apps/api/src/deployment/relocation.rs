@@ -8,6 +8,7 @@
 //! move. Copying volumes stops the source first, so no write lands after the
 //! copy; a failed move starts it again.
 
+use crate::utils::now_ms;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::Duration;
@@ -52,14 +53,6 @@ pub struct ApplicationMoveDto {
     pub finished_at: Option<i64>,
 }
 
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
 /// The application's latest move, finished or not.
 pub async fn latest(
     state: &SharedState,
@@ -72,21 +65,20 @@ pub async fn latest(
     )
     .bind(application_id)
     .fetch_optional(&state.db)
-    .await
-    .map_err(db)?;
+    .await?;
     row.map(|row| {
         Ok(ApplicationMoveDto {
-            id: row.try_get(0).map_err(db)?,
-            source_server_id: row.try_get(1).map_err(db)?,
-            source_server_name: row.try_get(2).map_err(db)?,
-            target_server_id: row.try_get(3).map_err(db)?,
-            target_server_name: row.try_get(4).map_err(db)?,
-            copy_volumes: row.try_get::<i64, _>(5).map_err(db)? != 0,
-            status: row.try_get(6).map_err(db)?,
-            run_id: row.try_get(7).map_err(db)?,
-            error: row.try_get(8).map_err(db)?,
-            started_at: row.try_get(9).map_err(db)?,
-            finished_at: row.try_get(10).map_err(db)?,
+            id: row.try_get(0)?,
+            source_server_id: row.try_get(1)?,
+            source_server_name: row.try_get(2)?,
+            target_server_id: row.try_get(3)?,
+            target_server_name: row.try_get(4)?,
+            copy_volumes: row.try_get::<i64, _>(5)? != 0,
+            status: row.try_get(6)?,
+            run_id: row.try_get(7)?,
+            error: row.try_get(8)?,
+            started_at: row.try_get(9)?,
+            finished_at: row.try_get(10)?,
         })
     })
     .transpose()
@@ -104,8 +96,7 @@ pub async fn start(
         sqlx::query_as("SELECT server_id, server_group_id FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&state.db)
-            .await
-            .map_err(db)?;
+            .await?;
     let (source, _) = placement.ok_or(AppError::ApplicationNotFound)?;
     let Some(source) = source else {
         return Err(AppError::ValidationError(
@@ -126,8 +117,7 @@ pub async fn start(
     )
     .bind(application_id)
     .fetch_one(&state.db)
-    .await
-    .map_err(db)?;
+    .await?;
     if deploying {
         return Err(AppError::ResourceInUse(
             "Wait for the current deployment to finish before moving the application".into(),
@@ -157,7 +147,7 @@ pub async fn start(
         Some(error) if error.is_unique_violation() => {
             AppError::ResourceInUse("This application is already being moved".into())
         }
-        _ => db(error),
+        _ => AppError::from(error),
     })?;
 
     let move_ = Move {
@@ -185,8 +175,7 @@ pub async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
     )
     .bind(now_ms())
     .execute(&state.db)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }
 
@@ -458,14 +447,9 @@ async fn snapshot(state: &SharedState, application_id: &str) -> Result<Snapshot,
     )
     .bind(application_id)
     .fetch_optional(&state.db)
-    .await
-    .map_err(db)?;
+    .await?;
     let (status, container_name, last_error) = match row {
-        Some(row) => (
-            row.try_get(0).map_err(db)?,
-            row.try_get(1).map_err(db)?,
-            row.try_get(2).map_err(db)?,
-        ),
+        Some(row) => (row.try_get(0)?, row.try_get(1)?, row.try_get(2)?),
         None => ("not_deployed".to_owned(), String::new(), None),
     };
     let source = crate::deployment::source::get(state, application_id).await?;
@@ -542,8 +526,7 @@ async fn volume_names(
     )
     .bind(application_id)
     .fetch_all(&state.db)
-    .await
-    .map_err(db)?
+    .await?
     .into_iter()
     .collect();
     if !containers.is_empty() {
@@ -626,8 +609,7 @@ async fn set_server(
         .bind(now_ms())
         .bind(application_id)
         .execute(&state.db)
-        .await
-        .map_err(db)?;
+        .await?;
     Ok(())
 }
 

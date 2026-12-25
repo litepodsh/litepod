@@ -15,7 +15,7 @@ use crate::{
 
 /// Rig's concrete erasure boundary for heterogeneous completion models.
 #[allow(dead_code)] // consumed by the contextual rig turn entry point next.
-pub type CompletionModelBox = rig::agent::ModelHandle;
+pub type CompletionModelBox = rig_agent::agent::ModelHandle;
 
 /// The HTTP client every provider hands rig. Redirects are off: `build` vets the
 /// connection's own host, and a public host answering 302 to an internal address

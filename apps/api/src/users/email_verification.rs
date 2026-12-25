@@ -1,4 +1,5 @@
-use chrono::{Duration, Utc};
+use crate::utils::sqlite_timestamp;
+use jiff::Timestamp;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -73,14 +74,8 @@ fn digest(value: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
-fn now() -> chrono::DateTime<Utc> {
-    Utc::now()
-}
 fn deadline() -> String {
-    (now() + Duration::seconds(TTL_SECS as i64))
-        .naive_utc()
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string()
+    sqlite_timestamp(Timestamp::now() + std::time::Duration::from_secs(TTL_SECS))
 }
 
 pub fn generate_code() -> String {
@@ -234,7 +229,7 @@ pub async fn register(
             return Ok(PendingResult {
                 email: email.into(),
                 accepted_deliveries: u8::from(sent),
-                resend_available_at: now().timestamp() + COOLDOWN_SECS,
+                resend_available_at: crate::utils::now_secs() + COOLDOWN_SECS,
                 delivery_failed: !sent,
                 reactivating: false,
             });
@@ -249,7 +244,7 @@ pub async fn register(
                 code_digest: String::new(),
                 code_attempts: 0,
                 accepted_deliveries: 0,
-                resend_available_at: now().timestamp(),
+                resend_available_at: crate::utils::now_secs(),
                 kind: VerificationKind::Reactivation {
                     hashed_password: security::hash_password(password.to_string()),
                     name: name.to_string(),
@@ -274,8 +269,7 @@ pub async fn register(
         name,
         &deadline(),
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
     if let Err(error) = crate::users::legal::record(state, &user_id, acceptance).await {
         let _ = user::delete_pending_user(state, &user_id).await;
         return Err(error);
@@ -288,7 +282,7 @@ pub async fn register(
             code_digest: String::new(),
             code_attempts: 0,
             accepted_deliveries: 0,
-            resend_available_at: now().timestamp(),
+            resend_available_at: crate::utils::now_secs(),
             kind: VerificationKind::Registration,
         },
         false,
@@ -315,7 +309,7 @@ async fn begin_verification(
         .map_err(AppError::InternalError)?
         .ok_or_else(|| AppError::InternalError("verification state disappeared".into()))?;
     persisted.accepted_deliveries = u8::from(sent);
-    persisted.resend_available_at = now().timestamp() + COOLDOWN_SECS;
+    persisted.resend_available_at = crate::utils::now_secs() + COOLDOWN_SECS;
     state
         .ephemeral
         .set_json(&user_key(&initial.user_id), &persisted, TTL_SECS)
@@ -354,7 +348,8 @@ pub async fn resend(state: &SharedState, email: &str) -> Result<(), AppError> {
         else {
             return Ok(());
         };
-        if old.accepted_deliveries >= MAX_DELIVERIES || old.resend_available_at > now().timestamp()
+        if old.accepted_deliveries >= MAX_DELIVERIES
+            || old.resend_available_at > crate::utils::now_secs()
         {
             return Ok(());
         }
@@ -368,7 +363,7 @@ pub async fn resend(state: &SharedState, email: &str) -> Result<(), AppError> {
             code_digest: code_digest.clone(),
             code_attempts: 0,
             accepted_deliveries: old.accepted_deliveries + 1,
-            resend_available_at: now().timestamp() + COOLDOWN_SECS,
+            resend_available_at: crate::utils::now_secs() + COOLDOWN_SECS,
             kind: old.kind,
         };
         let _ = state.ephemeral.delete(&code_key(&old.code_digest)).await;
@@ -383,9 +378,7 @@ pub async fn resend(state: &SharedState, email: &str) -> Result<(), AppError> {
             .await
             .map_err(AppError::InternalError)?;
         if row.status_id == 3 {
-            user::update_email_verification_expiry(state, &row.id, &deadline())
-                .await
-                .map_err(AppError::DatabaseError)?;
+            user::update_email_verification_expiry(state, &row.id, &deadline()).await?;
         }
         Ok(())
     }
@@ -465,13 +458,12 @@ pub async fn confirm(
             "Invalid or expired verification code.".into(),
         ));
     };
-    let now_string = now().naive_utc().format("%Y-%m-%d %H:%M:%S").to_string();
+    let now_string = sqlite_timestamp(Timestamp::now());
     let reactivated = crate::git::repositories::db::retry_on_stale_snapshot(|| async {
         let conn = crate::git::repositories::db::get_conn(state).await;
         let mut tx = conn
             .begin()
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         let reactivated = match &verification.kind {
             VerificationKind::Registration => {
                 let Some(expires) = row.email_verification_expires_at.as_deref() else {
@@ -488,8 +480,7 @@ pub async fn confirm(
                     .bind(user_id.clone())
                     .bind(now_string.clone())
                     .execute(&mut *tx)
-                    .await
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+                    .await?
                     .rows_affected();
                 if updated == 0 {
                     return Err(AppError::ValidationError("Invalid or expired verification code.".into()));
@@ -506,16 +497,13 @@ pub async fn confirm(
                     &row.name,
                     &user_id,
                 )
-                .await
-                .map_err(AppError::DatabaseError)?;
+                .await?;
                 organization_member::add_member_on(&mut *tx, &organization_id, &user_id, 1)
-                    .await
-                    .map_err(AppError::DatabaseError)?;
+                    .await?;
                 sqlx::query("INSERT INTO user_global_roles (user_id, role_id) SELECT ?1, 0 WHERE NOT EXISTS (SELECT 1 FROM user_global_roles WHERE role_id = 0)")
                     .bind(user_id.clone())
                     .execute(&mut *tx)
-                    .await
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+                    .await?;
                 false
             }
             VerificationKind::Reactivation {
@@ -532,8 +520,7 @@ pub async fn confirm(
                     .bind(hashed_password.clone())
                     .bind(user_id.clone())
                     .execute(&mut *tx)
-                    .await
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+                    .await?
                     .rows_affected();
                 if updated == 0 {
                     return Err(AppError::ValidationError("Invalid or expired verification code.".into()));
@@ -542,8 +529,7 @@ pub async fn confirm(
             }
         };
         tx.commit()
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         Ok(reactivated)
     })
     .await?;
@@ -568,16 +554,11 @@ pub async fn confirm(
 }
 
 pub async fn cleanup(state: &SharedState) -> Result<usize, AppError> {
-    let now_string = now().naive_utc().format("%Y-%m-%d %H:%M:%S").to_string();
-    let ids = user::list_expired_pending_user_ids(state, &now_string)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let now_string = sqlite_timestamp(Timestamp::now());
+    let ids = user::list_expired_pending_user_ids(state, &now_string).await?;
     let mut count = 0;
     for id in ids {
-        if user::delete_pending_user(state, &id)
-            .await
-            .map_err(AppError::DatabaseError)?
-        {
+        if user::delete_pending_user(state, &id).await? {
             count += 1;
             let _ = state.ephemeral.delete(&user_key(&id)).await;
         }

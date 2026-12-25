@@ -122,9 +122,8 @@ fn discord_body(payload: &EventPayload, decoration: bool) -> Value {
         "title": heading(payload, decoration),
         "color": payload.outcome.color(),
         // Discord wants RFC3339; the payload stores epoch millis.
-        "timestamp": chrono::DateTime::from_timestamp_millis(payload.timestamp)
-            .unwrap_or_else(chrono::Utc::now)
-            .to_rfc3339(),
+        "timestamp": jiff::Timestamp::from_millisecond(payload.timestamp)
+            .unwrap_or_else(|_| jiff::Timestamp::now()),
         "footer": { "text": "litepod" },
         // 25 fields is Discord's hard cap.
         "fields": payload.fields.iter().take(25).map(|field| json!({

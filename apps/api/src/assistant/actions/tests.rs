@@ -196,6 +196,97 @@ async fn maintenance_is_stored_and_changes_nothing_until_confirmed() {
 }
 
 #[tokio::test]
+async fn previews_change_only_what_was_sent_and_never_store_a_secret_in_the_clear() {
+    use crate::deployment::previews::PreviewChange;
+    let (state, path) = test_state().await;
+    let target = target(&state, "organization-a").await;
+    let chat = conversation(&state, "organization-a").await;
+    let actor = auth_user("editor");
+    let turn_on = PreviewChange {
+        enabled: Some(true),
+        auth_username: Some("team".into()),
+        auth_password: Some("a-long-password".into()),
+        runtime_variables: Some("API_KEY=staging-secret\nMODE=preview".into()),
+        ..Default::default()
+    };
+    let propose =
+        |change: PreviewChange| propose_previews(&state, &chat, &actor, &target, change, None);
+
+    // Nothing sent, no provider to receive pull requests from, no credentials.
+    assert!(propose(PreviewChange::default()).await.is_err());
+    let no_provider = propose(turn_on.clone()).await.unwrap_err().to_string();
+    assert!(
+        no_provider.contains("GitHub, Gitea or Forgejo"),
+        "{no_provider}"
+    );
+    sqlx::query("INSERT INTO git_providers (id, organization_id, name, provider_type, host_url, username, password_encrypted, created_at, updated_at) VALUES ('provider-1', 'organization-a', 'GitHub', 'github', 'https://github.com', 'octo', 'encrypted', 1, 1)")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE applications SET git_provider_id = 'provider-1' WHERE id = ?1")
+        .bind(&target.application_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let no_password = propose(PreviewChange {
+        auth_password: None,
+        ..turn_on.clone()
+    })
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(no_password.contains("password"), "{no_password}");
+
+    let action = propose(turn_on).await.unwrap();
+    assert!(action.route.ends_with("?tab=general"), "{}", action.route);
+    let stored: String = sqlx::query_scalar(
+        "SELECT title || summary || arguments FROM assistant_actions WHERE id = ?1",
+    )
+    .bind(&action.id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(!stored.contains("a-long-password"), "{stored}");
+    assert!(!stored.contains("staging-secret"), "{stored}");
+    let get = || deployment::previews::get(&state, &target.application_id);
+    assert!(!get().await.unwrap().enabled, "proposing changes nothing");
+    confirm(&state, "organization-a", &actor, &action.id)
+        .await
+        .unwrap();
+    let on = get().await.unwrap();
+    assert!(on.enabled && on.has_password);
+    assert_eq!(on.max_previews, 3);
+
+    // Only the limit: the credentials and the variables stay.
+    let action = propose(PreviewChange {
+        max_previews: Some(5),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    confirm(&state, "organization-a", &actor, &action.id)
+        .await
+        .unwrap();
+    let after = get().await.unwrap();
+    assert!(after.enabled && after.has_password);
+    assert_eq!(after.max_previews, 5);
+    assert_eq!(after.auth_username.as_deref(), Some("team"));
+    assert_eq!(after.runtime_variables, on.runtime_variables);
+
+    // A masked line only keeps a value that exists.
+    let unknown = propose(PreviewChange {
+        runtime_variables: Some("OTHER=••••••".into()),
+        ..Default::default()
+    })
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(unknown.contains("OTHER"), "{unknown}");
+
+    cleanup_database(&path);
+}
+
+#[tokio::test]
 async fn an_unusable_maintenance_page_is_refused_before_it_is_stored() {
     let (state, path) = test_state().await;
     let target = target(&state, "organization-a").await;
@@ -587,6 +678,58 @@ async fn a_repository_with_no_branch_gets_main() {
         "{:?}",
         action.added
     );
+
+    cleanup_database(&path);
+}
+
+#[tokio::test]
+async fn the_first_repository_deploys_on_push_and_later_changes_keep_the_choice() {
+    let (state, path) = test_state().await;
+    let target = target(&state, "organization-a").await;
+    let chat = conversation(&state, "organization-a").await;
+    let actor = auth_user("editor");
+    sqlx::query("INSERT INTO git_providers (id, organization_id, name, provider_type, host_url, username, password_encrypted, created_at, updated_at) VALUES ('provider-1', 'organization-a', 'GitHub', 'github', 'https://github.com', 'octo', 'encrypted', 1, 1)")
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    for (arguments, expected) in [
+        (
+            SetSource {
+                git_provider_id: Some("provider-1".into()),
+                git_url: Some("https://github.com/team/app.git".into()),
+                railpack_project_path: Some("apps/web".into()),
+                container_port: Some(3000),
+                ..Default::default()
+            },
+            true,
+        ),
+        (
+            SetSource {
+                auto_deploy: Some(false),
+                ..Default::default()
+            },
+            false,
+        ),
+        (
+            SetSource {
+                git_url: Some("https://github.com/team/other.git".into()),
+                ..Default::default()
+            },
+            false,
+        ),
+    ] {
+        let action = propose_source(&state, &chat, &actor, &target, arguments)
+            .await
+            .unwrap();
+        confirm(&state, "organization-a", &actor, &action.id)
+            .await
+            .unwrap();
+        let source = deployment::source::get(&state, &target.application_id)
+            .await
+            .unwrap();
+        assert_eq!(source.auto_deploy, expected, "{:?}", source.git_url);
+    }
 
     cleanup_database(&path);
 }
@@ -1268,6 +1411,83 @@ async fn a_repository_card_needs_a_port_and_never_carries_credentials() {
     assert!(token.is_empty(), "a repository has nothing to upload");
     assert_eq!(action.status, "pending");
 
+    // Deploy on push needs a provider to receive the push from.
+    sqlx::query("INSERT INTO git_providers (id, organization_id, name, provider_type, host_url, username, password_encrypted, created_at, updated_at) VALUES ('provider-1', 'organization-a', 'GitHub', 'github', 'https://github.com', 'octo', 'encrypted', 1, 1)")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let on_push = |provider: Option<&str>| SourceApp {
+        auto_deploy: Some(true),
+        watch_paths: Some(" services/api ".into()),
+        git_provider_id: provider.map(str::to_owned),
+        ..card("https://github.com/o/r.git", 3000)
+    };
+    let no_provider = propose_source_app(
+        &state,
+        &chat,
+        &actor,
+        &target,
+        DEPLOY_REPOSITORY,
+        on_push(None),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        no_provider.to_string().contains("git_provider_id"),
+        "{no_provider}"
+    );
+    let (action, _) = propose_source_app(
+        &state,
+        &chat,
+        &actor,
+        &target,
+        DEPLOY_REPOSITORY,
+        on_push(Some("provider-1")),
+    )
+    .await
+    .unwrap();
+    assert!(
+        action.summary.contains("push that touches services/api"),
+        "{}",
+        action.summary
+    );
+    let stored: String =
+        sqlx::query_scalar("SELECT arguments FROM assistant_actions WHERE id = ?1")
+            .bind(&action.id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let stored: SourceApp = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored.auto_deploy, Some(true));
+    assert_eq!(stored.watch_paths.as_deref(), Some("services/api"));
+
+    // On by default with that provider, off without one or when the user says so.
+    for (provider, asked, expected) in [
+        (Some("provider-1"), None, true),
+        (Some("provider-1"), Some(false), false),
+        (None, None, false),
+    ] {
+        let (action, _) = propose_source_app(
+            &state,
+            &chat,
+            &actor,
+            &target,
+            DEPLOY_REPOSITORY,
+            SourceApp {
+                auto_deploy: asked,
+                ..on_push(provider)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            action.summary.contains("on every push"),
+            expected,
+            "{provider:?} {asked:?}: {}",
+            action.summary
+        );
+    }
+
     cleanup_database(&path);
 }
 
@@ -1729,6 +1949,7 @@ fn every_stored_proposal_is_an_allowed_action() {
         UPDATE_DOMAIN,
         DELETE_DOMAIN,
         SET_MAINTENANCE,
+        SET_PREVIEWS,
         DEPLOY_STATIC_SITE,
         CREATE_FROM_TEMPLATE,
         DEPLOY_COMPOSE,

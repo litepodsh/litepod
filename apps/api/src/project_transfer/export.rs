@@ -9,10 +9,6 @@ use crate::git::repositories::{db, project};
 use crate::state::state::SharedState;
 use crate::utils::security;
 
-fn db_error(error: impl std::fmt::Display) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 /// Builds the portable file for one project. With a passphrase every secret is
 /// sealed with it; without one, secrets are left out and only their names travel.
 pub async fn export(
@@ -57,7 +53,7 @@ pub async fn export(
     Ok(ProjectArchive {
         format: FORMAT.into(),
         version: VERSION,
-        exported_at: chrono::Utc::now().timestamp_millis(),
+        exported_at: crate::utils::now_ms(),
         edition: if state.is_cloud {
             "cloud"
         } else {
@@ -100,13 +96,12 @@ async fn export_application(
     )
     .bind(application_id)
     .fetch_one(&conn)
-    .await
-    .map_err(db_error)?;
-    let git_provider = match row.try_get::<Option<String>, _>(4).map_err(db_error)? {
+    .await?;
+    let git_provider = match row.try_get::<Option<String>, _>(4)? {
         Some(provider_name) => Some(ArchivedGitProvider {
             name: provider_name,
-            provider_type: row.try_get(5).map_err(db_error)?,
-            host_url: row.try_get(6).map_err(db_error)?,
+            provider_type: row.try_get(5)?,
+            host_url: row.try_get(6)?,
         }),
         None => None,
     };
@@ -133,10 +128,10 @@ async fn export_application(
         runtime_cpu_cores: config.runtime_cpu_cores,
         runtime_memory_mib: config.runtime_memory_mib,
         source_upload: config.source_upload,
-        registry_username: row.try_get(0).map_err(db_error)?,
-        registry_password: reseal(sealer, row.try_get(1).map_err(db_error)?)?,
-        git_username: row.try_get(2).map_err(db_error)?,
-        git_password: reseal(sealer, row.try_get(3).map_err(db_error)?)?,
+        registry_username: row.try_get(0)?,
+        registry_password: reseal(sealer, row.try_get(1)?)?,
+        git_username: row.try_get(2)?,
+        git_password: reseal(sealer, row.try_get(3)?)?,
     };
 
     let compose = if config.deploy_type == "compose" {
@@ -155,23 +150,15 @@ async fn export_application(
         None
     };
 
-    let catalog = match project::get_catalog_base(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?
-    {
+    let catalog = match project::get_catalog_base(state, application_id).await? {
         Some(base) => {
-            let (requires_https, url_persisted) = project::get_catalog_flags(state, application_id)
-                .await
-                .map_err(AppError::DatabaseError)?;
+            let (requires_https, url_persisted) =
+                project::get_catalog_flags(state, application_id).await?;
             Some(ArchivedCatalog {
                 template_id: base.template_id,
                 icon_url: catalog_icon_url,
-                primary_port: project::get_catalog_primary_port(state, application_id)
-                    .await
-                    .map_err(AppError::DatabaseError)?,
-                ports: project::get_catalog_ports(state, application_id)
-                    .await
-                    .map_err(AppError::DatabaseError)?,
+                primary_port: project::get_catalog_primary_port(state, application_id).await?,
+                ports: project::get_catalog_ports(state, application_id).await?,
                 requires_https,
                 url_persisted,
             })
@@ -199,18 +186,17 @@ async fn export_application(
     )
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db_error)?;
+    .await?;
     let mut domains = Vec::with_capacity(domain_rows.len());
     for row in &domain_rows {
         domains.push(ArchivedDomain {
-            host: row.try_get(0).map_err(db_error)?,
-            port: row.try_get(1).map_err(db_error)?,
-            https: row.try_get::<i64, _>(2).map_err(db_error)? != 0,
-            https_redirect: row.try_get::<i64, _>(3).map_err(db_error)? != 0,
-            is_primary: row.try_get::<i64, _>(4).map_err(db_error)? != 0,
-            path: row.try_get(5).map_err(db_error)?,
-            protocol: Some(row.try_get(6).map_err(db_error)?),
+            host: row.try_get(0)?,
+            port: row.try_get(1)?,
+            https: row.try_get::<i64, _>(2)? != 0,
+            https_redirect: row.try_get::<i64, _>(3)? != 0,
+            is_primary: row.try_get::<i64, _>(4)? != 0,
+            path: row.try_get(5)?,
+            protocol: Some(row.try_get(6)?),
         });
     }
 
@@ -231,8 +217,7 @@ async fn export_application(
     )
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db_error)?;
+    .await?;
 
     Ok(ArchivedApplication {
         name,

@@ -5,7 +5,6 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -97,44 +96,21 @@ pub async fn admin_accounts_handler(
     let conn = crate::git::repositories::db::get_conn(&state).await;
     let rows = sqlx::query("SELECT u.id, u.name, u.email, ba.status, ba.polar_customer_id, ba.polar_subscription_id, ba.polar_product_id, ba.period_starts_at, ba.period_ends_at, ba.grace_until, u.created_at FROM users u LEFT JOIN billing_accounts ba ON ba.user_id = u.id ORDER BY u.email")
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut accounts = Vec::new();
     for row in &rows {
         accounts.push(AdminBillingAccount {
-            user_id: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            name: row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            email: row
-                .try_get(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            created_at: row
-                .try_get("created_at")
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            status: row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            polar_customer_id: row
-                .try_get(4)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            polar_subscription_id: row
-                .try_get(5)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            polar_product_id: row
-                .try_get(6)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            period_starts_at: row
-                .try_get(7)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            period_ends_at: row
-                .try_get(8)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            grace_until: row
-                .try_get(9)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            user_id: row.try_get(0)?,
+            name: row.try_get(1)?,
+            email: row.try_get(2)?,
+            created_at: row.try_get("created_at")?,
+            status: row.try_get(3)?,
+            polar_customer_id: row.try_get(4)?,
+            polar_subscription_id: row.try_get(5)?,
+            polar_product_id: row.try_get(6)?,
+            period_starts_at: row.try_get(7)?,
+            period_ends_at: row.try_get(8)?,
+            grace_until: row.try_get(9)?,
         });
     }
     Ok(ok(accounts))
@@ -217,7 +193,7 @@ pub async fn admin_assign_external_record_handler(
         record.subscription_status.as_str(),
         "past_due" | "paused" | "canceled" | "cancelled"
     )
-    .then(|| entitlement::grace_deadline(chrono::Utc::now().timestamp_millis()));
+    .then(|| entitlement::grace_deadline(crate::utils::now_ms()));
     repository::upsert_account(
         &state,
         &request.user_id,
@@ -401,7 +377,7 @@ pub async fn update_server_quantity_handler(
     .await
     {
         Ok(_) => {
-            let now = Utc::now().timestamp_millis();
+            let now = crate::utils::now_ms();
             repository::set_purchased_server_quantity(&state, &user.user_id, request.quantity, now)
                 .await?;
             repository::record_quantity_sync_attempt(

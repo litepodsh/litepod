@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -19,7 +20,7 @@
 		type ServerGroup,
 	} from '#lib/clients/server-group-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 
 	const organizationId = page.params.id!;
 
@@ -52,8 +53,7 @@
 					(server) => server.kind === 'ssh',
 				);
 			} catch (caught) {
-				error =
-					caught instanceof Error ? caught.message : t('organizations.server_groups.load_failed');
+				error = getErrorMessage(caught, t('organizations.server_groups.load_failed'));
 			} finally {
 				loading = false;
 			}
@@ -84,9 +84,7 @@
 			await refresh();
 			toast.success(t('organizations.server_groups.deleted_toast', { name: target.name }));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.server_groups.delete_failed'),
-			);
+			toastError(caught, t('organizations.server_groups.delete_failed'));
 		} finally {
 			busy = false;
 		}

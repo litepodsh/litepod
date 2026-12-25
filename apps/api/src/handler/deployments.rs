@@ -5,7 +5,6 @@ use axum::{
     http::header,
     response::{IntoResponse, Response},
 };
-use chrono::DateTime;
 use futures_util::Stream;
 use sqlx::Row;
 use std::{convert::Infallible, ffi::OsString, pin::Pin, time::Duration};
@@ -297,6 +296,18 @@ pub async fn list_queue_for_organization_handler(
             )
         })
         .collect::<Vec<_>>()))
+}
+
+pub async fn queue_activity_handler(
+    State(state): State<SharedState>,
+    RequireOrg(org, _): RequireOrg<perm::OrgRead>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(deployment::queue::activity_for_organization(
+        &state,
+        &org.organization_id,
+        &org.permissions,
+    )
+    .await?))
 }
 
 pub async fn get_queue_handler(
@@ -1626,7 +1637,7 @@ pub async fn workspace_download_handler(
 fn parse_log_line(line: &str) -> (String, Option<String>) {
     if let Some(space_pos) = line.find(' ') {
         let candidate = &line[..space_pos];
-        if DateTime::parse_from_rfc3339(candidate).is_ok() {
+        if crate::utils::parse_rfc3339(candidate).is_some() {
             return (
                 line[space_pos + 1..].to_string(),
                 Some(candidate.to_string()),
@@ -1730,12 +1741,8 @@ pub(crate) async fn container_names(
         sqlx::query("SELECT container_name FROM application_deployments WHERE application_id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            .map(|row| {
-                row.try_get::<String, _>(0)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))
-            })
+            .await?
+            .map(|row| row.try_get::<String, _>(0).map_err(AppError::from))
             .transpose()?;
     Ok(name.into_iter().filter(|name| !name.is_empty()).collect())
 }
@@ -1762,16 +1769,8 @@ pub(crate) async fn log_targets(
         )
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        .map(|row| {
-            Ok::<_, AppError>((
-                row.try_get::<String, _>(0)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                row.try_get::<String, _>(1)
-                    .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            ))
-        })
+        .await?
+        .map(|row| Ok::<_, AppError>((row.try_get::<String, _>(0)?, row.try_get::<String, _>(1)?)))
         .transpose()?;
         let mut resolved = Vec::new();
         if let Some((container_name, recorded_status)) = target {
@@ -2174,7 +2173,7 @@ pub async fn get_stats_handler(
                 &container_name,
                 &container_name,
             )],
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         )
         .metrics
         .into_iter()

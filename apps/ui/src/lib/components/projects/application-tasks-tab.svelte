@@ -19,7 +19,7 @@
 	import TaskSheet from '#lib/components/scheduled-tasks/execution-detail-dialog.svelte';
 	import TaskTable from '#lib/components/scheduled-tasks/task-table.svelte';
 	import { detailToInput } from '#lib/components/scheduled-tasks/task-utils.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	// The org's scheduled tasks that exec inside this app, with a "new task" that
@@ -83,8 +83,7 @@
 			});
 			executions = next;
 		} catch (error) {
-			if (loading)
-				toast.error(error instanceof Error ? error.message : t('organizations.tasks.load_failed'));
+			if (loading) toastError(error, t('organizations.tasks.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -104,9 +103,7 @@
 			sheetOpen = false;
 			dialogOpen = true;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.tasks.task_load_failed'),
-			);
+			toastError(error, t('organizations.tasks.task_load_failed'));
 		}
 	}
 
@@ -137,9 +134,7 @@
 			);
 		} catch (error) {
 			setEnabled(task.id, !enabled);
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.task_ui.toggle_failed'),
-			);
+			toastError(error, t('organizations.task_ui.toggle_failed'));
 		}
 	}
 
@@ -153,7 +148,7 @@
 			toast.success(t('organizations.tasks.deleted'));
 			deleteTask = null;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('organizations.tasks.delete_failed'));
+			toastError(error, t('organizations.tasks.delete_failed'));
 		}
 	}
 </script>

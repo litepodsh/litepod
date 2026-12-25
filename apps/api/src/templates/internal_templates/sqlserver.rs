@@ -3,8 +3,10 @@ use std::collections::{BTreeMap, HashSet};
 use futures_util::StreamExt;
 use podman_api::{Podman, conn::TtyChunk, opts::ExecCreateOpts};
 use rand::RngExt;
-use uuid::Uuid;
 
+use super::input::{
+    required, resolve_image, resolve_instance_id, resolve_volume_name, validate_public_endpoint,
+};
 use crate::{
     cqrs::commands::project as project_cmd,
     cqrs::queries::project as project_query,
@@ -50,65 +52,6 @@ struct PersistedService {
     image: String,
     #[serde(default)]
     volumes: Vec<String>,
-}
-
-fn required(value: Option<&str>, default: &str, label: &str) -> Result<String, AppError> {
-    let value = value.unwrap_or(default).trim();
-    if value.is_empty() {
-        return Err(AppError::ValidationError(format!("{label} is required")));
-    }
-    Ok(value.to_string())
-}
-
-fn validate_image(value: &str) -> Result<(), AppError> {
-    let valid = !value.is_empty()
-        && !value.contains(char::is_whitespace)
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(character, '.' | '_' | '-' | '/' | ':' | '@' | '+')
-        });
-    if !valid {
-        return Err(AppError::ValidationError(
-            "Docker image must be a complete image reference without whitespace".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn derive_volume_name(application_name: &str) -> String {
-    let name = application_name
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    let name = name.trim_matches('-');
-    if name.is_empty() {
-        "sqlserver-data".into()
-    } else {
-        format!("{name}-data")
-    }
-}
-
-fn validate_volume_name(value: &str) -> Result<(), AppError> {
-    let valid = !value.is_empty()
-        && value.len() <= 100
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
-        });
-    if !valid {
-        return Err(AppError::ValidationError(
-            "Volume name must contain only letters, digits, hyphens, underscores, or periods"
-                .into(),
-        ));
-    }
-    Ok(())
 }
 
 fn pick(alphabet: &[u8]) -> char {
@@ -285,8 +228,7 @@ pub fn preview(
     used_ports: &HashSet<u16>,
 ) -> Result<SqlServerTemplatePreviewDto, AppError> {
     let application_name = required(Some(&input.application_name), "", "Application name")?;
-    let docker_image = required(input.docker_image.as_deref(), DEFAULT_IMAGE, "Docker image")?;
-    validate_image(&docker_image)?;
+    let docker_image = resolve_image(input.docker_image.as_deref(), DEFAULT_IMAGE)?;
     let password = resolve_password(input.password.as_deref())?;
     if input
         .runtime_memory_mib
@@ -296,36 +238,18 @@ pub fn preview(
             "SQL Server Developer Edition requires at least {MIN_MEMORY_MIB} MiB of memory"
         )));
     }
-    let volume_name = input
-        .volume_name
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| value.trim().to_string())
-        .unwrap_or_else(|| derive_volume_name(&application_name));
-    validate_volume_name(&volume_name)?;
-    if private_alias.trim().is_empty() {
-        return Err(AppError::ValidationError(
-            "Private alias is required".into(),
-        ));
-    }
-    let template_instance_id = input
-        .template_instance_id
-        .unwrap_or_else(|| Uuid::now_v7().to_string());
-    Uuid::parse_str(&template_instance_id)
-        .map_err(|_| AppError::ValidationError("Template instance ID is invalid".into()))?;
+    let volume_name =
+        resolve_volume_name(input.volume_name.as_deref(), &application_name, "sqlserver")?;
+    let template_instance_id = resolve_instance_id(input.template_instance_id, private_alias)?;
     let public_endpoint = match input.public_host_port {
         Some(port) => {
-            if public_host.trim().is_empty() {
-                return Err(AppError::ValidationError(
-                    "Configure a public server host before publishing SQL Server Developer Edition"
-                        .into(),
-                ));
-            }
-            if reserved_ports.contains(&port) || used_ports.contains(&port) {
-                return Err(AppError::ValidationError(format!(
-                    "Host port {port} is already in use or reserved"
-                )));
-            }
+            validate_public_endpoint(
+                "SQL Server Developer Edition",
+                public_host,
+                port,
+                reserved_ports,
+                used_ports,
+            )?;
             Some((public_host.trim().to_string(), port))
         }
         None => None,
@@ -684,23 +608,6 @@ pub async fn update_resource(
     .await
 }
 
-async fn save_rotated_runtime_variable(
-    state: &SharedState,
-    application_id: &str,
-    value: &str,
-) -> Result<(), AppError> {
-    let encrypted =
-        crate::utils::security::encrypt_data(value, &crate::utils::security::get_encryption_key())
-            .map_err(AppError::InternalError)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| AppError::InternalError(error.to_string()))?
-        .as_millis() as i64;
-    let conn = crate::git::repositories::db::get_conn(state).await;
-    sqlx::query("INSERT INTO application_environment_variables (application_id, scope, name, encrypted_value, updated_at) VALUES (?1, 'runtime', ?2, ?3, ?4) ON CONFLICT(application_id, scope, name) DO UPDATE SET encrypted_value = excluded.encrypted_value, updated_at = excluded.updated_at").bind(application_id).bind(PASSWORD_VARIABLE).bind(encrypted).bind(now).execute(&conn).await.map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    Ok(())
-}
-
 /// The SQL Server images no longer ship `mssql-tools`, so the password cannot be changed with an
 /// in-container `ALTER LOGIN`. `mssql-conf` is always present, but SQL Server only picks the new
 /// value up on the next start, so the container is restarted afterwards.
@@ -792,7 +699,13 @@ pub async fn rotate_password(
             String::from_utf8_lossy(&logs).trim()
         )));
     }
-    save_rotated_runtime_variable(state, application_id, &password).await?;
+    super::helpers::save_rotated_runtime_variable(
+        state,
+        application_id,
+        PASSWORD_VARIABLE,
+        &password,
+    )
+    .await?;
     container.restart().await.map_err(|error| {
         AppError::InternalError(format!(
             "SQL Server password was changed but the service could not be restarted: {error}"

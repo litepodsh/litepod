@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
@@ -326,7 +327,7 @@
 				const command = await getTunnelCommand(organizationId, id);
 				if (id === serverId) tunnelCommand = command;
 			} catch (caught) {
-				stepError = caught instanceof Error ? caught.message : t('servers.connect.register_failed');
+				stepError = getErrorMessage(caught, t('servers.connect.register_failed'));
 			} finally {
 				busy = false;
 			}
@@ -375,7 +376,7 @@
 			await loadAuthorization(registration.server.id);
 			step = 2;
 		} catch (caught) {
-			stepError = caught instanceof Error ? caught.message : t('servers.connect.register_failed');
+			stepError = getErrorMessage(caught, t('servers.connect.register_failed'));
 		} finally {
 			busy = false;
 		}
@@ -394,7 +395,7 @@
 			verified = !!server.host_key_fingerprint && server.state === 'needs_setup';
 			step = 3;
 		} catch (caught) {
-			stepError = caught instanceof Error ? caught.message : t('servers.connect.ssh_unreachable');
+			stepError = getErrorMessage(caught, t('servers.connect.ssh_unreachable'));
 			step = reverse && !server?.host_key_fingerprint ? 2 : 3;
 		} finally {
 			busy = false;
@@ -411,7 +412,7 @@
 			// Facts are only reachable once the key is pinned, so preflight runs again here.
 			await testConnection();
 		} catch (caught) {
-			stepError = caught instanceof Error ? caught.message : t('servers.connect.confirm_failed');
+			stepError = getErrorMessage(caught, t('servers.connect.confirm_failed'));
 		} finally {
 			busy = false;
 		}
@@ -425,8 +426,7 @@
 			job = await setupServer(organizationId, serverId, repair);
 			step = 4;
 		} catch (caught) {
-			stepError =
-				caught instanceof Error ? caught.message : t('servers.connect.setup_start_failed');
+			stepError = getErrorMessage(caught, t('servers.connect.setup_start_failed'));
 		} finally {
 			busy = false;
 		}
@@ -445,7 +445,9 @@
 			<Select.Trigger id="management-key-type" class="w-full">{keyLabels[keyType]}</Select.Trigger>
 			<Select.Content>
 				{#each Object.entries(keyLabels) as [value, label] (value)}
-					<Select.Item {value} disabled={value !== 'auto' && !keyTypes?.includes(value as SshKeyType)}
+					<Select.Item
+						{value}
+						disabled={value !== 'auto' && !keyTypes?.includes(value as SshKeyType)}
 						>{label}</Select.Item>
 				{/each}
 			</Select.Content>
@@ -475,7 +477,8 @@
 {#snippet remoteCommand(command: string)}
 	<div class="flex items-start gap-2 rounded-md border bg-muted/50 p-2 font-mono text-xs">
 		<span class="mt-0.5 shrink-0 select-none text-muted-foreground">$</span>
-		<code class="max-h-52 min-w-0 flex-1 overflow-auto break-all whitespace-pre-wrap">{command}</code>
+		<code class="max-h-52 min-w-0 flex-1 overflow-auto break-all whitespace-pre-wrap"
+			>{command}</code>
 		<CopyButton
 			value={command}
 			label={null}
@@ -906,9 +909,7 @@
 								<p class="text-xs text-muted-foreground">
 									{t('servers.connect.install_root_hint')}
 								</p>
-								{@render remoteCommand(
-									`sudo -u ${user.trim()} bash -lc ${quotedCommand}`,
-								)}
+								{@render remoteCommand(`sudo -u ${user.trim()} bash -lc ${quotedCommand}`)}
 							{/if}
 						{/snippet}
 						{@render onYourServer(t('servers.connect.run_on_server'), installKey)}
@@ -939,7 +940,9 @@
 									<p class="text-xs text-muted-foreground">
 										{t('servers.connect.verify_command_hint')}
 									</p>
-									{@render remoteCommand('for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done')}
+									{@render remoteCommand(
+										'for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done',
+									)}
 								{/snippet}
 								{@render onYourServer(t('servers.connect.run_on_server'), verifyKey)}
 							</div>

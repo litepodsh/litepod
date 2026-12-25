@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDate } from '#lib/utils/date-time.js';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -24,7 +25,7 @@
 		type BillingOverview,
 	} from '#lib/clients/billing-client.js';
 	import { toneBadge, type StatusTone } from '#lib/utils/status-tone.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	type PlanPrice = BillingOverview['plan']['prices'][number];
@@ -44,7 +45,6 @@
 
 	const money = (amount: string, currency: string) =>
 		new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(Number(amount) / 100);
-	const date = (value: number) => new Date(value).toLocaleDateString();
 	const unit = (value: string) =>
 		value === 'month'
 			? t('account.subscription.month_short')
@@ -117,7 +117,7 @@
 			overview = await getBillingOverview();
 			quantityInput = overview.usage.purchased_server_quantity;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('account.subscription.errors.load'));
+			toastError(error, t('account.subscription.errors.load'));
 		}
 	}
 
@@ -126,9 +126,7 @@
 		try {
 			invoices = await getBillingInvoices();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('account.subscription.errors.invoices'),
-			);
+			toastError(error, t('account.subscription.errors.invoices'));
 		} finally {
 			invoicesLoading = false;
 		}
@@ -142,9 +140,7 @@
 			toast.success(t('account.subscription.quantity_updated'));
 			await refresh();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('account.subscription.errors.update_quantity'),
-			);
+			toastError(error, t('account.subscription.errors.update_quantity'));
 		} finally {
 			quantityLoading = false;
 		}
@@ -158,9 +154,7 @@
 			toast.message(t('account.subscription.waiting_polar'));
 			window.location.assign(checkout_url);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('account.subscription.errors.checkout'),
-			);
+			toastError(error, t('account.subscription.errors.checkout'));
 			checkoutLoading = false;
 		}
 	}
@@ -175,7 +169,7 @@
 			else window.location.assign(url);
 		} catch (error) {
 			target?.close();
-			toast.error(error instanceof Error ? error.message : fallbackError);
+			toastError(error, fallbackError);
 		}
 	}
 
@@ -248,7 +242,9 @@
 									? t('account.subscription.next_billing')
 									: t('account.subscription.period_ends')}
 						</dt>
-						<dd class="font-medium tabular-nums">{date(overview.subscription.period_ends_at)}</dd>
+						<dd class="font-medium tabular-nums">
+							{formatDate(overview.subscription.period_ends_at)}
+						</dd>
 					</div>
 				{/if}
 				{#if status === 'trialing' && overview.estimate}
@@ -262,7 +258,9 @@
 				{#if overview.subscription.grace_until}
 					<div>
 						<dt class="text-xs text-muted-foreground">{t('account.subscription.grace_ends')}</dt>
-						<dd class="font-medium tabular-nums">{date(overview.subscription.grace_until)}</dd>
+						<dd class="font-medium tabular-nums">
+							{formatDate(overview.subscription.grace_until)}
+						</dd>
 					</div>
 				{/if}
 			</dl>
@@ -272,7 +270,7 @@
 			<p class="rounded-[10px] border px-3 py-2.5 text-[12.5px] {toneBadge('warn')}">
 				{overview.subscription.period_ends_at
 					? t('account.subscription.cancels_on', {
-							date: date(overview.subscription.period_ends_at),
+							date: formatDate(overview.subscription.period_ends_at),
 						})
 					: t('account.subscription.cancels_soon')}
 			</p>
@@ -472,7 +470,7 @@
 						<div class="min-w-0">
 							<p class="truncate font-medium">{invoice.invoice_number ?? invoice.order_id}</p>
 							<p class="text-xs text-muted-foreground tabular-nums">
-								{invoice.issued_at ? date(invoice.issued_at) : invoice.status}
+								{invoice.issued_at ? formatDate(invoice.issued_at) : invoice.status}
 							</p>
 						</div>
 						<div class="flex items-center gap-3">

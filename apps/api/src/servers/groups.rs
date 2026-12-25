@@ -1,4 +1,3 @@
-use chrono::Utc;
 use sqlx::Row;
 
 use crate::{dtos::response::AppError, state::state::SharedState};
@@ -18,20 +17,14 @@ const SELECT_GROUP: &str = "id, name, description, created_at, updated_at";
 
 fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ServerGroupRecord, AppError> {
     let read = |index: usize| -> Result<String, AppError> {
-        record
-            .try_get(index)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))
+        record.try_get(index).map_err(AppError::from)
     };
     Ok(ServerGroupRecord {
         id: read(0)?,
         name: read(1)?,
         description: read(2)?,
-        created_at: record
-            .try_get(3)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        updated_at: record
-            .try_get(4)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        created_at: record.try_get(3)?,
+        updated_at: record.try_get(4)?,
     })
 }
 
@@ -45,8 +38,7 @@ pub async fn list(
     )))
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     rows.iter().map(row).collect()
 }
 
@@ -57,8 +49,7 @@ pub async fn get(state: &SharedState, id: &str) -> Result<Option<ServerGroupReco
     )))
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|record| row(&record))
     .transpose()
 }
@@ -68,11 +59,9 @@ pub async fn count_members(state: &SharedState, group_id: &str) -> Result<u64, A
     let count: i64 = sqlx::query("SELECT COUNT(*) FROM server_group_members WHERE group_id = ?1")
         .bind(group_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or_else(|| AppError::DatabaseError("Could not count group members".into()))?
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .try_get(0)?;
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
@@ -88,8 +77,7 @@ pub async fn get_for_organization(
     .bind(id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|record| row(&record))
     .transpose()
 }
@@ -101,7 +89,7 @@ pub async fn insert(
     name: &str,
     description: &str,
 ) -> Result<ServerGroupRecord, AppError> {
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO server_groups (id, organization_id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
@@ -139,7 +127,7 @@ pub async fn update(
     )
     .bind(name)
     .bind(description)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .bind(organization_id)
     .execute(&conn)
@@ -162,14 +150,12 @@ pub async fn delete(state: &SharedState, id: &str, organization_id: &str) -> Res
     sqlx::query("DELETE FROM server_group_members WHERE group_id = ?1")
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     sqlx::query("DELETE FROM server_groups WHERE id = ?1 AND organization_id = ?2")
         .bind(id)
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -183,13 +169,10 @@ pub async fn list_members(
     )
     .bind(group_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut members = Vec::new();
     for record in &rows {
-        let id: String = record
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let id: String = record.try_get(0)?;
         members.push(
             repository::get(state, &id)
                 .await?
@@ -243,11 +226,9 @@ pub async fn replace_members(
         .bind(group_id)
         .bind(&current.id)
         .fetch_optional(&state.db)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or_else(|| AppError::DatabaseError("Could not count running replicas".into()))?
-        .try_get::<i64, _>(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .try_get::<i64, _>(0)?;
         if running > 0 {
             return Err(AppError::ResourceInUse(format!(
                 "Server '{}' still runs a deployed replica and cannot be removed from the group",
@@ -256,17 +237,12 @@ pub async fn replace_members(
         }
     }
 
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM server_group_members WHERE group_id = ?1")
         .bind(group_id)
         .execute(&mut *tx)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let now = Utc::now().timestamp_millis();
+        .await?;
+    let now = crate::utils::now_ms();
     for server_id in server_ids {
         sqlx::query(
             "INSERT INTO server_group_members (group_id, server_id, created_at) VALUES (?1, ?2, ?3)",
@@ -275,12 +251,9 @@ pub async fn replace_members(
         .bind(server_id)
         .bind(now)
         .execute(&mut *tx)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     }
-    tx.commit()
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -296,15 +269,10 @@ pub async fn resolve_target_servers(
     let record = sqlx::query("SELECT server_id, server_group_id FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    let server_id: Option<String> = record
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let group_id: Option<String> = record
-        .try_get(1)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let server_id: Option<String> = record.try_get(0)?;
+    let group_id: Option<String> = record.try_get(1)?;
 
     if let Some(server_id) = server_id {
         return Ok(vec![
@@ -320,13 +288,10 @@ pub async fn resolve_target_servers(
     )
     .bind(&group_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut servers = Vec::new();
     for row in &rows {
-        let id: String = row
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let id: String = row.try_get(0)?;
         servers.push(
             repository::get(state, &id)
                 .await?

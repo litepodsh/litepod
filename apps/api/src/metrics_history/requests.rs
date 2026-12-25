@@ -1803,7 +1803,7 @@ async fn handle(stream: tokio::net::TcpStream) {
     use tokio::io::AsyncBufReadExt;
     let mut lines = tokio::io::BufReader::new(stream).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        ingest(&line, chrono::Utc::now().timestamp_millis(), None);
+        ingest(&line, crate::utils::now_ms(), None);
     }
 }
 
@@ -1856,7 +1856,7 @@ async fn pull_edge(server: &crate::servers::repository::ServerRecord) -> Result<
     .await?;
     let (inode, next, lines) = parse_edge_read(&output, known)
         .ok_or_else(|| AppError::InternalError("unreadable access-log-read output".into()))?;
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     for line in lines {
         ingest(line, now_ms, Some(&server.id));
     }
@@ -1967,7 +1967,7 @@ pub async fn application_analytics_handler(
     RequireApp(app, _): RequireApp<perm::AppRead>,
     Query(query): Query<AnalyticsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     let organization_id = app.organization_id;
     let applications = vec![app.application_id];
     Ok(ok(with_db(move |conn| {
@@ -2038,7 +2038,7 @@ pub async fn organization_analytics_handler(
     Query(query): Query<AnalyticsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let applications = readable_applications(&state, &org, scope.server_id.as_deref()).await?;
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     let organization_id = org.organization_id;
     Ok(ok(with_db(move |conn| {
         analytics(
@@ -2065,7 +2065,7 @@ pub async fn application_path_analytics_handler(
     RequireApp(app, _): RequireApp<perm::AppRead>,
     Query(query): Query<PathAnalyticsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     let organization_id = app.organization_id;
     let applications = vec![app.application_id];
     Ok(ok(with_db(move |conn| {
@@ -2092,7 +2092,7 @@ pub async fn organization_path_analytics_handler(
     if let Some(id) = query.application_id {
         applications.retain(|app| app == &id);
     }
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     let organization_id = org.organization_id;
     Ok(ok(with_db(move |conn| {
         path_analytics(
@@ -2113,7 +2113,7 @@ pub async fn organization_sparklines_handler(
     RequireOrg(org, _): RequireOrg<perm::OrgRead>,
 ) -> Result<impl IntoResponse, AppError> {
     let applications = readable_applications(&state, &org, None).await?;
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = crate::utils::now_ms();
     let organization_id = org.organization_id;
     Ok(ok(with_db(move |conn| {
         sparklines(conn, &organization_id, &applications, now_ms)

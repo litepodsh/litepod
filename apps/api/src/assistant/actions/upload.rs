@@ -76,21 +76,12 @@ pub async fn stage_upload(
     .bind(ICON_TOOLS[2])
     .bind(ICON_TOOLS[3])
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
-    let arguments: String = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let status: String = row
-        .try_get(1)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let expires_at: i64 = row
-        .try_get(2)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let tool: String = row
-        .try_get(3)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let arguments: String = row.try_get(0)?;
+    let status: String = row.try_get(1)?;
+    let expires_at: i64 = row.try_get(2)?;
+    let tool: String = row.try_get(3)?;
     let site: UploadToken = serde_json::from_str(&arguments)
         .map_err(|error| AppError::InternalError(error.to_string()))?;
     // A wrong token answers like a missing action: nothing to learn by guessing.

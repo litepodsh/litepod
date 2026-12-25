@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::git::git_providers::oauth::StateEntry;
 use crate::servers::ssh::SshUnixRelay;
 use podman_api::api::Exec;
 use tokio::sync::{OnceCell, RwLock};
@@ -38,7 +39,7 @@ pub struct PendingExec {
 }
 
 pub struct AppState {
-    pub started_at: chrono::DateTime<chrono::Local>,
+    pub started_at: jiff::ZonedDateTime,
     pub db: sqlx::SqlitePool,
     #[allow(dead_code)] // exposed for telemetry dashboards that aren't shipped yet.
     pub caddy_url: String,
@@ -53,7 +54,7 @@ pub struct AppState {
     pub host_data_dir: std::path::PathBuf,
     pub podman_network: String,
     pub public_url: String,
-    pub oauth_states: Mutex<HashMap<String, String>>,
+    pub oauth_states: Mutex<HashMap<String, StateEntry>>,
     pub public_ip: String,
     /// True when this control plane may deploy only to registered SSH servers.
     pub is_cloud: bool,

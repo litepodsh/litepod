@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -17,7 +18,7 @@
 		type CertificateTestResult,
 	} from '#lib/clients/certificate-client.js';
 	import CertificateTestResultView from './certificate-test-result.svelte';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let certificates = $state<Certificate[]>([]);
@@ -55,7 +56,7 @@
 			certificates = await listCertificates();
 			error = '';
 		} catch (caught) {
-			error = caught instanceof Error ? caught.message : t('account.certificates.load_failed');
+			error = getErrorMessage(caught, t('account.certificates.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -81,9 +82,7 @@
 			privateKeyPem = originalPrivateKeyPem = material.private_key_pem;
 		} catch (caught) {
 			if (request === editRequest && open) {
-				toast.error(
-					caught instanceof Error ? caught.message : t('account.certificates.load_failed'),
-				);
+				toastError(caught, t('account.certificates.load_failed'));
 				open = false;
 			}
 		} finally {
@@ -108,7 +107,7 @@
 			);
 			if (certificate) testDialogOpen = true;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : t('account.certificates.test_failed'));
+			toastError(caught, t('account.certificates.test_failed'));
 		} finally {
 			testing = false;
 		}
@@ -132,7 +131,7 @@
 				: [...certificates, saved];
 			open = false;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : t('account.certificates.save_failed'));
+			toastError(caught, t('account.certificates.save_failed'));
 		} finally {
 			busy = false;
 		}
@@ -145,9 +144,7 @@
 			certificates = certificates.filter((certificate) => certificate.id !== removing?.id);
 			removing = null;
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('account.certificates.delete_failed'),
-			);
+			toastError(caught, t('account.certificates.delete_failed'));
 		} finally {
 			busy = false;
 		}

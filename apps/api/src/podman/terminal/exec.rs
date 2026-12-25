@@ -479,12 +479,15 @@ async fn handle_ws(mut ws: WebSocket, state: SharedState, key: ExecKey, session_
                     else {
                         break;
                     };
-                    let Some(deadline) = token.expires_at.and_then(|v| {
-                        chrono::NaiveDateTime::parse_from_str(&v, "%Y-%m-%d %H:%M:%S").ok()
-                    }) else {
+                    let Some(deadline) = token
+                        .expires_at
+                        .and_then(|v| crate::utils::parse_sqlite_timestamp(&v).ok())
+                    else {
                         break;
                     };
-                    let Ok(remaining) = (deadline - chrono::Utc::now().naive_utc()).to_std() else {
+                    let Ok(remaining) = std::time::Duration::try_from(
+                        deadline.duration_since(jiff::Timestamp::now()),
+                    ) else {
                         break;
                     };
                     tokio::time::sleep(remaining.min(std::time::Duration::from_secs(15))).await;

@@ -1,3 +1,4 @@
+import { formatBytes } from '#lib/utils/bytes.js';
 import { API_URL, api } from './base-client';
 
 export type MetricsRange = '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '365d' | 'all';
@@ -185,18 +186,6 @@ export function formatCpu(value: number | null): string {
 export function formatMemory(used: number | null, limit: number | null): string {
 	if (used === null) return 'Unavailable';
 	return `${formatBytes(used)}${limit === null ? '' : ` / ${formatBytes(limit)}`}`;
-}
-
-export function formatBytes(bytes: number): string {
-	const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-	let value = bytes;
-	let unit = 0;
-	while (value >= 1024 && unit < units.length - 1) {
-		value /= 1024;
-		unit += 1;
-	}
-	const rounded = value >= 10 || Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1);
-	return `${rounded} ${units[unit]}`;
 }
 
 /** A history laid on its bucket grid: one column per bucket, null where nothing was stored. */

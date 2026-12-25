@@ -19,7 +19,7 @@
 	import { deploymentLogTone, type DeploymentLogTone } from '#lib/utils/deployment-log-tone.js';
 	import type { DeploymentStep } from '#lib/utils/deployment-steps.js';
 	import { formatLogTimestamp } from '#lib/utils/log-timestamp.js';
-	import { formatDuration } from '#lib/utils/format-duration.js';
+	import { formatDurationMs } from '#lib/utils/duration.js';
 	import { toast } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -281,7 +281,7 @@
 								>{stepLabel(step.name)}</span>
 							{#if step.durationMs != null}<span
 									class="shrink-0 font-mono text-[10.5px] text-muted-foreground"
-									>{formatDuration(step.durationMs) ?? '0s'}</span
+									>{formatDurationMs(step.durationMs)}</span
 								>{/if}
 							<span class="sr-only">{t(`projects.deployment_log_viewer.state_${step.state}`)}</span>
 						</span>

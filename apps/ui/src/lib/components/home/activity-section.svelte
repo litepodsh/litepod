@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
@@ -25,7 +26,7 @@
 			jobs = (await listDeploymentQueue(organizationId, limit)).slice(0, limit);
 			loadError = '';
 		} catch (error) {
-			loadError = error instanceof Error ? error.message : t('common.home.activity_load_failed');
+			loadError = getErrorMessage(error, t('common.home.activity_load_failed'));
 		} finally {
 			loading = false;
 		}

@@ -12,7 +12,6 @@
 
 use std::ffi::OsString;
 
-use chrono::Utc;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -446,7 +445,7 @@ pub async fn attach(
     .bind(Uuid::new_v4().to_string())
     .bind(application_id)
     .bind(resource_application_id)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
     .await?;
     Ok(())

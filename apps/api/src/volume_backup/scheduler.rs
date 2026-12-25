@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use sqlx::Row;
 
 use crate::state::state::SharedState;
@@ -25,7 +24,7 @@ pub fn spawn(state: SharedState) {
 
 async fn tick(state: &SharedState) -> Result<(), String> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let rows = sqlx::query(
         "SELECT application_id, volume_name, cron_expression FROM volume_backup_policies \
          WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1",

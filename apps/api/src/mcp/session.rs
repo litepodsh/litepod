@@ -40,14 +40,13 @@ pub async fn conversation_for(
     .bind(&actor.user_id)
     .bind(&title)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     if let Some(id) = found {
         return Ok(id);
     }
 
     let id = Uuid::now_v7().to_string();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query(
         "INSERT INTO assistant_conversations (id, organization_id, user_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
     )
@@ -57,8 +56,7 @@ pub async fn conversation_for(
     .bind(&title)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(id)
 }
 

@@ -1,4 +1,11 @@
 <script lang="ts">
+	import { randomString } from '#lib/utils/env-secret-markers.js';
+	import {
+		optionalNumber,
+		validateTemplateName,
+		validatePublicPort,
+		validateRuntimeLimits,
+	} from './template-input.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import SoftCheckbox from '#lib/components/custom/soft-checkbox.svelte';
@@ -15,7 +22,7 @@
 		type ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
 	import { maskConnectionStringPassword } from '#lib/utils/connection-string.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { suggestedResourceName } from '#lib/utils/suggested-resource-name.js';
 
@@ -55,21 +62,17 @@
 	let previewing = $state(false);
 	let creating = $state(false);
 	// SQL Server refuses to start unless the sa password satisfies its own complexity policy.
-	function randomFrom(alphabet: string, count: number) {
-		const bytes = crypto.getRandomValues(new Uint8Array(count));
-		return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]);
-	}
 	function randomPassword() {
 		const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 		const lower = 'abcdefghijkmnopqrstuvwxyz';
 		const digits = '23456789';
 		const symbols = '!*+,-.:<>^_~';
 		const characters = [
-			...randomFrom(upper, 1),
-			...randomFrom(lower, 1),
-			...randomFrom(digits, 1),
-			...randomFrom(symbols, 1),
-			...randomFrom(upper + lower + digits + symbols, 20),
+			...randomString(upper, 1),
+			...randomString(lower, 1),
+			...randomString(digits, 1),
+			...randomString(symbols, 1),
+			...randomString(upper + lower + digits + symbols, 20),
 		];
 		for (let index = characters.length - 1; index > 0; index -= 1) {
 			const target = crypto.getRandomValues(new Uint32Array(1))[0] % (index + 1);
@@ -104,9 +107,6 @@
 		preview = null;
 	}
 	reset();
-	function optionalNumber(value: number | '') {
-		return value === '' || !Number.isFinite(value) ? undefined : value;
-	}
 	function input(): SqlServerTemplateInput {
 		return {
 			application_name: applicationName.trim(),
@@ -122,30 +122,14 @@
 		};
 	}
 	function validateConfiguration() {
-		if (!applicationName.trim()) {
-			toast.error(t('projects.template_common.application_name_required'));
-			return false;
-		}
+		if (!validateTemplateName(applicationName)) return false;
 		const policyError = passwordPolicyError(password);
 		if (policyError) {
 			toast.error(policyError);
 			return false;
 		}
-		const port = optionalNumber(hostPort);
-		if (
-			publicAccess &&
-			(port === undefined || !Number.isInteger(port) || port < 1 || port > 65535)
-		) {
-			toast.error(t('projects.template_common.public_port_invalid'));
-			return false;
-		}
-		if (
-			(runtimeCpuCores !== '' || runtimeMemoryMib !== '') &&
-			(!optionalNumber(runtimeCpuCores) || !optionalNumber(runtimeMemoryMib))
-		) {
-			toast.error(t('projects.template_common.runtime_limits_both_required'));
-			return false;
-		}
+		if (!validatePublicPort(publicAccess, hostPort)) return false;
+		if (!validateRuntimeLimits(runtimeCpuCores, runtimeMemoryMib)) return false;
 		const memory = optionalNumber(runtimeMemoryMib);
 		if (memory !== undefined && memory < MIN_MEMORY_MIB) {
 			toast.error(t('projects.template_sqlserver.memory_required', { count: MIN_MEMORY_MIB }));
@@ -161,9 +145,7 @@
 			password = preview.resolved_password;
 			step = 'review';
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.template_sqlserver.preview_failed'),
-			);
+			toastError(error, t('projects.template_sqlserver.preview_failed'));
 		} finally {
 			previewing = false;
 		}
@@ -181,9 +163,7 @@
 			await onCreated(created);
 			onCancel();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.template_sqlserver.create_failed'),
-			);
+			toastError(error, t('projects.template_sqlserver.create_failed'));
 		} finally {
 			creating = false;
 		}

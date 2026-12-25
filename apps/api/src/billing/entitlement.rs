@@ -1,4 +1,3 @@
-use chrono::{Duration, Utc};
 use serde::Serialize;
 
 use crate::{dtos::response::AppError, state::state::SharedState};
@@ -21,7 +20,7 @@ pub struct SubscriptionStatus {
 
 impl SubscriptionStatus {
     fn from_account_row(row: &crate::billing::repository::BillingAccountRow) -> Self {
-        let now = Utc::now().timestamp_millis();
+        let now = crate::utils::now_ms();
         let in_grace = row.grace_until.is_some_and(|until| until > now);
         // Backward compatibility for accounts written before transaction
         // events were normalized to subscription lifecycle statuses.
@@ -71,7 +70,7 @@ pub async fn status_for_payer(
 const GRACE_PERIOD_DAYS: i64 = 14;
 
 pub fn grace_deadline(ends_at: i64) -> i64 {
-    ends_at + Duration::days(GRACE_PERIOD_DAYS).num_milliseconds()
+    ends_at + GRACE_PERIOD_DAYS * 86_400_000
 }
 
 /// Gates any action that should require a paying customer (currently: adding
@@ -180,7 +179,7 @@ mod tests {
 
     #[test]
     fn grace_until_in_the_future_marks_in_grace() {
-        let future = Utc::now().timestamp_millis() + 60_000;
+        let future = crate::utils::now_ms() + 60_000;
         assert!(SubscriptionStatus::from_account_row(&row("canceled", Some(future))).in_grace);
     }
 

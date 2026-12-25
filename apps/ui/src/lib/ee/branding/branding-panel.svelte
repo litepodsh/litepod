@@ -6,7 +6,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { getBranding, updateBranding } from './branding-client';
 	import { applyBranding } from './branding.svelte';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let loading = $state(true);
@@ -29,7 +29,7 @@
 		try {
 			fill(await getBranding());
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.branding.errors.load'));
+			toastError(err, t('account.branding.errors.load'));
 		} finally {
 			loading = false;
 		}
@@ -47,7 +47,7 @@
 			applyBranding(saved);
 			toast.success(t('account.branding.success.saved'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.branding.errors.save'));
+			toastError(err, t('account.branding.errors.save'));
 		} finally {
 			saving = false;
 		}
@@ -57,7 +57,7 @@
 </script>
 
 <form
-	class="flex max-w-[820px] flex-col gap-4"
+	class="flex flex-col gap-4"
 	onsubmit={(event) => {
 		event.preventDefault();
 		save();

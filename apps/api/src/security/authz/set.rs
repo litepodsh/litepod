@@ -51,10 +51,6 @@ fn names(set: &BTreeSet<Permission>) -> Vec<String> {
     set.iter().map(|p| p.as_str().to_string()).collect()
 }
 
-fn db(e: impl ToString) -> AppError {
-    AppError::DatabaseError(e.to_string())
-}
-
 impl PermissionSet {
     /// Base role only, no assignments. Used by the legacy extractors, which
     /// still decide by role and never consult assignments.
@@ -227,15 +223,14 @@ pub async fn load(
     .bind(organization_id)
     .bind(&user.user_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
 
     for row in rows {
-        let scope_type: String = row.try_get(0).map_err(db)?;
-        let scope_id: String = row.try_get(1).map_err(db)?;
-        let project_of_env: Option<String> = row.try_get(2).map_err(db)?;
-        let system_role_id: Option<i64> = row.try_get(3).map_err(db)?;
-        let permission: Option<String> = row.try_get(4).map_err(db)?;
+        let scope_type: String = row.try_get(0)?;
+        let scope_id: String = row.try_get(1)?;
+        let project_of_env: Option<String> = row.try_get(2)?;
+        let system_role_id: Option<i64> = row.try_get(3)?;
+        let permission: Option<String> = row.try_get(4)?;
 
         let perms = match (system_role_id, permission) {
             (Some(role_id), _) => system_role_permissions(role_id),

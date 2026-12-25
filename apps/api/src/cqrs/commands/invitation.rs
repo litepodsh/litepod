@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
-use chrono::{Duration, Utc};
+use crate::utils::sqlite_timestamp;
+use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -63,7 +64,7 @@ fn status(row: &invitation::InvitationRow) -> &'static str {
         "accepted"
     } else if row.revoked_at.is_some() {
         "revoked"
-    } else if row.expires_at <= Utc::now().format("%Y-%m-%d %H:%M:%S").to_string() {
+    } else if row.expires_at <= sqlite_timestamp(Timestamp::now()) {
         "expired"
     } else {
         "pending"
@@ -326,10 +327,7 @@ pub async fn accept_invitation(
             // duplicates because it has to run inside the acceptance transaction:
             // 256 CSPRNG bits for the token, and only its digest is stored.
             let session_token = crate::utils::security::generate_token();
-            let expires_at = (Utc::now() + Duration::days(3))
-                .naive_utc()
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string();
+            let expires_at = sqlite_timestamp(Timestamp::now() + SignedDuration::from_hours(3 * 24));
             sqlx::query(
                 "INSERT INTO sessions (id, user_id, token_digest, expires_at, user_agent) VALUES (?1, ?2, ?3, ?4, ?5)",
             )

@@ -41,10 +41,10 @@ async fn service_uptimes(state: &SharedState) -> ServiceUptimes {
         updater::apply::container_started_at(&state.caddy_container, &state.podman_socket),
         updater::apply::container_started_at(&dragonfly, &state.podman_socket),
     );
-    let now = chrono::Utc::now();
-    let secs = |started: chrono::DateTime<chrono::Utc>| (now - started).num_seconds().max(0);
+    let now = jiff::Timestamp::now();
+    let secs = |started: jiff::Timestamp| now.duration_since(started).as_secs().max(0);
     ServiceUptimes {
-        api: Some(secs(state.started_at.to_utc())),
+        api: Some(secs(state.started_at.timestamp())),
         caddy: caddy.map(secs),
         dragonfly: dragonfly.map(secs),
     }

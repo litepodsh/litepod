@@ -30,7 +30,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -88,14 +88,6 @@ struct MaintenanceRow {
     site_id: Option<String>,
 }
 
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
-fn db(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 fn internal(error: impl std::fmt::Display) -> AppError {
     AppError::InternalError(error.to_string())
 }
@@ -132,14 +124,13 @@ async fn fetch(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     row.map(|row| {
-        let enabled: i64 = row.try_get(0).map_err(db)?;
+        let enabled: i64 = row.try_get(0)?;
         Ok(MaintenanceRow {
             enabled: enabled != 0,
-            page: row.try_get(1).map_err(db)?,
-            site_id: row.try_get(2).map_err(db)?,
+            page: row.try_get(1)?,
+            site_id: row.try_get(2)?,
         })
     })
     .transpose()
@@ -229,8 +220,7 @@ async fn write(
     .bind(page)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }
 
@@ -249,8 +239,7 @@ async fn write_site_id(
     .bind(site_id)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     Ok(())
 }
 
@@ -502,14 +491,13 @@ pub(crate) async fn load_payload_for_domain(
     )
     .bind(domain_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(db)?;
+    .await?;
     let Some(row) = row else {
         return Ok(None);
     };
-    let application_id: String = row.try_get(0).map_err(db)?;
-    let page: Option<String> = row.try_get(1).map_err(db)?;
-    let site_id: Option<String> = row.try_get(2).map_err(db)?;
+    let application_id: String = row.try_get(0)?;
+    let page: Option<String> = row.try_get(1)?;
+    let site_id: Option<String> = row.try_get(2)?;
 
     // A site is routed only while its files are really there: a damaged or
     // half-removed upload falls back to the inline page instead of a 404.

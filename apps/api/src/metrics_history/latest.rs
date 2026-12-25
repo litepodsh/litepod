@@ -15,7 +15,7 @@ static LATEST: LazyLock<RwLock<HashMap<String, ContainerMetricsSnapshot>>> =
 /// where the host did not answer (no `/proc/meminfo` on FreeBSD swap, say).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HostSnapshot {
-    pub observed_at: chrono::DateTime<chrono::Utc>,
+    pub observed_at: jiff::Timestamp,
     pub mem_used_bytes: Option<i64>,
     pub mem_total_bytes: Option<i64>,
     pub swap_used_bytes: Option<i64>,
@@ -41,9 +41,9 @@ pub fn fresh_host(server_id: &str) -> Option<HostSnapshot> {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let snapshot = latest.get(server_id)?;
-    let age = (chrono::Utc::now() - snapshot.observed_at)
-        .to_std()
-        .unwrap_or_default();
+    let age =
+        std::time::Duration::try_from(jiff::Timestamp::now().duration_since(snapshot.observed_at))
+            .unwrap_or_default();
     (age <= max_age).then(|| snapshot.clone())
 }
 
@@ -63,9 +63,9 @@ pub fn fresh(server_id: &str) -> Option<ContainerMetricsSnapshot> {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let snapshot = latest.get(server_id)?;
-    let age = (chrono::Utc::now() - snapshot.observed_at)
-        .to_std()
-        .unwrap_or_default();
+    let age =
+        std::time::Duration::try_from(jiff::Timestamp::now().duration_since(snapshot.observed_at))
+            .unwrap_or_default();
     (age <= max_age).then(|| snapshot.clone())
 }
 
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_is_fresh_until_two_ticks_pass() {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         store(
             "srv-fresh",
             &ContainerMetricsSnapshot {
@@ -85,7 +85,7 @@ mod tests {
         );
         assert!(fresh("srv-fresh").is_some());
 
-        let old = now - chrono::Duration::hours(1);
+        let old = now - std::time::Duration::from_secs(3600);
         store(
             "srv-stale",
             &ContainerMetricsSnapshot {

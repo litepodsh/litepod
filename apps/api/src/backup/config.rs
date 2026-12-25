@@ -168,8 +168,7 @@ pub async fn load(state: &SharedState) -> Result<Option<S3Config>, AppError> {
          FROM backup_s3_targets WHERE is_default = 1",
     )
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     else {
         // Legacy single-row table, kept until the next full migration-lockstep
         // so the read path is one code path for all pre-0049 upgrades.
@@ -179,8 +178,7 @@ pub async fn load(state: &SharedState) -> Result<Option<S3Config>, AppError> {
              FROM s3_config WHERE id = 1",
         )
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         else {
             return Ok(None);
         };
@@ -191,39 +189,17 @@ pub async fn load(state: &SharedState) -> Result<Option<S3Config>, AppError> {
 
 async fn parse_config_row(row: &sqlx::sqlite::SqliteRow) -> Result<Option<S3Config>, AppError> {
     use sqlx::Row;
-    let endpoint_url: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let bucket: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let region: String = row
-        .try_get(2)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let access_key_id: String = row
-        .try_get(3)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let wrapped_dek: Vec<u8> = row
-        .try_get(4)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let dek_nonce: Vec<u8> = row
-        .try_get(5)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let ciphertext: Vec<u8> = row
-        .try_get(6)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let nonce: Vec<u8> = row
-        .try_get(7)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let schedule_enabled: i64 = row
-        .try_get(8)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let schedule_interval: Option<String> = row
-        .try_get(9)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let schedule_time: Option<String> = row
-        .try_get(10)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let endpoint_url: String = row.try_get(0)?;
+    let bucket: String = row.try_get(1)?;
+    let region: String = row.try_get(2)?;
+    let access_key_id: String = row.try_get(3)?;
+    let wrapped_dek: Vec<u8> = row.try_get(4)?;
+    let dek_nonce: Vec<u8> = row.try_get(5)?;
+    let ciphertext: Vec<u8> = row.try_get(6)?;
+    let nonce: Vec<u8> = row.try_get(7)?;
+    let schedule_enabled: i64 = row.try_get(8)?;
+    let schedule_interval: Option<String> = row.try_get(9)?;
+    let schedule_time: Option<String> = row.try_get(10)?;
 
     let master = master_key();
     let mut secret_bytes = decrypt(&master, &wrapped_dek, &dek_nonce, &ciphertext, &nonce)
@@ -251,8 +227,7 @@ pub async fn backup_before_update(state: &SharedState) -> Result<bool, AppError>
         "SELECT backup_before_update FROM backup_s3_targets WHERE is_default = 1",
     )
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(flag.is_some_and(|flag| flag != 0))
 }
 
@@ -264,10 +239,9 @@ pub async fn set_backup_before_update(state: &SharedState, enabled: bool) -> Res
         "UPDATE backup_s3_targets SET backup_before_update = ?1, updated_at = ?2 WHERE is_default = 1",
     )
     .bind(i64::from(enabled))
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .rows_affected();
     if updated == 0 {
         return Err(AppError::ValidationError(
@@ -336,15 +310,14 @@ pub async fn save(
     .bind(enc.dek_nonce)
     .bind(enc.ciphertext)
     .bind(enc.nonce)
-    .bind(chrono::Utc::now().timestamp_millis())
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
+    .bind(crate::utils::now_ms())
     .bind(req.schedule_enabled as i64)
     .bind(req.schedule_interval.clone())
     .bind(req.schedule_time.clone())
     .bind(req.backup_before_update.map(i64::from))
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     Ok(S3ConfigDto {
         endpoint_url: req.endpoint_url.clone(),

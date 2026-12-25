@@ -70,8 +70,7 @@ pub async fn check_application(
         environment_id,
         application_id,
     )
-    .await
-    .map_err(AppError::DatabaseError)?
+    .await?
     .ok_or(AppError::ApplicationNotFound)
 }
 

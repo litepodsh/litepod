@@ -11,8 +11,6 @@
 
 use std::{collections::HashMap, ffi::OsString, sync::Arc, time::Duration};
 
-use chrono::Utc;
-
 use crate::{
     deployment::compose_standalone::json_string,
     dtos::response::AppError,
@@ -374,13 +372,11 @@ pub(crate) async fn reconcile_containers(
     .bind(server_id)
     .bind(scope.claims_deploying())
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut candidates = Vec::new();
     for row in &rows {
         let get = |index: usize| -> Result<String, AppError> {
-            row.try_get(index)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))
+            row.try_get(index).map_err(AppError::from)
         };
         candidates.push((
             get(0)?,
@@ -388,8 +384,7 @@ pub(crate) async fn reconcile_containers(
             get(2)?,
             get(3)?,
             get(4)?,
-            row.try_get::<i64, _>(5)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+            row.try_get::<i64, _>(5)?,
         ));
     }
 
@@ -409,6 +404,8 @@ pub(crate) async fn reconcile_containers(
         if desired == status {
             continue;
         }
+        // The CAS on (status, updated_at) means a deploy pipeline that wrote between
+        // the read and this update always wins.
         let changed = match error_write {
             ErrorWrite::Keep => {
                 sqlx::query(
@@ -416,7 +413,7 @@ pub(crate) async fn reconcile_containers(
                      WHERE application_id = ?3 AND status = ?4 AND updated_at = ?5",
                 )
                 .bind(desired.clone())
-                .bind(Utc::now().timestamp_millis())
+                .bind(crate::utils::now_ms())
                 .bind(application_id.clone())
                 .bind(status.clone())
                 .bind(updated_at)
@@ -434,17 +431,14 @@ pub(crate) async fn reconcile_containers(
                 )
                 .bind(desired.clone())
                 .bind(last_error)
-                .bind(Utc::now().timestamp_millis())
+                .bind(crate::utils::now_ms())
                 .bind(application_id.clone())
                 .bind(status.clone())
                 .bind(updated_at)
                 .execute(&conn)
                 .await
             }
-        }
-        // The CAS on (status, updated_at) means a deploy pipeline that wrote between
-        // the read and this update always wins.
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        }?
         .rows_affected();
         if changed > 0 {
             corrected += 1;
@@ -616,7 +610,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

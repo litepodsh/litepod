@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { cn } from '#lib/utils.js';
+	import ChartDither from './chart-dither.svelte';
 
-	// Columns of small squares over a faint full grid: the console's only chart style.
+	const pattern = $props.id();
 	let {
 		values,
 		cols = 48,
@@ -94,6 +95,7 @@
 		hot = null;
 		onhover?.(null);
 	}}>
+	<defs><ChartDither id={pattern} /></defs>
 	{#each data as v, i (i)}
 		{@const n = v > 0 ? Math.min(rows, Math.max(1, Math.round((v / top) * rows))) : 0}
 		{@const cap = capRows?.[i] ?? rows}
@@ -102,6 +104,7 @@
 			{#if !onhover}<title>{label(i)}{format(v)}</title>{/if}
 			{#each { length: rows }, k (k)}
 				<rect
+					fill={k < n - 1 ? `url(#${pattern})` : 'currentColor'}
 					class={cn('cell', k < n && 'on', k >= cap && k >= n && 'off', picked && 'picked')}
 					x={i * P}
 					y={h - S - k * P}
@@ -115,7 +118,6 @@
 
 <style>
 	.cell {
-		fill: currentColor;
 		opacity: 0.09;
 		transition: opacity 0.2s var(--lp-ease);
 	}
@@ -133,16 +135,16 @@
 	.cell.picked {
 		opacity: 0.35;
 	}
-	.cell.picked.on {
-		opacity: 1;
-	}
+	.cell.picked.on,
 	g:last-of-type .cell.on {
+		fill: currentColor;
 		opacity: 1;
 	}
 	.hovering .cell.on {
 		opacity: 0.32;
 	}
 	.hot .cell.on {
+		fill: currentColor;
 		opacity: 1;
 	}
 	.hot .cell {

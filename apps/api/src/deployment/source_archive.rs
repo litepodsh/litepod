@@ -101,11 +101,10 @@ pub async fn store(
     sqlx::query(
         "UPDATE applications SET source_upload = 1, deploy_type = 'git', git_provider_id = NULL, git_url = NULL, git_branch = NULL, git_repo_full_name = NULL, git_credentials_username = NULL, git_credentials_password_encrypted = NULL, auto_deploy = 0, updated_at = ?1 WHERE id = ?2",
     )
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -152,13 +151,12 @@ pub async fn create_download_link(
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("DELETE FROM source_archive_downloads WHERE expires_at <= ?1")
         .bind(now)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     sqlx::query(
         "INSERT INTO source_archive_downloads (token_hash, application_id, access_token_id, expires_at) VALUES (?1, ?2, ?3, ?4)",
     )
@@ -167,8 +165,7 @@ pub async fn create_download_link(
     .bind(access_token_id)
     .bind(now + DOWNLOAD_LINK_MS)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(format!(
         "{}/api/v1/assistant/downloads/{token}",
         crate::handler::settings::public_base_url(state)
@@ -187,10 +184,9 @@ pub async fn redeem_download(state: &SharedState, token: &str) -> Result<Option<
         "DELETE FROM source_archive_downloads WHERE token_hash = ?1 AND expires_at > ?2 RETURNING application_id, access_token_id",
     )
     .bind(download_token_hash(token))
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let Some((application_id, access_token_id)) = row else {
         return Ok(None);
     };
@@ -233,8 +229,7 @@ async fn connection_may_read(
         )
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
     else {
         return Ok(false);
     };
@@ -278,8 +273,7 @@ pub async fn is_upload(state: &SharedState, application_id: &str) -> Result<bool
     sqlx::query_scalar::<_, i64>("SELECT source_upload FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .map(|flag| flag == 1)
         .ok_or(AppError::ApplicationNotFound)
 }

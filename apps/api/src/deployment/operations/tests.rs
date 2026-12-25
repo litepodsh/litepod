@@ -328,6 +328,53 @@ fn application_domain_route_precedes_litepod_catch_all() {
 }
 
 #[test]
+fn reapplying_existing_routes_keeps_their_order_so_caddy_is_not_reloaded() {
+    for https in [false, true] {
+        let mut config = serde_json::json!({
+            "apps": { "http": { "servers": { "srv0": {
+                "listen": [":80"],
+                "routes": [{ "@id": "litepod-default" }]
+            } } } }
+        });
+        let apply = |config: &mut serde_json::Value, id: &str, host: &str, port: i64| {
+            apply_app_domain_to_config(
+                config,
+                id,
+                host,
+                None,
+                "litepod-api",
+                port,
+                https,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+        };
+        apply(&mut config, "route-a", "a.example.test", 43000);
+        apply(&mut config, "route-b", "b.example.test", 43001);
+        let settled = config.clone();
+        // The relay supervisor re-applies each route in its own pass every 30s; an
+        // unchanged route must not move, or every pass posts a new config to Caddy.
+        apply(&mut config, "route-a", "a.example.test", 43000);
+        assert_eq!(config, settled, "https={https}");
+        apply(&mut config, "route-b", "b.example.test", 43001);
+        assert_eq!(config, settled, "https={https}");
+        // A changed route is still updated where it stands.
+        apply(&mut config, "route-a", "a.example.test", 43002);
+        let routes = config["apps"]["http"]["servers"]["srv0"]["routes"]
+            .as_array()
+            .unwrap();
+        let ids: Vec<_> = routes.iter().map(|route| route["@id"].clone()).collect();
+        assert_eq!(ids, ["route-b", "route-a", "litepod-default"]);
+        assert_eq!(
+            routes[1]["handle"][0]["upstreams"][0]["dial"],
+            "litepod-api:43002"
+        );
+    }
+}
+
+#[test]
 fn maintenance_replaces_the_proxy_and_the_auth_challenge_but_keeps_tls() {
     let mut config = serde_json::json!({
         "apps": {
@@ -810,7 +857,7 @@ mod enqueue_dispatch {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = std::sync::Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

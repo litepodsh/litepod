@@ -9,7 +9,7 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use rig::streaming::StreamingPrompt;
+use rig_agent::streaming::StreamingPrompt;
 
 use crate::{
     assistant::{
@@ -131,12 +131,12 @@ pub async fn run_contextual_turn(
         .into_iter()
         .map(tools::wrappers::wrap)
         .collect();
-    let agent = rig::agent::AgentBuilder::new(model)
+    let agent = rig_agent::agent::AgentBuilder::new(model)
         .preamble(&context.preamble)
         .max_tokens(crate::assistant::config::ANTHROPIC_MAX_TOKENS.into())
         .dynamic_tools(tools)
         .build();
-    let mut tool_context = rig::tool::ToolContext::new();
+    let mut tool_context = rig_agent::tool::ToolContext::new();
     tool_context.insert(ToolRunContext::new(
         context.state.clone(),
         context.organization_id,
@@ -176,7 +176,7 @@ pub async fn run_contextual_turn(
     let mut output = String::new();
     while let Some(item) = stream.next().await {
         match item {
-            Ok(rig::agent::MultiTurnStreamItem::FinalResponse(response)) => {
+            Ok(rig_agent::agent::MultiTurnStreamItem::FinalResponse(response)) => {
                 output = response.output
             }
             Ok(_) => {}

@@ -5,6 +5,7 @@
 //! one organization's MCP route (`auth_middleware`), so nothing past that
 //! point knows OAuth exists.
 
+use crate::utils::{parse_sqlite_timestamp, sqlite_timestamp};
 use axum::{
     Extension, Form, Json, Router,
     extract::{Path, Query, Request, State},
@@ -13,7 +14,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
@@ -32,10 +33,6 @@ const ACCESS_SECONDS: i64 = 3600;
 const REFRESH_DAYS: i64 = 30;
 const MAX_REDIRECT_URIS: usize = 10;
 const MAX_CLIENT_NAME: usize = 80;
-
-fn timestamp(at: chrono::DateTime<Utc>) -> String {
-    at.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string()
-}
 
 /// Where the consent page lives. The UI and the API share an origin in
 /// production; in dev the UI is its own server, named by `LITEPOD_UI_URL`.
@@ -436,11 +433,12 @@ async fn consent_handler(
                 organization_id: &org.organization_id,
                 redirect_uri,
                 code_challenge: request.code_challenge.as_deref().expect("checked"),
-                expires_at: &timestamp(Utc::now() + Duration::minutes(CODE_MINUTES)),
+                expires_at: &sqlite_timestamp(
+                    Timestamp::now() + SignedDuration::from_mins(CODE_MINUTES),
+                ),
             },
         )
-        .await
-        .map_err(AppError::DatabaseError)?;
+        .await?;
         let _ = crate::security::security_events::record(
             &state,
             Some(&user.user_id),
@@ -546,8 +544,7 @@ struct TokenRequest {
 }
 
 fn expired(expires_at: &str) -> bool {
-    chrono::NaiveDateTime::parse_from_str(expires_at, "%Y-%m-%d %H:%M:%S")
-        .map_or(true, |at| Utc::now().naive_utc() > at)
+    parse_sqlite_timestamp(expires_at).map_or(true, |at| Timestamp::now() > at)
 }
 
 /// PKCE S256 (RFC 7636 §4.6).
@@ -689,7 +686,7 @@ async fn mint(
     let access_token_id = uuid::Uuid::now_v7().to_string();
     let access_token = crate::utils::security::generate_token();
     let refresh_token = crate::utils::security::generate_token();
-    let now = Utc::now();
+    let now = Timestamp::now();
     if let Err(error) = crate::git::repositories::personal_access_token::create(
         state,
         &access_token_id,
@@ -698,14 +695,16 @@ async fn mint(
         &access_token,
         &format!("lp_{}", &access_token[..10]),
         "[\"write\"]",
-        Some(&timestamp(now + Duration::seconds(ACCESS_SECONDS))),
+        Some(&sqlite_timestamp(
+            now + SignedDuration::from_secs(ACCESS_SECONDS),
+        )),
         Some(organization_id),
     )
     .await
     {
         return server_error(&error);
     }
-    let refresh_expires_at = timestamp(now + Duration::days(REFRESH_DAYS));
+    let refresh_expires_at = sqlite_timestamp(now + SignedDuration::from_hours(24 * REFRESH_DAYS));
     if let Err(error) = repo::create_refresh(
         state,
         &repo::NewRefresh {

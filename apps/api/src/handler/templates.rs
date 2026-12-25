@@ -39,12 +39,10 @@ async fn context(
     environment_id: &str,
 ) -> Result<(String, String), AppError> {
     let project = project::get_project(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ProjectNotFound)?;
     let environment = project::get_environment(state, organization_id, project_id, environment_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::EnvironmentNotFound)?;
     Ok((project.name, environment.name))
 }
@@ -1084,7 +1082,7 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         migrations::run(&db).await;
         let state = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

@@ -3,7 +3,7 @@
 //! Authorization belongs to the HTTP-side conversation flow, so it is passed
 //! through Rig's host-only `ToolContext`, never derived from model arguments.
 
-use rig::tool::{DynamicTool, ToolContext, ToolExecutionError, ToolOutput};
+use rig_agent::tool::{DynamicTool, ToolContext, ToolExecutionError, ToolOutput};
 
 use crate::{
     assistant::tools::{self, ToolDefinition, ToolOutcome},
@@ -83,7 +83,7 @@ fn to_output(context: &mut ToolContext, outcome: ToolOutcome) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rig::tool::{ToolContext, ToolSet};
+    use rig_agent::tool::{ToolContext, ToolSet};
 
     use super::{ToolRunContext, wrap};
     use crate::assistant::tools::{FunctionDefinition, ToolDefinition};

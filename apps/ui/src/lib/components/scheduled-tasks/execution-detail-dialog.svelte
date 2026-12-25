@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatDurationMs } from '#lib/utils/duration.js';
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import { untrack } from 'svelte';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -26,18 +28,12 @@
 	} from '#lib/clients/scheduled-tasks-client.js';
 	import { describeCron } from '#lib/utils/cron.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import { RUNNER_ICON } from './runner-cards.svelte';
 	import RunLog from './run-log.svelte';
-	import {
-		formatDuration,
-		isActiveRun,
-		runDurationMs,
-		runOutcome,
-		taskHealth,
-	} from './task-utils.js';
+	import { isActiveRun, runDurationMs, runOutcome, taskHealth } from './task-utils.js';
 	import { pollWhileVisible } from '#lib/utils/poll.js';
 
 	// Right-hand sheet for one task: header with actions, then its runs, each
@@ -94,9 +90,7 @@
 			const list = await listScheduledTaskExecutions(organizationId, id);
 			if (id === taskId) executions = list;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.tasks.history_load_failed'),
-			);
+			toastError(error, t('organizations.tasks.history_load_failed'));
 		}
 	}
 
@@ -130,7 +124,7 @@
 			await refresh();
 			onChanged?.();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('organizations.tasks.queue_failed'));
+			toastError(error, t('organizations.tasks.queue_failed'));
 		} finally {
 			queueing = false;
 		}
@@ -156,9 +150,7 @@
 			clearOpen = false;
 			onChanged?.();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.tasks.history_clear_failed'),
-			);
+			toastError(error, t('organizations.tasks.history_clear_failed'));
 		}
 	}
 
@@ -302,7 +294,7 @@
 								<span class="font-mono text-xs text-muted-foreground"
 									>{isActiveRun(execution)
 										? t('organizations.tasks.running')
-										: formatDuration(runDurationMs(execution))}</span>
+										: formatDurationMs(runDurationMs(execution))}</span>
 								<ChevronRightIcon
 									class={cn(
 										'size-4 text-muted-foreground transition-transform duration-300 ease-[var(--lp-ease)] motion-reduce:transition-none',
@@ -310,7 +302,7 @@
 									)} />
 							</button>
 							<p class="ms-[30px] mt-1 text-[12.5px] text-muted-foreground">
-								<span title={new Date(execution.queued_at).toLocaleString()}
+								<span title={formatDateTime(execution.queued_at)}
 									>{relativeTime(execution.queued_at, Date.now(), i18n.locale)}</span
 								>{#if outcome === 'err'}, {execution.status}{#if execution.exit_code !== null},
 										{t('organizations.tasks.exit_code').toLowerCase()}

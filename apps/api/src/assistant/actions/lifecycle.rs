@@ -1,3 +1,4 @@
+pub(super) use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -8,10 +9,6 @@ use crate::{
 
 use super::apply::*;
 use super::types::*;
-
-pub(super) fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 /// The row every write tool writes. Kept in one place so a new tool cannot
 /// forget the expiry, the owner or the route.
@@ -53,8 +50,7 @@ pub(super) async fn store_action(
     .bind(created_at)
     .bind(expires_at)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
 
     audit(
         state,
@@ -110,10 +106,8 @@ pub(super) struct StoredAction {
 pub(super) const COLUMNS: &str = "id, conversation_id, organization_id, project_id, environment_id, application_id, tool, arguments, title, summary, route, status, expires_at, failure";
 
 pub(super) fn read_action(row: &sqlx::sqlite::SqliteRow) -> Result<StoredAction, AppError> {
-    let text = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))
-    };
+    let text =
+        |index: usize| -> Result<String, AppError> { row.try_get(index).map_err(AppError::from) };
     Ok(StoredAction {
         id: text(0)?,
         conversation_id: text(1)?,
@@ -122,22 +116,15 @@ pub(super) fn read_action(row: &sqlx::sqlite::SqliteRow) -> Result<StoredAction,
         environment_id: text(4)?,
         // NULL for the project-scoped tools; the empty string is what the rest
         // of this module reads as "no application".
-        application_id: row
-            .try_get::<Option<String>, _>(5)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
-            .unwrap_or_default(),
+        application_id: row.try_get::<Option<String>, _>(5)?.unwrap_or_default(),
         tool: text(6)?,
         arguments: text(7)?,
         title: text(8)?,
         summary: text(9)?,
         route: text(10)?,
         status: text(11)?,
-        expires_at: row
-            .try_get(12)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        failure: row
-            .try_get(13)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        expires_at: row.try_get(12)?,
+        failure: row.try_get(13)?,
     })
 }
 
@@ -187,8 +174,7 @@ pub async fn list_for_conversation(
     )))
     .bind(conversation_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
 
     let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -226,8 +212,7 @@ pub(super) async fn load(
     .bind(organization_id)
     .bind(&actor.user_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
     read_action(&row)
 }
@@ -249,8 +234,7 @@ pub(super) async fn settle(
     .bind(failure)
     .bind(action_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -364,6 +348,7 @@ pub async fn confirm(
         UPDATE_DOMAIN => apply_update_domain(state, &stored).await,
         DELETE_DOMAIN => apply_delete_domain(state, &stored).await,
         SET_MAINTENANCE => apply_maintenance(state, &stored).await,
+        SET_PREVIEWS => apply_previews(state, &stored).await,
         DEPLOY_STATIC_SITE => apply_static_site(state, actor, &stored).await,
         CREATE_FROM_TEMPLATE => apply_from_template(state, actor, &stored).await,
         DEPLOY_COMPOSE => apply_deploy_compose(state, actor, &stored).await,
@@ -495,13 +480,10 @@ pub async fn confirm_mcp_upload(
     )
     .bind(action_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
-    let column = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))
-    };
+    let column =
+        |index: usize| -> Result<String, AppError> { row.try_get(index).map_err(AppError::from) };
     let (organization_id, proposed_by, conversation_id, tool) =
         (column(0)?, column(1)?, column(2)?, column(3)?);
     if !crate::assistant::capabilities::mcp_auto_confirm(exec_action(&tool)) {
@@ -517,8 +499,7 @@ pub async fn confirm_mcp_upload(
     )))
     .bind(&proposed_by)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|row| crate::git::repositories::user::identity_from(state, &row, 0))
     .filter(|identity| identity.is_active)
     .ok_or(AppError::InsufficientPermissions)?;

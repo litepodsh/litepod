@@ -135,8 +135,7 @@ pub async fn eligible_organizations_handler(
 ) -> Result<impl IntoResponse, AppError> {
     let organizations = if state.is_cloud {
         organization::list_admin_organizations_for_user(&state, &auth_user.user_id)
-            .await
-            .map_err(AppError::DatabaseError)?
+            .await?
             .into_iter()
             .map(|row| crate::dtos::organization::OrganizationDto {
                 id: row.id,

@@ -3,7 +3,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import SettingsSection from '#lib/components/projects/settings-section.svelte';
 	import { onboardingState, runOnboardingAction } from '#lib/state/onboarding.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let busy = $state(false);
@@ -14,9 +14,7 @@
 			await runOnboardingAction({ action: 'reset' });
 			toast.success(t('account.getting_started.ready'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('account.getting_started.start_failed'),
-			);
+			toastError(error, t('account.getting_started.start_failed'));
 		} finally {
 			busy = false;
 		}

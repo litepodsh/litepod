@@ -2,6 +2,7 @@ pub mod clickhouse;
 pub mod connection;
 pub mod dragonflydb;
 pub mod helpers;
+mod input;
 pub mod keydb;
 pub mod mariadb;
 pub mod mongodb;

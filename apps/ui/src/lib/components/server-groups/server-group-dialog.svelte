@@ -14,7 +14,7 @@
 	} from '#lib/clients/server-group-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { osLabel } from '#lib/utils/os-label.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { fade } from 'svelte/transition';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -177,9 +177,7 @@
 			onSaved?.(saved);
 			open = false;
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.server_groups.save_failed'),
-			);
+			toastError(err, t('organizations.server_groups.save_failed'));
 		} finally {
 			saving = false;
 		}

@@ -1,4 +1,4 @@
-use chrono::Utc;
+pub(super) use crate::utils::now_ms;
 use podman_api::{
     models,
     opts::{ContainerCreateOpts, ContainerCreateOptsBuilder, ContainerRestartPolicy},
@@ -199,10 +199,6 @@ pub(crate) fn managed_container_builder(
         .restart_policy(policy)
 }
 
-pub(super) fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
 pub(super) fn short_application_suffix(application_id: &str) -> &str {
     let final_uuid_section = application_id.rsplit('-').next().unwrap_or(application_id);
     final_uuid_section.get(..6).unwrap_or(final_uuid_section)
@@ -219,17 +215,12 @@ pub(crate) async fn app_container_port(
         sqlx::query("SELECT deploy_type, container_port FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
     else {
         return Ok(CONTAINER_PORT);
     };
-    let deploy_type: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let port: Option<i64> = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let deploy_type: String = row.try_get(0)?;
+    let port: Option<i64> = row.try_get(1)?;
     Ok(if deploy_type == "git" {
         port.unwrap_or(CONTAINER_PORT)
     } else {

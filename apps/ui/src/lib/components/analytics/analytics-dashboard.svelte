@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
 	import LinePanel from './line-panel.svelte';
 	import {
 		compactNumber,
@@ -8,7 +9,6 @@
 		type SlowEntry,
 		type TopEntry,
 	} from '#lib/clients/analytics-client.js';
-	import { formatBytes } from '#lib/clients/container-metrics-client.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
 	/** The dense, Grafana-style view of the same data as the overview. */
@@ -227,7 +227,7 @@
 								<td class="py-2">
 									<span class="block h-1.5 overflow-hidden rounded-[3px] bg-muted">
 										<i
-											class="block h-full rounded-[3px] bg-primary"
+											class="lp-chart-bar block h-full rounded-[3px] bg-primary"
 											style="width: {((row.avg_ms ?? 0) / slowest) * 100}%"></i>
 									</span>
 								</td>
@@ -270,7 +270,7 @@
 							<td class="py-2">
 								<span class="block h-1.5 overflow-hidden rounded-[3px] bg-muted">
 									<i
-										class="block h-full rounded-[3px] bg-primary"
+										class="lp-chart-bar block h-full rounded-[3px] bg-primary"
 										style="width: {(row.requests / top) * 100}%"></i>
 								</span>
 							</td>

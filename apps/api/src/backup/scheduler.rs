@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{NaiveTime, Utc};
+use jiff::{SignedDuration, Timestamp, civil::Time, tz::Offset};
 
 use crate::backup::config;
 use crate::state::state::SharedState;
@@ -41,8 +41,9 @@ async fn tick(state: &SharedState) -> Result<(), String> {
         return Ok(());
     };
 
-    let now = Utc::now();
-    if now.time() < schedule_time {
+    let now = Timestamp::now();
+    let utc = Offset::UTC.to_datetime(now);
+    if utc.time() < schedule_time {
         return Ok(());
     }
 
@@ -51,8 +52,8 @@ async fn tick(state: &SharedState) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let due = match (interval, last_scheduled_at) {
         (_, None) => true,
-        ("daily", Some(last)) => last.date_naive() < now.date_naive(),
-        ("weekly", Some(last)) => now.signed_duration_since(last) >= chrono::Duration::days(7),
+        ("daily", Some(last)) => Offset::UTC.to_datetime(last).date() < utc.date(),
+        ("weekly", Some(last)) => now.duration_since(last) >= SignedDuration::from_hours(7 * 24),
         _ => false,
     };
     if !due {
@@ -69,28 +70,32 @@ async fn tick(state: &SharedState) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_time(value: &str) -> Option<NaiveTime> {
+fn parse_time(value: &str) -> Option<Time> {
     let (hour, minute) = value.split_once(':')?;
-    NaiveTime::from_hms_opt(hour.trim().parse().ok()?, minute.trim().parse().ok()?, 0)
+    Time::new(hour.trim().parse().ok()?, minute.trim().parse().ok()?, 0, 0).ok()
 }
 
 async fn last_scheduled_run(
     state: &SharedState,
-) -> Result<Option<chrono::DateTime<Utc>>, crate::dtos::response::AppError> {
-    use crate::dtos::response::AppError;
+) -> Result<Option<Timestamp>, crate::dtos::response::AppError> {
     use sqlx::Row;
     let conn = crate::git::repositories::db::get_conn(state).await;
     let Some(row) = sqlx::query(
         "SELECT started_at FROM backup_history WHERE triggered_by = 'scheduled' ORDER BY started_at DESC LIMIT 1",
     )
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     else {
         return Ok(None);
     };
-    let started_at: i64 = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    Ok(chrono::DateTime::from_timestamp_millis(started_at))
+    let started_at: i64 = row.try_get(0)?;
+    Ok(Timestamp::from_millisecond(started_at).ok())
+}
+
+#[test]
+fn backup_schedule_accepts_hours_and_minutes_only() {
+    assert_eq!(parse_time(" 7:05 "), Some(jiff::civil::time(7, 5, 0, 0)));
+    for invalid in ["24:00", "12:60", "12:00:30", "12"] {
+        assert_eq!(parse_time(invalid), None);
+    }
 }

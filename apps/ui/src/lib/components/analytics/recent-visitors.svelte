@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import CopyIcon from '@lucide/svelte/icons/copy';
@@ -15,7 +16,6 @@
 		type VisitorEntry,
 		type AnalyticsApp,
 	} from '#lib/clients/analytics-client.js';
-	import { formatBytes } from '#lib/clients/container-metrics-client.js';
 	import { clientLabel } from './client-label';
 	import { countryName, flag } from '#lib/utils/countries.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';

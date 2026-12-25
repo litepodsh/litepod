@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime, formatSqliteDate } from '#lib/utils/date-time.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
@@ -27,7 +28,7 @@
 	import TerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import AuditLogDetail from './audit-log-detail.svelte';
 	import { updateOrganization, type OrganizationDto } from '#lib/clients/organization-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -95,10 +96,6 @@
 		}
 	});
 
-	function formatDate(value: string) {
-		return new Date(value.endsWith('Z') ? value : `${value}Z`).toLocaleString();
-	}
-
 	function buildFilters(): AuditLogFilters | undefined {
 		const filters: AuditLogFilters = {};
 		if (filterAction) filters.action = filterAction;
@@ -145,7 +142,7 @@
 			});
 			hasMore = logs.length === PAGE_SIZE;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.audit_logs.load_failed'));
+			toastError(err, t('organizations.audit_logs.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -179,9 +176,7 @@
 			logs = [...logs, ...next];
 			hasMore = next.length === PAGE_SIZE;
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.audit_logs.load_more_failed'),
-			);
+			toastError(err, t('organizations.audit_logs.load_more_failed'));
 		} finally {
 			loadingMore = false;
 		}
@@ -202,7 +197,7 @@
 			organization.audit_logs_enabled = updated.audit_logs_enabled;
 		} catch (err) {
 			organization.audit_logs_enabled = previous;
-			toast.error(err instanceof Error ? err.message : t('organizations.audit_logs.update_failed'));
+			toastError(err, t('organizations.audit_logs.update_failed'));
 		} finally {
 			togglingAudit = false;
 		}
@@ -222,19 +217,10 @@
 			toast.success(t('organizations.audit_logs.retention_updated'));
 		} catch (err) {
 			retentionDays = organization.audit_logs_retention_days;
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.audit_logs.retention_failed'),
-			);
+			toastError(err, t('organizations.audit_logs.retention_failed'));
 		} finally {
 			savingRetention = false;
 		}
-	}
-
-	/** SQLite's own `datetime()` format (`YYYY-MM-DD HH:MM:SS`, UTC) — matches
-	 *  how `audit_logs.created_at` is stored, so the API can compare as plain
-	 *  strings with no parsing on its side. */
-	function formatSqliteDate(date: Date): string {
-		return date.toISOString().slice(0, 19).replace('T', ' ');
 	}
 
 	function exportWindow(): { from?: string; to?: string } {
@@ -459,7 +445,10 @@
 				{#if entry.from_cli}
 					<TerminalIcon class="size-3.5 shrink-0" aria-label="Litepod CLI" role="img" />
 				{/if}
-				<span class="truncate">{entry.actor_name || entry.actor_email || t('organizations.audit_logs.deleted_user')}</span>
+				<span class="truncate"
+					>{entry.actor_name ||
+						entry.actor_email ||
+						t('organizations.audit_logs.deleted_user')}</span>
 			</p>
 			{#if entry.actor_name && entry.actor_email}
 				<p class="text-muted-foreground truncate text-xs">{entry.actor_email}</p>
@@ -537,7 +526,7 @@
 						<p class="text-muted-foreground text-sm">{@render target(entry)}</p>
 					{/if}
 					<p class="text-muted-foreground text-xs">
-						{formatDate(entry.created_at)}
+						{formatDateTime(entry.created_at)}
 						{#if entry.source_ip}· <span class="font-mono">{entry.source_ip}</span>{/if}
 					</p>
 				</div>
@@ -559,7 +548,7 @@
 					{#each logs as entry (entry.id)}
 						<Table.Row class="hover:bg-muted/40 cursor-pointer" onclick={() => selectEntry(entry)}>
 							<Table.Cell class="whitespace-nowrap text-sm">
-								{formatDate(entry.created_at)}
+								{formatDateTime(entry.created_at)}
 								{#if entry.source_ip}
 									<p class="text-muted-foreground font-mono text-xs">{entry.source_ip}</p>
 								{/if}

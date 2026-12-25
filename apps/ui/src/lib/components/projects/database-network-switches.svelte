@@ -5,7 +5,11 @@
 	import type { ResourceNetworkLinkDto } from '#lib/clients/project-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
-	let { links, loading, onToggle }: {
+	let {
+		links,
+		loading,
+		onToggle,
+	}: {
 		links: ResourceNetworkLinkDto[];
 		loading: boolean;
 		onToggle: (resourceId: string, linked: boolean) => Promise<void>;
@@ -26,7 +30,10 @@
 </script>
 
 {#if loading && !links.length}
-	<SkeletonRows rows={1} height="h-16" label={t('projects.application_networks.loading_database_resources')} />
+	<SkeletonRows
+		rows={1}
+		height="h-16"
+		label={t('projects.application_networks.loading_database_resources')} />
 {:else if !links.length}
 	<p class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
 		{t('projects.application_networks.no_database_resources')}

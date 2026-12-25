@@ -2,7 +2,7 @@
 //!
 //! One [`Hooks`] instance is built per run: it owns the conversation id and
 //! the [`SharedState`] it needs to write, and implements rig's
-//! [`AgentHook`](rig::agent::AgentHook) so the runner invokes us at every
+//! [`AgentHook`](rig_agent::agent::AgentHook) so the runner invokes us at every
 //! lifecycle point. We do not steer the run — `on_tool_call` always returns
 //! `ToolCallAction::Run` and `on_invalid_tool_call` returns `None` (default
 //! rig retry) — we only observe and persist. The actual tool execution stays
@@ -26,12 +26,12 @@
 //!
 //! Other lifecycle hooks log via `tracing` and do not mutate state.
 
-use rig::agent::{
+use rig::message::{AssistantContent, ToolResultContent};
+use rig_agent::agent::{
     AgentHook, CompletionCallAction, CompletionCallEvent, CompletionResponseEvent, HookContext,
     InvalidToolCallAction, ModelTurnAction, ObservationAction, StreamResponseFinish,
     ToolCallAction, ToolResultAction,
 };
-use rig::message::{AssistantContent, ToolResultContent};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -121,7 +121,7 @@ impl AgentHook for Hooks {
     async fn on_model_turn_finished(
         &self,
         _ctx: &HookContext,
-        event: rig::agent::ModelTurnFinished<'_>,
+        event: rig_agent::agent::ModelTurnFinished<'_>,
     ) -> ModelTurnAction {
         let mut text = String::new();
         let mut calls = Vec::new();
@@ -193,7 +193,7 @@ impl AgentHook for Hooks {
     async fn on_invalid_tool_call(
         &self,
         _ctx: &HookContext,
-        _event: &rig::agent::InvalidToolCallContext,
+        _event: &rig_agent::agent::InvalidToolCallContext,
     ) -> Option<InvalidToolCallAction> {
         None
     }
@@ -203,7 +203,7 @@ impl AgentHook for Hooks {
     async fn on_tool_call(
         &self,
         _ctx: &HookContext,
-        event: rig::agent::ToolCall<'_>,
+        event: rig_agent::agent::ToolCall<'_>,
     ) -> ToolCallAction {
         let _ = self.event_tx.as_ref().map(|tx| {
             tx.send(Event::ToolStarted {
@@ -224,7 +224,7 @@ impl AgentHook for Hooks {
     async fn on_tool_result(
         &self,
         _ctx: &HookContext,
-        event: rig::agent::ToolResultEvent<'_>,
+        event: rig_agent::agent::ToolResultEvent<'_>,
     ) -> ToolResultAction {
         let mut text = String::new();
         let mut had_text = false;
@@ -282,7 +282,7 @@ impl AgentHook for Hooks {
     async fn on_text_delta(
         &self,
         _ctx: &HookContext,
-        event: rig::agent::TextDelta<'_>,
+        event: rig_agent::agent::TextDelta<'_>,
     ) -> ObservationAction {
         let _ = self
             .event_tx
@@ -294,7 +294,7 @@ impl AgentHook for Hooks {
     async fn on_reasoning_delta(
         &self,
         _ctx: &HookContext,
-        _event: rig::agent::ReasoningDelta<'_>,
+        _event: rig_agent::agent::ReasoningDelta<'_>,
     ) -> ObservationAction {
         ObservationAction::Continue
     }
@@ -302,7 +302,7 @@ impl AgentHook for Hooks {
     async fn on_tool_call_delta(
         &self,
         _ctx: &HookContext,
-        _event: rig::agent::ToolCallDelta<'_>,
+        _event: rig_agent::agent::ToolCallDelta<'_>,
     ) -> ObservationAction {
         ObservationAction::Continue
     }
@@ -350,10 +350,9 @@ async fn store_message(
     .bind(tool_call_id)
     .bind(tool_name)
     .bind(tool_arguments)
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(|error| crate::dtos::response::AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -364,11 +363,10 @@ async fn touch_conversation(
 ) -> Result<(), crate::dtos::response::AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("UPDATE assistant_conversations SET updated_at = ?1 WHERE id = ?2")
-        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .bind(conversation_id)
         .execute(&conn)
-        .await
-        .map_err(|error| crate::dtos::response::AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 

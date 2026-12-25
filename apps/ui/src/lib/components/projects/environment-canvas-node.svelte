@@ -5,7 +5,9 @@
 	import type { EnvironmentNodeData } from '#lib/utils/environment-graph.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
-	let { data }: {
+	let {
+		data,
+	}: {
 		data: EnvironmentNodeData & {
 			resource: Snippet<[string]>;
 			applicationHref: (id: string) => string;

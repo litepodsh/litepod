@@ -26,9 +26,7 @@ pub async fn ensure_routes(
     if !domain_markers::has_markers(&env) {
         return Ok(Vec::new());
     }
-    let ports = project::get_catalog_ports(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let ports = project::get_catalog_ports(state, application_id).await?;
     let required = domain_markers::required_routes(&env, &ports, compose)
         .map_err(AppError::ValidationError)?;
     let existing = proxy_routes::list(state, application_id).await?;
@@ -88,9 +86,7 @@ pub async fn resolve_runtime_env(
     if !domain_markers::has_markers(&env) {
         return Ok(env);
     }
-    let ports = project::get_catalog_ports(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let ports = project::get_catalog_ports(state, application_id).await?;
     let routes = proxy_routes::list(state, application_id).await?;
     let domains = domains::list(state, application_id).await?;
     domain_markers::resolve_env(
@@ -126,9 +122,7 @@ pub async fn validate_env(
         ));
     }
     let compose = stored_compose(state, application_id).await?;
-    let ports = project::get_catalog_ports(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let ports = project::get_catalog_ports(state, application_id).await?;
     domain_markers::required_routes(env, &ports, &compose)
         .map(|_| ())
         .map_err(AppError::ValidationError)
@@ -147,9 +141,7 @@ pub async fn references_route(
         return Ok(false);
     }
     let compose = stored_compose(state, application_id).await?;
-    let ports = project::get_catalog_ports(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let ports = project::get_catalog_ports(state, application_id).await?;
     Ok(domain_markers::required_routes(&env, &ports, &compose)
         .map(|routes| {
             routes
@@ -167,18 +159,14 @@ pub async fn describe(
     state: &SharedState,
     application_id: &str,
 ) -> Result<DomainMarkersDto, AppError> {
-    let (requires_https, url_persisted) = project::get_catalog_flags(state, application_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let (requires_https, url_persisted) = project::get_catalog_flags(state, application_id).await?;
     let env = decrypted_environment(state, application_id, "runtime").await?;
     let mut markers = Vec::new();
     if domain_markers::has_markers(&env) {
         let compose = stored_compose(state, application_id)
             .await
             .unwrap_or_default();
-        let ports = project::get_catalog_ports(state, application_id)
-            .await
-            .map_err(AppError::DatabaseError)?;
+        let ports = project::get_catalog_ports(state, application_id).await?;
         let addresses = domain_markers::addresses(
             &proxy_routes::list(state, application_id).await?,
             &domains::list(state, application_id).await?,

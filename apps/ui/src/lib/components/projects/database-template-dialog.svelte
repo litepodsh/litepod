@@ -20,15 +20,65 @@
 	import ClickHouseIcon from '#lib/components/icons/clickhouse-icon.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 
-	type DatabaseTemplate =
-		| 'catalog'
-		| 'postgres'
-		| 'mariadb'
-		| 'dragonflydb'
-		| 'keydb'
-		| 'sqlserver'
-		| 'mongodb'
-		| 'clickhouse';
+	const templates = $derived([
+		{
+			name: 'PostgreSQL',
+			description: t('projects.template_common.relational_database'),
+			success: t('projects.environment.created_postgres'),
+			Icon: PostgresIcon,
+			iconClass: 'size-7 text-primary',
+			Form: PostgresTemplateDialog,
+		},
+		{
+			name: 'MariaDB',
+			description: t('projects.template_common.relational_database'),
+			success: t('projects.environment.created_mariadb'),
+			Icon: MariaDbIcon,
+			iconClass: 'size-7',
+			Form: MariaDbTemplateDialog,
+		},
+		{
+			name: 'DragonflyDB',
+			description: t('projects.template_common.redis_compatible_database'),
+			success: t('projects.environment.created_dragonfly'),
+			Icon: DragonflyDbIcon,
+			iconClass: 'size-7',
+			Form: DragonflyDbTemplateDialog,
+		},
+		{
+			name: 'KeyDB',
+			description: t('projects.template_common.redis_compatible_database'),
+			success: t('projects.environment.created_keydb'),
+			Icon: KeyDbIcon,
+			iconClass: 'size-7',
+			Form: KeyDbTemplateDialog,
+		},
+		{
+			name: t('projects.template_catalog.mssql_developer_edition'),
+			description: t('projects.template_catalog.microsoft_sql_server'),
+			success: t('projects.environment.created_sqlserver'),
+			Icon: SqlServerIcon,
+			iconClass: 'size-7',
+			Form: SqlServerTemplateDialog,
+		},
+		{
+			name: 'MongoDB',
+			description: t('projects.template_common.document_database'),
+			success: t('projects.environment.created_mongodb'),
+			Icon: MongoDbIcon,
+			iconClass: 'size-7',
+			Form: MongoDbTemplateDialog,
+		},
+		{
+			name: 'ClickHouse',
+			description: t('projects.template_common.analytical_database'),
+			success: t('projects.environment.created_clickhouse'),
+			Icon: ClickHouseIcon,
+			iconClass: 'size-7 text-primary',
+			Form: ClickHouseTemplateDialog,
+		},
+	]);
+
 	type Created = { application: ApplicationDto };
 
 	let {
@@ -37,29 +87,17 @@
 		projectId,
 		environmentId,
 		servers = [],
-		onPostgresCreated,
-		onMariaDbCreated,
-		onDragonflyDbCreated,
-		onKeyDbCreated,
-		onSqlServerCreated,
-		onMongoDbCreated,
-		onClickHouseCreated,
+		onCreated,
 	}: {
 		open?: boolean;
 		organizationId: string;
 		projectId: string;
 		environmentId: string;
 		servers?: ServerSummaryDto[];
-		onPostgresCreated: (created: Created) => Promise<void>;
-		onMariaDbCreated: (created: Created) => Promise<void>;
-		onDragonflyDbCreated: (created: Created) => Promise<void>;
-		onKeyDbCreated: (created: Created) => Promise<void>;
-		onSqlServerCreated: (created: Created) => Promise<void>;
-		onMongoDbCreated: (created: Created) => Promise<void>;
-		onClickHouseCreated: (created: Created) => Promise<void>;
+		onCreated: (created: Created, message: string) => Promise<void>;
 	} = $props();
 
-	let selected = $state<DatabaseTemplate>('catalog');
+	let selected = $state<number | null>(null);
 	let serverId = $state('');
 
 	function close() {
@@ -67,7 +105,7 @@
 	}
 
 	function returnToCatalog() {
-		selected = 'catalog';
+		selected = null;
 	}
 
 	$effect(() => {
@@ -78,7 +116,7 @@
 					: (servers.find((s) => s.name.toLowerCase().includes('local'))?.id ?? '');
 		}
 		if (!open) {
-			selected = 'catalog';
+			selected = null;
 			serverId = '';
 		}
 	});
@@ -86,7 +124,7 @@
 
 <Dialog.Root bind:open>
 	<DialogScrollContent class="sm:max-w-3xl">
-		{#if selected === 'catalog'}
+		{#if selected === null}
 			<Dialog.Header>
 				<Dialog.Title>{t('projects.template_catalog.create_database')}</Dialog.Title>
 				<Dialog.Description
@@ -106,145 +144,28 @@
 					</p>{/if}
 			</div>
 			<div class="grid gap-3 sm:grid-cols-2">
-				<button
-					type="button"
-					class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-					onclick={() => (selected = 'postgres')}
-					><PostgresIcon class="size-7 text-primary" /><span
-						><span class="block font-medium">PostgreSQL</span><span
-							class="text-sm text-muted-foreground"
-							>{t('projects.template_common.relational_database')}</span
-						></span
-					></button>
-				<button
-					type="button"
-					class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-					onclick={() => (selected = 'mariadb')}
-					><MariaDbIcon class="size-7" /><span
-						><span class="block font-medium">MariaDB</span><span
-							class="text-sm text-muted-foreground"
-							>{t('projects.template_common.relational_database')}</span
-						></span
-					></button>
-				<button
-					type="button"
-					class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-					onclick={() => (selected = 'dragonflydb')}
-					><DragonflyDbIcon class="size-7" /><span
-						><span class="block font-medium">DragonflyDB</span><span
-							class="text-sm text-muted-foreground"
-							>{t('projects.template_common.redis_compatible_database')}</span
-						></span
-					></button>
-				<button
-					type="button"
-					class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-					onclick={() => (selected = 'keydb')}
-					><KeyDbIcon class="size-7" /><span
-						><span class="block font-medium">KeyDB</span><span class="text-sm text-muted-foreground"
-							>{t('projects.template_common.redis_compatible_database')}</span
-						></span
-					></button>
-				<button
-					type="button"
-					class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-					onclick={() => (selected = 'sqlserver')}
-					><SqlServerIcon class="size-7" /><span
-						><span class="block font-medium"
-							>{t('projects.template_catalog.mssql_developer_edition')}</span
-						><span class="text-sm text-muted-foreground"
-							>{t('projects.template_catalog.microsoft_sql_server')}</span
-						></span
-					></button>
-				<button
-					type="button"
-					class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-					onclick={() => (selected = 'mongodb')}
-					><MongoDbIcon class="size-7" /><span
-						><span class="block font-medium">MongoDB</span><span
-							class="text-sm text-muted-foreground"
-							>{t('projects.template_common.document_database')}</span
-						></span
-					></button>
-				<button
-					type="button"
-					class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-					onclick={() => (selected = 'clickhouse')}
-					><ClickHouseIcon class="size-7 text-primary" /><span
-						><span class="block font-medium">ClickHouse</span><span
-							class="text-sm text-muted-foreground"
-							>{t('projects.template_common.analytical_database')}</span
-						></span
-					></button>
+				{#each templates as template, index (template.Form)}
+					<button
+						type="button"
+						class="flex items-center gap-3 rounded-xl border p-4 text-left transition-colors hover:border-primary/50 hover:bg-accent"
+						onclick={() => (selected = index)}>
+						<template.Icon class={template.iconClass} />
+						<span>
+							<span class="block font-medium">{template.name}</span>
+							<span class="text-sm text-muted-foreground">{template.description}</span>
+						</span>
+					</button>
+				{/each}
 			</div>
-		{:else if selected === 'postgres'}
-			<PostgresTemplateDialog
+		{:else}
+			{@const template = templates[selected]}
+			<template.Form
 				{organizationId}
 				{projectId}
 				{environmentId}
 				{servers}
 				{serverId}
-				onCreated={onPostgresCreated}
-				onBack={returnToCatalog}
-				onCancel={close} />
-		{:else if selected === 'mariadb'}
-			<MariaDbTemplateDialog
-				{organizationId}
-				{projectId}
-				{environmentId}
-				{servers}
-				{serverId}
-				onCreated={onMariaDbCreated}
-				onBack={returnToCatalog}
-				onCancel={close} />
-		{:else if selected === 'dragonflydb'}
-			<DragonflyDbTemplateDialog
-				{organizationId}
-				{projectId}
-				{environmentId}
-				{servers}
-				{serverId}
-				onCreated={onDragonflyDbCreated}
-				onBack={returnToCatalog}
-				onCancel={close} />
-		{:else if selected === 'keydb'}
-			<KeyDbTemplateDialog
-				{organizationId}
-				{projectId}
-				{environmentId}
-				{servers}
-				{serverId}
-				onCreated={onKeyDbCreated}
-				onBack={returnToCatalog}
-				onCancel={close} />
-		{:else if selected === 'sqlserver'}
-			<SqlServerTemplateDialog
-				{organizationId}
-				{projectId}
-				{environmentId}
-				{servers}
-				{serverId}
-				onCreated={onSqlServerCreated}
-				onBack={returnToCatalog}
-				onCancel={close} />
-		{:else if selected === 'mongodb'}
-			<MongoDbTemplateDialog
-				{organizationId}
-				{projectId}
-				{environmentId}
-				{servers}
-				{serverId}
-				onCreated={onMongoDbCreated}
-				onBack={returnToCatalog}
-				onCancel={close} />
-		{:else if selected === 'clickhouse'}
-			<ClickHouseTemplateDialog
-				{organizationId}
-				{projectId}
-				{environmentId}
-				{servers}
-				{serverId}
-				onCreated={onClickHouseCreated}
+				onCreated={(created: Created) => onCreated(created, template.success)}
 				onBack={returnToCatalog}
 				onCancel={close} />
 		{/if}

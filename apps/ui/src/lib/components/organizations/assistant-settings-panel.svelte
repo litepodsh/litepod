@@ -6,7 +6,7 @@
 	 * false, and the sidebar hides the switch entirely, so nobody discovers a
 	 * feature that would only tell them it is unavailable.
 	 */
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import SoftSwitch from '#lib/components/custom/soft-switch.svelte';
 	import { updateOrganization, type OrganizationDto } from '#lib/clients/organization-client.js';
@@ -36,9 +36,7 @@
 			);
 		} catch (error) {
 			organization.assistant_enabled = previous;
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.assistant.update_failed'),
-			);
+			toastError(error, t('organizations.assistant.update_failed'));
 		} finally {
 			saving = false;
 		}

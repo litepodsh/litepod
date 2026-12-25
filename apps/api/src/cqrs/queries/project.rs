@@ -84,18 +84,13 @@ pub async fn get_project(
     project_id: &str,
 ) -> Result<ProjectDetailDto, AppError> {
     let project = project::get_project(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .ok_or(AppError::ProjectNotFound)?;
-    let environment_rows = project::list_environments(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let environment_rows = project::list_environments(state, organization_id, project_id).await?;
     let mut environments = Vec::with_capacity(environment_rows.len());
     for environment in environment_rows {
         let application_rows =
-            project::list_applications(state, organization_id, project_id, &environment.id)
-                .await
-                .map_err(AppError::DatabaseError)?;
+            project::list_applications(state, organization_id, project_id, &environment.id).await?;
         let mut applications = Vec::with_capacity(application_rows.len());
         for application in application_rows {
             applications.push(application_dto(state, application).await?);
@@ -131,8 +126,7 @@ pub async fn get_application(
         environment_id,
         application_id,
     )
-    .await
-    .map_err(AppError::DatabaseError)?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
     let mut dto = application_dto(state, application).await?;
     if let Some(server) = &mut dto.server

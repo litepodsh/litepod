@@ -1,4 +1,5 @@
 <script module lang="ts">
+	import { markerAlphabet, randomString } from '#lib/utils/env-secret-markers.js';
 	type Monaco = typeof import('monaco-editor');
 
 	const SCRAMBLE_COMMAND = 'litepod.scrambleSecret';
@@ -41,11 +42,6 @@
 		if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
 		const alphabet = markerAlphabet(marker);
-		const noise = (count: number) =>
-			Array.from(
-				crypto.getRandomValues(new Uint8Array(count)),
-				(byte) => alphabet[byte % alphabet.length],
-			).join('');
 
 		const step = (frame: number) => {
 			if (model.isDisposed()) {
@@ -61,7 +57,7 @@
 			}
 			const revealed = Math.ceil((value.length * frame) / SCRAMBLE_FRAMES);
 			model.applyEdits([
-				{ range, text: value.slice(0, revealed) + noise(value.length - revealed) },
+				{ range, text: value.slice(0, revealed) + randomString(alphabet, value.length - revealed) },
 			]);
 			if (frame >= SCRAMBLE_FRAMES) {
 				stopScramble();
@@ -82,7 +78,6 @@
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import {
 		generateSecret,
-		markerAlphabet,
 		markerStart,
 		SECRET_MARKER_DOCS,
 		SECRET_MARKER_PRESETS,

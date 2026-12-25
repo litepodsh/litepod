@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -80,7 +81,7 @@
 			}));
 			void pollStats();
 		} catch (error) {
-			loadError = error instanceof Error ? error.message : t('common.home.projects_load_failed');
+			loadError = getErrorMessage(error, t('common.home.projects_load_failed'));
 			toast.error(loadError);
 		} finally {
 			loading = false;

@@ -6,8 +6,6 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
-
 use crate::state::state::SharedState;
 
 use super::dispatch::{self, SendOutcome};
@@ -122,7 +120,7 @@ async fn deliver(state: &SharedState, delivery: repository::DueDelivery) {
                 retry_in_secs = retry_after.as_secs(),
                 "notification rate limited, retrying later"
             );
-            let next = Utc::now().timestamp_millis() + retry_after.as_millis() as i64;
+            let next = crate::utils::now_ms() + retry_after.as_millis() as i64;
             let _ = repository::mark_retry(
                 state,
                 &delivery.id,
@@ -166,7 +164,7 @@ async fn requeue_or_kill(
                 error = %error,
                 "notification attempt failed, will retry"
             );
-            let next = Utc::now().timestamp_millis() + delay.as_millis() as i64;
+            let next = crate::utils::now_ms() + delay.as_millis() as i64;
             let _ = repository::mark_retry(state, id, attempt, next, error).await;
         }
         None => {

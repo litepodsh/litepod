@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	/**
 	 * Add or edit one model connection.
 	 *
@@ -104,7 +105,7 @@
 			onsaved?.(saved);
 			open = false;
 		} catch (error) {
-			failure = error instanceof Error ? error.message : t('common.connections.save_failed');
+			failure = getErrorMessage(error, t('common.connections.save_failed'));
 		} finally {
 			saving = false;
 		}

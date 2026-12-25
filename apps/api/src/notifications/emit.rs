@@ -79,7 +79,7 @@ pub async fn notify_deployment_finished(
     if status != "succeeded" && status != "failed" {
         return;
     }
-    let finished_at = chrono::Utc::now().timestamp_millis();
+    let finished_at = crate::utils::now_ms();
     let Some(context) = deployment_context(state, run_id, finished_at).await else {
         return;
     };

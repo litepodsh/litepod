@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::state::SharedState;
@@ -235,7 +235,7 @@ fn journal(
             previous_tags,
             phase,
             error,
-            updated_at: Utc::now(),
+            updated_at: Timestamp::now(),
         },
     ) {
         tracing::warn!(%error, "core update: could not persist journal");

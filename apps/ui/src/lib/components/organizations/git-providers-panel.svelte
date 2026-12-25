@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
@@ -27,7 +28,7 @@
 		type GitProviderDto,
 		type GitProviderInput,
 	} from '#lib/clients/git-provider-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import { invalidateOnboarding } from '#lib/state/onboarding.svelte.js';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -105,7 +106,7 @@
 			await loadGithubApps();
 			await handleCallback();
 		} catch (caught) {
-			error = caught instanceof Error ? caught.message : t('operations.git_providers.load_failed');
+			error = getErrorMessage(caught, t('operations.git_providers.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -208,11 +209,7 @@
 		try {
 			window.location.assign(await getGitHubAppInstallUrl(organizationId, providerId));
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('operations.git_providers.github_installation_failed'),
-			);
+			toastError(caught, t('operations.git_providers.github_installation_failed'));
 		}
 	}
 
@@ -248,11 +245,7 @@
 			invalidateOnboarding();
 			deleting = null;
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error
-					? caught.message
-					: t('operations.git_providers.provider_delete_failed'),
-			);
+			toastError(caught, t('operations.git_providers.provider_delete_failed'));
 		} finally {
 			busy = false;
 		}

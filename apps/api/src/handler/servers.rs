@@ -3,7 +3,6 @@ use axum::{
     extract::{Path, State},
     response::IntoResponse,
 };
-use chrono::Utc;
 use serde_json::from_str;
 use std::sync::LazyLock;
 use uuid::Uuid;
@@ -592,7 +591,7 @@ static CLOUD_GEO_CACHE: LazyLock<std::sync::Mutex<Option<(i64, ServerGeo)>>> =
 /// The control plane's own location, resolved once per long window. `None` when
 /// it cannot be placed, in which case cloud fleets simply have no anchor pin.
 async fn resolve_cloud_geo() -> Option<ServerGeo> {
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     if let Ok(cache) = CLOUD_GEO_CACHE.lock() {
         if let Some((resolved_at, geo)) = cache.as_ref() {
             if now - *resolved_at < LOCATED_TTL_MS {
@@ -637,7 +636,7 @@ pub async fn geo_handler(
     RequireOrg(org, _): RequireOrg<perm::ServerRead>,
 ) -> Result<impl IntoResponse, AppError> {
     let servers = repository::list_for_organization(&state, &org.organization_id, false).await?;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let outcomes = futures_util::future::join_all(
         servers
             .iter()

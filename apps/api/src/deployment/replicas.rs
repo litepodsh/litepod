@@ -3,8 +3,6 @@
 //! server; this table records the per-replica outcome so the UI can show
 //! "2 of 3 running" instead of a single binary status.
 
-use chrono::Utc;
-
 use crate::{dtos::response::AppError, state::state::SharedState};
 
 pub const STATUS_NOT_DEPLOYED: &str = "not_deployed";
@@ -24,18 +22,10 @@ pub struct ApplicationReplicaRecord {
 fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ApplicationReplicaRecord, AppError> {
     use sqlx::Row;
     Ok(ApplicationReplicaRecord {
-        server_id: record
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        status: record
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        last_error: record
-            .try_get(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        deployed_at: record
-            .try_get(3)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        server_id: record.try_get(0)?,
+        status: record.try_get(1)?,
+        last_error: record.try_get(2)?,
+        deployed_at: record.try_get(3)?,
     })
 }
 
@@ -48,11 +38,8 @@ pub async fn reconcile(
     server_ids: &[String],
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let mut tx = conn
-        .begin()
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let now = Utc::now().timestamp_millis();
+    let mut tx = conn.begin().await?;
+    let now = crate::utils::now_ms();
     for server_id in server_ids {
         sqlx::query(
             "INSERT OR IGNORE INTO application_replicas (application_id, server_id, status, container_name, updated_at) VALUES (?1, ?2, 'not_deployed', '', ?3)",
@@ -61,15 +48,13 @@ pub async fn reconcile(
         .bind(server_id)
         .bind(now)
         .execute(&mut *tx)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     }
     if server_ids.is_empty() {
         sqlx::query("DELETE FROM application_replicas WHERE application_id = ?1")
             .bind(application_id)
             .execute(&mut *tx)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .await?;
     } else {
         let placeholders = (0..server_ids.len())
             .map(|index| format!("?{}", index + 2))
@@ -82,14 +67,9 @@ pub async fn reconcile(
         for server_id in server_ids {
             query = query.bind(server_id);
         }
-        query
-            .execute(&mut *tx)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        query.execute(&mut *tx).await?;
     }
-    tx.commit()
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -101,7 +81,7 @@ pub async fn set_status(
     last_error: Option<&str>,
 ) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query(
         "UPDATE application_replicas SET status = ?1, last_error = ?2, deployed_at = CASE WHEN ?1 = 'running' THEN ?3 ELSE deployed_at END, updated_at = ?3 WHERE application_id = ?4 AND server_id = ?5",
     )
@@ -111,8 +91,7 @@ pub async fn set_status(
     .bind(application_id)
     .bind(server_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -126,8 +105,7 @@ pub async fn list(
     )
     .bind(application_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     rows.iter().map(row).collect()
 }
 

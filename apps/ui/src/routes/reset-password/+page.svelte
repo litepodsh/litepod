@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { page } from '$app/state';
 	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
 	import { FieldGroup } from '#lib/components/ui/field/index.js';
@@ -37,9 +38,7 @@
 			error =
 				err instanceof ApiError && err.status === 401
 					? t('auth.reset_password.link_expired')
-					: err instanceof Error
-						? err.message
-						: t('auth.reset_password.reset_failed');
+					: getErrorMessage(err, t('auth.reset_password.reset_failed'));
 		} finally {
 			loading = false;
 		}

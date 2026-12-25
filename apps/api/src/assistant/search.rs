@@ -15,7 +15,6 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -80,10 +79,6 @@ impl Stored {
     }
 }
 
-fn database(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 async fn load(state: &SharedState, organization_id: &str) -> Result<Option<Stored>, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query(
@@ -92,12 +87,11 @@ async fn load(state: &SharedState, organization_id: &str) -> Result<Option<Store
     )
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(database)?;
+    .await?;
     let Some(row) = row else {
         return Ok(None);
     };
-    let encrypted: Option<String> = row.try_get(2).map_err(database)?;
+    let encrypted: Option<String> = row.try_get(2)?;
     let key = match encrypted.filter(|key| !key.is_empty()) {
         None => None,
         Some(encrypted) => Some(
@@ -106,12 +100,12 @@ async fn load(state: &SharedState, organization_id: &str) -> Result<Option<Store
         ),
     };
     Ok(Some(Stored {
-        provider: row.try_get(0).map_err(database)?,
-        base_url: row.try_get(1).map_err(database)?,
+        provider: row.try_get(0)?,
+        base_url: row.try_get(1)?,
         key,
-        enabled: row.try_get::<i64, _>(3).map_err(database)? != 0,
-        created_at: row.try_get(4).map_err(database)?,
-        updated_at: row.try_get(5).map_err(database)?,
+        enabled: row.try_get::<i64, _>(3)? != 0,
+        created_at: row.try_get(4)?,
+        updated_at: row.try_get(5)?,
     }))
 }
 
@@ -188,7 +182,7 @@ pub async fn save(
         .await
         .map_err(|error| AppError::ValidationError(format!("A test search failed: {error}")))?;
 
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let encrypted = match &key {
         Some(key) => Some(
             security::encrypt_data(key, &security::get_encryption_key())
@@ -208,8 +202,7 @@ pub async fn save(
     .bind(&encrypted)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(database)?;
+    .await?;
     drop(conn);
 
     Ok(WebSearchDto {
@@ -233,10 +226,9 @@ pub async fn set_enabled(
     )
     .bind(organization_id)
     .bind(i64::from(enabled))
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(database)?
+    .await?
     .rows_affected();
     drop(conn);
     if changed == 0 {
@@ -255,8 +247,7 @@ pub async fn delete(state: &SharedState, organization_id: &str) -> Result<WebSea
     sqlx::query("DELETE FROM assistant_web_search WHERE organization_id = ?1")
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(database)?;
+        .await?;
     Ok(existing)
 }
 

@@ -5,7 +5,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -19,7 +19,7 @@ use crate::{
     utils::security::{digest_token, generate_token},
 };
 
-const CLI_LIFETIME: Duration = Duration::days(90);
+const CLI_LIFETIME: SignedDuration = SignedDuration::from_hours(90 * 24);
 
 fn reply(status: StatusCode, value: Value) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
@@ -161,9 +161,7 @@ pub async fn exchange(
         return Ok(error("access_denied"));
     }
     let token = format!("lp_cli_{}", generate_token());
-    let expires = (Utc::now() + CLI_LIFETIME)
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
+    let expires = crate::utils::sqlite_timestamp(Timestamp::now() + CLI_LIFETIME);
     let mut scopes = vec!["org.read", "project.read", "app.read", "app.logs.read"];
     if allow_deploy {
         scopes.push("app.deploy");
@@ -186,7 +184,7 @@ pub async fn exchange(
     Ok(reply(
         StatusCode::OK,
         json!({"access_token":token, "token_type":"Bearer",
-        "expires_in":CLI_LIFETIME.num_seconds(), "scope":scopes.join(" ")}),
+        "expires_in":CLI_LIFETIME.as_secs(), "scope":scopes.join(" ")}),
     ))
 }
 
@@ -244,20 +242,17 @@ mod tests {
         assert!(approve(bearer).await.is_err());
         approve(auth_user("editor")).await.unwrap();
         assert!(approve(auth_user("viewer")).await.is_err());
-        let before = Utc::now().timestamp();
+        let before = crate::utils::now_secs();
         let (a, b) = tokio::join!(poll(), poll());
         let statuses = [a.unwrap().status(), b.unwrap().status()];
         assert_eq!(statuses.iter().filter(|s| **s == StatusCode::OK).count(), 1);
         let issued = tokens::list_for_user(&state, "editor").await.unwrap();
         assert_eq!(issued.len(), 1);
-        let expires = chrono::NaiveDateTime::parse_from_str(
-            issued[0].expires_at.as_deref().unwrap(),
-            "%Y-%m-%d %H:%M:%S",
-        )
-        .unwrap()
-        .and_utc()
-        .timestamp();
-        assert!((before..=Utc::now().timestamp()).contains(&(expires - 90 * 86400)));
+        let expires =
+            crate::utils::parse_sqlite_timestamp(issued[0].expires_at.as_deref().unwrap())
+                .unwrap()
+                .as_second();
+        assert!((before..=crate::utils::now_secs()).contains(&(expires - 90 * 86400)));
         tokens::touch_last_used(&state, &issued[0].id).await;
         let after_use = tokens::list_for_user(&state, "editor").await.unwrap();
         assert_eq!(after_use[0].expires_at, issued[0].expires_at);

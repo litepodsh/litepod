@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import ChartDither from '#lib/components/custom/chart-dither.svelte';
 	import { cn } from '#lib/utils.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
@@ -30,6 +31,7 @@
 		onzoom?: (first: number, last: number) => void;
 	} = $props();
 
+	const uid = $props.id();
 	const W = 1000,
 		H = 300;
 	function nice(value: number) {
@@ -161,7 +163,17 @@
 				{#each series as s, index (s.label)}
 					<g class={s.color}>
 						{#if index === 0}
-							<path d={path(s.values, true)} fill="currentColor" fill-opacity=".09" />
+							<defs>
+								<ChartDither id="{uid}-dots" area />
+								<linearGradient id="{uid}-fade" x1="0" y1="0" x2="0" y2="1">
+									<stop stop-color="white" />
+									<stop offset="1" stop-color="white" stop-opacity=".12" />
+								</linearGradient>
+								<mask id="{uid}-mask" maskContentUnits="objectBoundingBox">
+									<rect width="1" height="1" fill="url(#{uid}-fade)" />
+								</mask>
+							</defs>
+							<path d={path(s.values, true)} fill="url(#{uid}-dots)" mask="url(#{uid}-mask)" />
 						{/if}
 						<path
 							d={path(s.values, false)}

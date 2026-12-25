@@ -1,6 +1,5 @@
 use std::{collections::HashMap, str::FromStr};
 
-use chrono::Utc;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -76,91 +75,40 @@ pub struct ServerJobRecord {
 }
 
 fn row(record: &sqlx::sqlite::SqliteRow) -> Result<ServerRecord, AppError> {
-    let state: String = record
-        .try_get(10)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let ingress: String = record
-        .try_get(9)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let state: String = record.try_get(10)?;
+    let ingress: String = record.try_get(9)?;
     Ok(ServerRecord {
-        id: record
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        kind: record
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        name: record
-            .try_get(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        id: record.try_get(0)?,
+        kind: record.try_get(1)?,
+        name: record.try_get(2)?,
         reverse_ssh: record.try_get(25)?,
         require_pq_kex: record.try_get(26)?,
         ssh_fallback_keys: serde_json::from_str(record.try_get(27)?)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        ssh_host: record
-            .try_get(3)
             .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        ssh_host: record.try_get(3)?,
         ssh_port: record
-            .try_get::<Option<i64>, _>(4)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .try_get::<Option<i64>, _>(4)?
             .and_then(|port| u16::try_from(port).ok()),
-        ssh_user: record
-            .try_get(5)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        host_key_fingerprint: record
-            .try_get(6)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        host_key_known_hosts: record
-            .try_get(7)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        private_key_encrypted: record
-            .try_get(8)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        ssh_user: record.try_get(5)?,
+        host_key_fingerprint: record.try_get(6)?,
+        host_key_known_hosts: record.try_get(7)?,
+        private_key_encrypted: record.try_get(8)?,
         ingress_mode: IngressMode::from_str(&ingress)?,
-        podman_mode: PodmanMode::from_str(
-            &record
-                .try_get::<String, _>(15)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        )?,
+        podman_mode: PodmanMode::from_str(&record.try_get::<String, _>(15)?)?,
         state: ServerState::from_str(&state)?,
-        public_address: record
-            .try_get(11)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        facts_json: record
-            .try_get(12)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        last_error_code: record
-            .try_get(13)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        last_error_message: record
-            .try_get(14)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        organization_id: record
-            .try_get(16)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        latitude: record
-            .try_get(17)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        longitude: record
-            .try_get(18)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        geo_city: record
-            .try_get(19)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        geo_country: record
-            .try_get(20)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        geo_asn: record
-            .try_get(21)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        geo_timezone: record
-            .try_get(22)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        geo_resolved_at: record
-            .try_get(23)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        role: record
-            .try_get(24)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        public_address: record.try_get(11)?,
+        facts_json: record.try_get(12)?,
+        last_error_code: record.try_get(13)?,
+        last_error_message: record.try_get(14)?,
+        organization_id: record.try_get(16)?,
+        latitude: record.try_get(17)?,
+        longitude: record.try_get(18)?,
+        geo_city: record.try_get(19)?,
+        geo_country: record.try_get(20)?,
+        geo_asn: record.try_get(21)?,
+        geo_timezone: record.try_get(22)?,
+        geo_resolved_at: record.try_get(23)?,
+        role: record.try_get(24)?,
     })
 }
 
@@ -179,8 +127,7 @@ pub async fn get(state: &SharedState, id: &str) -> Result<Option<ServerRecord>, 
     )))
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|record| row(&record))
     .transpose()
 }
@@ -229,8 +176,7 @@ async fn get_scoped(
     .bind(organization_id)
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|record| row(&record))
     .transpose()
 }
@@ -249,8 +195,7 @@ pub async fn list_monitorable(state: &SharedState) -> Result<Vec<ServerRecord>, 
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .fetch_all(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     rows.iter().map(row).collect()
 }
 
@@ -260,11 +205,10 @@ pub async fn list_monitorable(state: &SharedState) -> Result<Vec<ServerRecord>, 
 pub async fn mark_checked(state: &SharedState, id: &str) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("UPDATE servers SET last_checked_at = ?1 WHERE id = ?2")
-        .bind(Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -285,8 +229,7 @@ pub async fn list_ready_for_organization(
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(organization_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     rows.iter().map(row).collect()
 }
 
@@ -307,8 +250,7 @@ pub async fn list_for_organization(
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(organization_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     rows.iter().map(row).collect()
 }
 
@@ -323,8 +265,7 @@ pub async fn list(state: &SharedState) -> Result<Vec<ServerRecord>, AppError> {
     let sql = format!("SELECT {SELECT} FROM servers{filter} ORDER BY kind, name");
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .fetch_all(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     rows.iter().map(row).collect()
 }
 
@@ -351,7 +292,7 @@ pub async fn insert_pending(
             "A remote server must belong to an organization".into(),
         ));
     }
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO servers (id, kind, name, ssh_host, ssh_port, ssh_user, private_key_encrypted, ingress_mode, podman_mode, state, public_address, organization_id, created_at, updated_at, role, reverse_ssh, require_pq_kex, ssh_fallback_keys) VALUES (?1, 'ssh', ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'needs_verification', ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15)",
@@ -391,11 +332,10 @@ pub async fn update_name(
         "UPDATE servers SET name = ?1, updated_at = ?2 WHERE id = ?3 AND kind IN ('ssh', 'local')",
     )
     .bind(name)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     get(state, id).await?.ok_or(AppError::ResourceNotFound)
 }
 
@@ -417,11 +357,10 @@ pub async fn set_geo(
     .bind(geo.and_then(|geo| geo.country.clone()))
     .bind(geo.and_then(|geo| geo.asn.clone()))
     .bind(geo.and_then(|geo| geo.timezone.clone()))
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -437,11 +376,10 @@ pub async fn confirm_host_key(
         .bind(fingerprint)
         .bind(known_hosts_line)
         .bind(selected_key)
-        .bind(Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     get(state, id).await?.ok_or(AppError::ResourceNotFound)
 }
 
@@ -458,11 +396,10 @@ pub async fn set_host_key_known_hosts(
         "UPDATE servers SET host_key_known_hosts = ?1, updated_at = ?2 WHERE id = ?3 AND kind = 'ssh' AND host_key_known_hosts IS NULL",
     )
     .bind(known_hosts_line)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -510,11 +447,10 @@ pub async fn set_facts_and_state(
     )
     .bind(facts_json)
     .bind(next.as_str())
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     get(state, id).await?.ok_or(AppError::ResourceNotFound)
 }
 
@@ -530,13 +466,12 @@ pub async fn set_state_error(
         "UPDATE servers SET state = ?1, last_checked_at = ?2, last_error_code = ?3, last_error_message = ?4, updated_at = ?2 WHERE id = ?5",
     )
     .bind(next.as_str())
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(code)
     .bind(message)
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -546,49 +481,26 @@ pub async fn set_state(state: &SharedState, id: &str, next: ServerState) -> Resu
         "UPDATE servers SET state = ?1, last_error_code = NULL, last_error_message = NULL, updated_at = ?2 WHERE id = ?3",
     )
     .bind(next.as_str())
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
 fn job_row(record: &sqlx::sqlite::SqliteRow) -> Result<ServerJobRecord, AppError> {
     Ok(ServerJobRecord {
-        id: record
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        server_id: record
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        kind: record
-            .try_get(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        status: record
-            .try_get(3)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        phase: record
-            .try_get(4)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        log: record
-            .try_get(5)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        error_code: record
-            .try_get(6)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        error_message: record
-            .try_get(7)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        created_at: record
-            .try_get(8)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        started_at: record
-            .try_get(9)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        finished_at: record
-            .try_get(10)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        id: record.try_get(0)?,
+        server_id: record.try_get(1)?,
+        kind: record.try_get(2)?,
+        status: record.try_get(3)?,
+        phase: record.try_get(4)?,
+        log: record.try_get(5)?,
+        error_code: record.try_get(6)?,
+        error_message: record.try_get(7)?,
+        created_at: record.try_get(8)?,
+        started_at: record.try_get(9)?,
+        finished_at: record.try_get(10)?,
     })
 }
 
@@ -602,7 +514,7 @@ pub async fn create_job(
 ) -> Result<ServerJobRecord, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let id = Uuid::now_v7().to_string();
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     sqlx::query(
         "INSERT INTO server_jobs (id, server_id, kind, status, actor_user_id, phase, created_at) VALUES (?1, ?2, ?3, 'queued', ?4, 'queued', ?5)",
     )
@@ -633,8 +545,7 @@ pub async fn get_job(state: &SharedState, id: &str) -> Result<Option<ServerJobRe
     )))
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .map(|record| job_row(&record))
     .transpose()
 }
@@ -649,8 +560,7 @@ pub async fn list_jobs(
     )))
     .bind(server_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     rows.iter().map(job_row).collect()
 }
 
@@ -660,15 +570,14 @@ pub async fn list_jobs(
 pub async fn fail_interrupted_jobs(state: &SharedState) -> Result<u64, AppError> {
     const MESSAGE: &str = "Setup was interrupted because litepod restarted";
     let conn = crate::git::repositories::db::get_conn(state).await;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let jobs = sqlx::query(
         "UPDATE server_jobs SET status = 'failed', phase = 'failed', error_code = 'interrupted', error_message = ?1, finished_at = ?2 WHERE status IN ('queued', 'running')",
     )
     .bind(MESSAGE)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .rows_affected();
     // A server frozen in setting_up has no job left to move it, so it is dropped to degraded
     // where Repair is offered again.
@@ -678,8 +587,7 @@ pub async fn fail_interrupted_jobs(state: &SharedState) -> Result<u64, AppError>
     .bind(MESSAGE)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(jobs)
 }
 
@@ -699,8 +607,7 @@ pub async fn has_active_deployment(state: &SharedState, server_id: &str) -> Resu
     )
     .bind(server_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(row.is_some())
 }
 
@@ -711,8 +618,7 @@ pub async fn has_active_setup_job(state: &SharedState, server_id: &str) -> Resul
     )
     .bind(server_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .is_some())
 }
 
@@ -720,11 +626,10 @@ pub async fn start_job(state: &SharedState, id: &str, phase: &str) -> Result<(),
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("UPDATE server_jobs SET status = 'running', phase = ?1, started_at = ?2 WHERE id = ?3 AND status = 'queued'")
         .bind(phase)
-        .bind(Utc::now().timestamp_millis())
+        .bind(crate::utils::now_ms())
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -740,8 +645,7 @@ pub async fn append_job_log(
         .bind(line)
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -761,11 +665,10 @@ pub async fn finish_job(
     .bind(phase)
     .bind(code)
     .bind(message)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -777,12 +680,9 @@ pub async fn count_assigned_applications(
     let count: i64 = match sqlx::query("SELECT COUNT(*) FROM applications WHERE server_id = ?1")
         .bind(server_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
     {
-        Some(record) => record
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+        Some(record) => record.try_get(0)?,
         None => 0,
     };
     Ok(u64::try_from(count).unwrap_or(0))
@@ -827,14 +727,11 @@ pub async fn assigned_applications(
     .bind(server_id)
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut assigned = Vec::new();
     for record in &rows {
         let read = |index: usize| -> Result<String, AppError> {
-            record
-                .try_get(index)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))
+            record.try_get(index).map_err(AppError::from)
         };
         let read_opt = |index: usize| -> Option<String> {
             record.try_get::<Option<String>, _>(index).ok().flatten()
@@ -860,16 +757,11 @@ pub async fn assigned_counts(state: &SharedState) -> Result<HashMap<String, u64>
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT server_id, COUNT(*) FROM applications WHERE server_id IS NOT NULL AND maintenance_for IS NULL GROUP BY server_id")
         .fetch_all(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     let mut counts = HashMap::new();
     for record in &rows {
-        let id: String = record
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-        let count: i64 = record
-            .try_get(1)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let id: String = record.try_get(0)?;
+        let count: i64 = record.try_get(1)?;
         counts.insert(id, u64::try_from(count).unwrap_or(0));
     }
     Ok(counts)
@@ -882,34 +774,29 @@ pub async fn delete(state: &SharedState, id: &str) -> Result<(), AppError> {
     sqlx::query("DELETE FROM server_jobs WHERE server_id = ?1")
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     sqlx::query("DELETE FROM application_runtime_endpoints WHERE server_id = ?1")
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     sqlx::query("DELETE FROM application_relay_endpoints WHERE server_id = ?1")
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     sqlx::query("DELETE FROM servers WHERE id = ?1 AND kind = 'ssh'")
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
 pub async fn ensure_local(state: &SharedState) -> Result<(), AppError> {
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query("INSERT OR IGNORE INTO servers (id, kind, name, ingress_mode, state, created_at, updated_at) VALUES ('local', 'local', 'Local server', 'central', 'ready', ?1, ?1)")
         .bind(now)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -921,11 +808,9 @@ pub async fn assert_no_local_applications(state: &SharedState) -> Result<(), App
     let local_application_count: i64 =
         sqlx::query("SELECT COUNT(*) FROM applications WHERE server_id = 'local'")
             .fetch_optional(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .await?
             .ok_or_else(|| AppError::DatabaseError("Could not count local applications".into()))?
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            .try_get(0)?;
 
     if local_application_count > 0 {
         return Err(AppError::ValidationError(

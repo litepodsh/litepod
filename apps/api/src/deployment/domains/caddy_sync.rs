@@ -113,16 +113,11 @@ pub async fn expected_routes(state: &SharedState) -> Result<Vec<ExpectedRouteDto
              LEFT JOIN applications a ON a.id = d.application_id",
     )
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut applications = Vec::new();
     for row in &rows {
-        let id: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let name: Option<String> = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let id: String = row.try_get(0)?;
+        let name: Option<String> = row.try_get(1)?;
         applications.push((id, name.unwrap_or_default()));
     }
     drop(conn);
@@ -174,16 +169,11 @@ pub async fn edge_route_targets(
     let rows = sqlx::query("SELECT id, name FROM applications WHERE server_id = ?1")
         .bind(server_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut applications = Vec::new();
     for row in &rows {
-        let id: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let name: Option<String> = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let id: String = row.try_get(0)?;
+        let name: Option<String> = row.try_get(1)?;
         applications.push((id, name.unwrap_or_default()));
     }
     drop(conn);
@@ -266,8 +256,7 @@ pub async fn mark_stale(
         .bind(now_ms())
         .bind(application_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -340,14 +329,11 @@ pub(super) async fn is_compose_stack(
     let Some(row) = sqlx::query("SELECT deploy_type FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
     else {
         return Ok(false);
     };
-    let deploy_type: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let deploy_type: String = row.try_get(0)?;
     Ok(deploy_type == "compose")
 }
 
@@ -366,12 +352,9 @@ pub(crate) async fn application_uses_local_caddy(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let kind: Option<String> = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let kind: Option<String> = row.try_get(0)?;
     Ok(kind.as_deref() == Some("local"))
 }
 
@@ -388,17 +371,12 @@ pub(super) async fn container_name(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     else {
         return Ok(None);
     };
-    let name: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let status: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let name: String = row.try_get(0)?;
+    let status: String = row.try_get(1)?;
     Ok(if status == "running" {
         Some(name)
     } else {

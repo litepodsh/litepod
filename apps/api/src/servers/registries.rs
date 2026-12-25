@@ -1,7 +1,6 @@
 //! Container registry logins saved once per organization. Build servers push with
 //! them and deploy servers pull with them, matched by the image's registry host.
 
-use chrono::Utc;
 use sqlx::Row;
 
 use crate::{
@@ -11,10 +10,6 @@ use crate::{
     },
     state::state::SharedState,
 };
-
-fn db_error(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
 
 /// A registry host as it starts an image reference: `ghcr.io`, `registry.example.com:5000`
 /// or `localhost:5000`. A bare word would be read as a Docker Hub namespace.
@@ -35,15 +30,14 @@ pub async fn list(
     )
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db_error)?;
+    .await?;
     rows.iter()
         .map(|row| {
             Ok(RegistryCredentialDto {
-                id: row.try_get(0).map_err(db_error)?,
-                registry: row.try_get(1).map_err(db_error)?,
-                username: row.try_get(2).map_err(db_error)?,
-                updated_at: row.try_get(3).map_err(db_error)?,
+                id: row.try_get(0)?,
+                registry: row.try_get(1)?,
+                username: row.try_get(2)?,
+                updated_at: row.try_get(3)?,
             })
         })
         .collect()
@@ -70,7 +64,7 @@ pub async fn save(
     let key = crate::utils::security::get_encryption_key();
     let encrypted = crate::utils::security::encrypt_data(&request.password, &key)
         .map_err(AppError::InternalError)?;
-    let now = Utc::now().timestamp_millis();
+    let now = crate::utils::now_ms();
     let conn = crate::git::repositories::db::get_conn(state).await;
     sqlx::query(
         "INSERT INTO registry_credentials (id, organization_id, registry, username, password_encrypted, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \
@@ -83,8 +77,7 @@ pub async fn save(
     .bind(encrypted)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(db_error)?;
+    .await?;
     list(state, organization_id)
         .await?
         .into_iter()
@@ -99,8 +92,7 @@ pub async fn delete(state: &SharedState, organization_id: &str, id: &str) -> Res
             .bind(id)
             .bind(organization_id)
             .execute(&conn)
-            .await
-            .map_err(db_error)?;
+            .await?;
     if deleted.rows_affected() == 0 {
         return Err(AppError::ResourceNotFound);
     }
@@ -121,16 +113,14 @@ pub(crate) async fn for_registry(
     .bind(organization_id)
     .bind(registry.to_ascii_lowercase())
     .fetch_optional(&conn)
-    .await
-    .map_err(db_error)?
+    .await?
     else {
         return Ok(None);
     };
     let key = crate::utils::security::get_encryption_key();
-    let password =
-        crate::utils::security::decrypt_data(&row.try_get::<String, _>(1).map_err(db_error)?, &key)
-            .map_err(AppError::InternalError)?;
-    Ok(Some((row.try_get(0).map_err(db_error)?, password)))
+    let password = crate::utils::security::decrypt_data(&row.try_get::<String, _>(1)?, &key)
+        .map_err(AppError::InternalError)?;
+    Ok(Some((row.try_get(0)?, password)))
 }
 
 #[cfg(test)]

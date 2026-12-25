@@ -8,7 +8,7 @@
 	import SegmentedSwitch from '#lib/components/custom/segmented-switch.svelte';
 	import type { GuideKey, OnboardingSummary } from '#lib/clients/onboarding-client.js';
 	import { runOnboardingAction } from '#lib/state/onboarding.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import TaskRow from './task-row.svelte';
 
@@ -19,9 +19,7 @@
 		try {
 			await runOnboardingAction(action);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('common.onboarding.save_preference_failed'),
-			);
+			toastError(error, t('common.onboarding.save_preference_failed'));
 		}
 	}
 

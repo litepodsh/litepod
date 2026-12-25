@@ -3,11 +3,11 @@ use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use governor::{
     Quota, RateLimiter, clock::DefaultClock, middleware::StateInformationMiddleware,
     state::keyed::DefaultKeyedStateStore,
 };
+use jiff::Timestamp;
 use sqlx::Row;
 
 /// `StateInformationMiddleware` makes `check_key` return burst/quota info on both the
@@ -43,7 +43,7 @@ impl Default for RateLimitConfig {
 #[derive(Default)]
 pub struct LoginAttemptEntry {
     pub failed_count: u32,
-    pub banned_until: Option<DateTime<Utc>>,
+    pub banned_until: Option<Timestamp>,
 }
 
 pub struct RateLimiterState {

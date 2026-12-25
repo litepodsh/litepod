@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import LinePanel from './line-panel.svelte';
 	import StatStrip from './stat-strip.svelte';
 	import RecentVisitors from './recent-visitors.svelte';
@@ -46,8 +47,7 @@
 				if (!cancelled) data = result;
 			},
 			(caught) => {
-				if (!cancelled)
-					error = caught instanceof Error ? caught.message : t('analytics.panel.load_failed');
+				if (!cancelled) error = getErrorMessage(caught, t('analytics.panel.load_failed'));
 			},
 		);
 		return () => (cancelled = true);
@@ -173,7 +173,7 @@
 											</span>
 											<span class="block h-0.5 overflow-hidden rounded-full bg-muted">
 												<i
-													class="block h-full rounded-full bg-primary"
+													class="lp-chart-bar block h-full rounded-full bg-primary"
 													style="width: {(row.requests / top) * 100}%"></i>
 											</span>
 										</li>

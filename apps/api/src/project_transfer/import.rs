@@ -70,10 +70,6 @@ struct AppPlan {
     skip_domains: HashSet<usize>,
 }
 
-fn db_error(error: impl std::fmt::Display) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
 fn invalid(message: impl Into<String>) -> AppError {
     AppError::ValidationError(message.into())
 }
@@ -234,8 +230,7 @@ async fn check(
             .bind(organization_id)
             .bind(name)
             .fetch_optional(&conn)
-            .await
-            .map_err(db_error)?;
+            .await?;
     if taken.is_some() {
         report.conflicts.push(format!(
             "A project named {name} already exists; import it under another name"
@@ -277,8 +272,7 @@ async fn check(
     )
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(db_error)?;
+    .await?;
     let host_ports = ComposeFileStore::list_host_ports(state)
         .await
         .map_err(AppError::InternalError)?;
@@ -389,8 +383,7 @@ async fn check(
                 .bind(domain.port)
                 .bind(&domain.path)
                 .fetch_optional(&conn)
-                .await
-                .map_err(db_error)?;
+                .await?;
                 if used.is_some() {
                     skip_domains.insert(index);
                     report.warnings.push(format!(
@@ -457,8 +450,7 @@ async fn apply(
         })
         .collect();
     let production = project::list_environments(state, organization_id, project_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .into_iter()
         .find(|environment| environment.is_production)
         .ok_or(AppError::EnvironmentNotFound)?;
@@ -542,10 +534,9 @@ async fn apply(
                         &catalog.template_id,
                         catalog.icon_url.as_deref(),
                         catalog.primary_port,
-                        chrono::Utc::now().timestamp_millis(),
+                        crate::utils::now_ms(),
                     )
-                    .await
-                    .map_err(AppError::DatabaseError)?;
+                    .await?;
                     project::set_catalog_ports(
                         &conn,
                         &application_id,
@@ -553,8 +544,7 @@ async fn apply(
                         catalog.requires_https,
                         catalog.url_persisted,
                     )
-                    .await
-                    .map_err(AppError::DatabaseError)?;
+                    .await?;
                 }
 
                 if let Some(compose) = &application.compose {
@@ -618,8 +608,7 @@ async fn apply(
                         .bind(encrypted)
                         .bind(&application_id)
                         .execute(&conn)
-                        .await
-                        .map_err(db_error)?;
+                        .await?;
                     }
                     if source.deploy_type == "git" && source.build_method == "railpack" {
                         crate::deployment::source::set_clean_build(state, &application_id, source.clean_build).await?;

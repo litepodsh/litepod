@@ -7,7 +7,7 @@
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import { beginGitHubAppManifest } from '#lib/clients/github-app-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 
 	let { open = $bindable(false), organizationId }: { open?: boolean; organizationId: string } =
 		$props();
@@ -53,9 +53,7 @@
 			formElement?.submit();
 		} catch (error) {
 			busy = false;
-			toast.error(
-				error instanceof Error ? error.message : t('git-providers.github-app.flow_failed'),
-			);
+			toastError(error, t('git-providers.github-app.flow_failed'));
 		}
 	}
 </script>

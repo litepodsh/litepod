@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatFileSize } from '#lib/utils/bytes.js';
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import { untrack } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -200,7 +202,7 @@
 			const name = run.volumes.map((volume) => labelFor(volume.volume_name)).join(', ');
 			const failure = run.volumes.find((volume) => volume.error_message)?.error_message;
 			if (run.status === 'succeeded')
-				toast.success(t('projects.volume_backup.done', { name, size: formatSize(run.size) }), {
+				toast.success(t('projects.volume_backup.done', { name, size: formatFileSize(run.size) }), {
 					id: toastId,
 				});
 			else
@@ -280,7 +282,7 @@
 			await refreshHistory();
 			watch();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('projects.db_backup.run_failed'), {
+			toastError(err, t('projects.db_backup.run_failed'), {
 				id: toastId,
 			});
 		} finally {
@@ -351,17 +353,6 @@
 					t('projects.db_backup.delete_failed'),
 				),
 		};
-	}
-
-	function formatSize(bytes: number): string {
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		let value = bytes;
-		let unit = 0;
-		while (value >= 1024 && unit < units.length - 1) {
-			value /= 1024;
-			unit += 1;
-		}
-		return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
 	}
 
 	function origin(triggeredBy: string) {
@@ -536,7 +527,7 @@
 					<li class="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
 						<div class="min-w-0">
 							<p class="flex flex-wrap items-center gap-2 text-sm">
-								<span class="font-medium">{new Date(run.startedAt).toLocaleString()}</span>
+								<span class="font-medium">{formatDateTime(run.startedAt)}</span>
 								{#if run.status === 'running'}
 									<Badge variant="secondary">{t('projects.db_backup.status_running')}</Badge>
 								{:else if run.status === 'failed'}
@@ -545,7 +536,7 @@
 							</p>
 							<p class="mt-0.5 text-xs text-muted-foreground">
 								{run.volumes.map((volume) => labelFor(volume.volume_name)).join(', ')}
-								{#if run.size}· {formatSize(run.size)}{/if} · {origin(run.triggeredBy)}
+								{#if run.size}· {formatFileSize(run.size)}{/if} · {origin(run.triggeredBy)}
 							</p>
 							{#each run.volumes.filter((volume) => volume.error_message) as volume (volume.id)}
 								<p class="mt-1 text-xs break-words text-destructive">

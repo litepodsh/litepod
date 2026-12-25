@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import type { DeploymentJobDto } from '#lib/clients/project-client.js';
 	import { toneClass, toneDot, type StatusTone } from '#lib/utils/status-tone.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';
@@ -32,9 +33,7 @@
 		<b class="block truncate text-sm font-medium">{job.application_name}</b>
 		<small class="block truncate text-xs text-muted-foreground"
 			>{job.project_name} ·
-			<time
-				datetime={new Date(job.queued_at).toISOString()}
-				title={new Date(job.queued_at).toLocaleString()}
+			<time datetime={new Date(job.queued_at).toISOString()} title={formatDateTime(job.queued_at)}
 				>{relativeTime(job.queued_at, Date.now(), i18n.locale)}</time
 			></small>
 	</span>

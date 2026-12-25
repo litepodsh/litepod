@@ -5,7 +5,7 @@
 	import SlideToDelete from '#lib/components/custom/slide-to-delete.svelte';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.js';
 	import RocketIcon from '@lucide/svelte/icons/rocket';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -37,7 +37,7 @@
 			await ondeploy(applicationName);
 			open = false;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.projects.redeploy_failed'));
+			toastError(error, t('projects.projects.redeploy_failed'));
 		} finally {
 			deploying = false;
 			confirmKey += 1;

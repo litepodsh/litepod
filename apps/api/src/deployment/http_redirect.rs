@@ -31,7 +31,7 @@ pub async fn load_opt_outs(state: &SharedState) -> Result<HashSet<String>, AppEr
     .fetch_all(&conn)
     .await
     .map(|hosts| hosts.into_iter().collect())
-    .map_err(|e| AppError::DatabaseError(e.to_string()))
+    .map_err(AppError::from)
 }
 
 /// `fd/3` is the HTTP socket by the installer's order.

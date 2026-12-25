@@ -1,10 +1,20 @@
 import type { Edge, Node } from '@xyflow/svelte';
-import type { ApplicationDto, DeploymentDto, LinkedApplicationDto } from '#lib/clients/project-client.js';
+import type {
+	ApplicationDto,
+	DeploymentDto,
+	LinkedApplicationDto,
+} from '#lib/clients/project-client.js';
 
 export function isDatabaseResource(application: Pick<ApplicationDto, 'template_kind'>) {
-	return ['postgres', 'mariadb', 'mongodb', 'dragonflydb', 'keydb', 'sqlserver', 'clickhouse'].includes(
-		application.template_kind ?? '',
-	);
+	return [
+		'postgres',
+		'mariadb',
+		'mongodb',
+		'dragonflydb',
+		'keydb',
+		'sqlserver',
+		'clickhouse',
+	].includes(application.template_kind ?? '');
 }
 
 export type EnvironmentNodeData =
@@ -32,7 +42,8 @@ export function buildEnvironmentGraph(
 		const database = isDatabaseResource(app);
 		const domains = deployments[app.id]?.domains ?? [];
 		const y = database ? databaseY : appY;
-		const x = domainColumn + (database && hasApplications ? 356 + (hasDatabaseDomains ? 264 : 0) : 0);
+		const x =
+			domainColumn + (database && hasApplications ? 356 + (hasDatabaseDomains ? 264 : 0) : 0);
 		const height = Math.max(132, domains.length * 54 + 16);
 		const id = `app:${app.id}`;
 		nodes.push({

@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -24,10 +24,6 @@ pub const CENTRAL_SERVER_ID: &str = "local";
 
 const SELECT_COLUMNS: &str =
     "id, server_id, host, kind, target, https, redirect_status, created_at, updated_at";
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 pub fn route_id(id: &str) -> String {
     format!("litepod-manual-{id}")
@@ -44,14 +40,8 @@ pub struct NewManualRoute {
 }
 
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<ManualRouteDto, AppError> {
-    let text = |i: usize| -> Result<String, AppError> {
-        row.try_get(i)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    let int = |i: usize| -> Result<i64, AppError> {
-        row.try_get(i)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let text = |i: usize| -> Result<String, AppError> { row.try_get(i).map_err(AppError::from) };
+    let int = |i: usize| -> Result<i64, AppError> { row.try_get(i).map_err(AppError::from) };
     Ok(ManualRouteDto {
         id: text(0)?,
         server_id: text(1)?,
@@ -143,8 +133,7 @@ pub async fn list(state: &SharedState, server_id: &str) -> Result<Vec<ManualRout
     )))
     .bind(server_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(row_to_dto).collect()
 }
 
@@ -154,8 +143,7 @@ pub async fn list_all(state: &SharedState) -> Result<Vec<ManualRouteDto>, AppErr
         "SELECT {SELECT_COLUMNS} FROM caddy_manual_routes ORDER BY host"
     )))
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(row_to_dto).collect()
 }
 
@@ -166,8 +154,7 @@ pub async fn get(state: &SharedState, id: &str) -> Result<Option<ManualRouteDto>
     )))
     .bind(id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     row.as_ref().map(row_to_dto).transpose()
 }
 
@@ -181,8 +168,7 @@ async fn host_taken(
         .bind(host)
         .bind(except_id.unwrap_or(""))
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(row.is_some())
 }
 
@@ -219,8 +205,7 @@ pub async fn create(
     .bind(new.redirect_status)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     drop(conn);
     let route = get(state, &id).await?.ok_or(AppError::ResourceNotFound)?;
     sync_manual_route(state, &route).await?;
@@ -252,8 +237,7 @@ pub async fn update(
     .bind(new.redirect_status)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     drop(conn);
     // Host may have changed - drop the old route from Caddy before pushing the new one.
     if current.host != new.host {
@@ -273,8 +257,7 @@ pub async fn delete(state: &SharedState, id: &str) -> Result<ManualRouteDto, App
     sqlx::query("DELETE FROM caddy_manual_routes WHERE id = ?1")
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     drop(conn);
     remove_manual_route(state, id, &route.host).await;
     Ok(route)

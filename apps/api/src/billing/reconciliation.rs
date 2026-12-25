@@ -34,8 +34,7 @@ pub async fn reconcile(state: &SharedState) -> Result<ReconciliationSummary, App
     sqlx::query("INSERT INTO billing_reconciliation_runs (id) VALUES (?1)")
         .bind(run_id.clone())
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut processed = 0;
     let mut pending = 0;
     let mut failed = 0;
@@ -143,7 +142,7 @@ pub async fn reconcile(state: &SharedState) -> Result<ReconciliationSummary, App
             _ => {}
         }
     }
-    sqlx::query("UPDATE billing_reconciliation_runs SET completed_at = unixepoch() * 1000, processed_count = ?1, pending_count = ?2, failed_count = ?3, candidate_count = ?4, unassigned_count = ?5, synced_count = ?6 WHERE id = ?7").bind(processed).bind(pending).bind(failed).bind(candidate).bind(unassigned).bind(synced).bind(run_id).execute(&conn).await.map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    sqlx::query("UPDATE billing_reconciliation_runs SET completed_at = unixepoch() * 1000, processed_count = ?1, pending_count = ?2, failed_count = ?3, candidate_count = ?4, unassigned_count = ?5, synced_count = ?6 WHERE id = ?7").bind(processed).bind(pending).bind(failed).bind(candidate).bind(unassigned).bind(synced).bind(run_id).execute(&conn).await?;
     Ok(ReconciliationSummary {
         processed_count: processed,
         pending_count: pending,

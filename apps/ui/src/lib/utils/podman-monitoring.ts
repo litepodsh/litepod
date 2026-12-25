@@ -8,6 +8,16 @@ export type ContainerUsage = {
 	disk: number | null;
 };
 
+export function hostMemoryUsed(host?: {
+	memTotal?: number;
+	memAvailable?: number;
+	memFree?: number;
+}): number | undefined {
+	const available = host?.memAvailable ?? host?.memFree;
+	if (host?.memTotal == null || available == null) return undefined;
+	return host.memTotal - available;
+}
+
 export function resourcePercent(
 	used: number | undefined,
 	total: number | undefined,

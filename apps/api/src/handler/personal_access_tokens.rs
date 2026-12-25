@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use chrono::{Duration, NaiveDate, Utc};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::Offset};
 use uuid::Uuid;
 
 use crate::dtos::personal_access_token::{
@@ -37,23 +37,19 @@ fn validate_scopes(scopes: &[String]) -> Result<(), AppError> {
 /// Validates the requested expiry and turns it into the `%Y-%m-%d %H:%M:%S`
 /// string the DB column and `auth_middleware`'s comparison both expect —
 /// end-of-day, so the token stays valid through the whole date the user picked.
-fn expiry_string(date: NaiveDate) -> Result<String, AppError> {
-    let today = Utc::now().naive_utc().date();
+fn expiry_string(date: Date) -> Result<String, AppError> {
+    let today = Offset::UTC.to_datetime(Timestamp::now()).date();
     if date <= today {
         return Err(AppError::ValidationError(
             "Expiration must be in the future".into(),
         ));
     }
-    if date > today + Duration::days(MAX_EXPIRY_DAYS) {
+    if date > today + MAX_EXPIRY_DAYS.days() {
         return Err(AppError::ValidationError(format!(
             "Expiration cannot be more than {MAX_EXPIRY_DAYS} days out"
         )));
     }
-    Ok(date
-        .and_hms_opt(23, 59, 59)
-        .expect("valid time")
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string())
+    Ok(format!("{date} 23:59:59"))
 }
 
 fn to_dto(row: tokens::TokenListItem) -> PersonalAccessTokenDto {
@@ -78,9 +74,7 @@ pub async fn list_tokens_handler(
     Extension(auth_user): Extension<AuthUser>,
 ) -> Result<impl IntoResponse, AppError> {
     require_session_auth(&auth_user)?;
-    let rows = tokens::list_for_user(&state, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let rows = tokens::list_for_user(&state, &auth_user.user_id).await?;
     Ok(ok(rows.into_iter().map(to_dto).collect::<Vec<_>>()))
 }
 
@@ -137,8 +131,7 @@ pub async fn create_token_handler(
         expires_at.as_deref(),
         None,
     )
-    .await
-    .map_err(AppError::DatabaseError)?;
+    .await?;
 
     tracing::info!(user_id = %auth_user.user_id, token_id = %id, name, "personal_access_token.created");
     let _ = crate::security::security_events::record(
@@ -158,10 +151,7 @@ pub async fn create_token_handler(
             scopes: req.scopes,
             expires_at,
             last_used_at: None,
-            created_at: Utc::now()
-                .naive_utc()
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string(),
+            created_at: crate::utils::sqlite_timestamp(Timestamp::now()),
         },
         token: raw_token,
     }))
@@ -179,9 +169,7 @@ pub async fn revoke_token_handler(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     require_session_auth(&auth_user)?;
-    let affected = tokens::revoke_for_user(&state, &id, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let affected = tokens::revoke_for_user(&state, &id, &auth_user.user_id).await?;
     if affected == 0 {
         return Err(AppError::ResourceNotFound);
     }
@@ -208,9 +196,7 @@ pub async fn revoke_all_tokens_handler(
     Extension(auth_user): Extension<AuthUser>,
 ) -> Result<impl IntoResponse, AppError> {
     require_session_auth(&auth_user)?;
-    let affected = tokens::revoke_all_for_user(&state, &auth_user.user_id)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let affected = tokens::revoke_all_for_user(&state, &auth_user.user_id).await?;
     tracing::info!(user_id = %auth_user.user_id, count = affected, "personal_access_token.revoked_all");
     let _ = crate::security::security_events::record(
         &state,
@@ -238,7 +224,7 @@ mod tests {
         }
     }
 
-    fn request(scopes: &[&str], expires_at: Option<NaiveDate>) -> CreateTokenRequest {
+    fn request(scopes: &[&str], expires_at: Option<Date>) -> CreateTokenRequest {
         CreateTokenRequest {
             name: "ci".into(),
             scopes: scopes.iter().map(|s| s.to_string()).collect(),
@@ -383,10 +369,24 @@ mod tests {
         cleanup_database(&path);
     }
 
+    #[test]
+    fn token_expiry_accepts_only_a_date_and_preserves_the_end_of_day() {
+        let tomorrow = Offset::UTC.to_datetime(Timestamp::now()).date() + 1.day();
+        let parse = |value: &str| {
+            serde_json::from_value::<CreateTokenRequest>(
+                serde_json::json!({"name": "ci", "scopes": ["read"], "expires_at": value}),
+            )
+        };
+        let date = parse(&tomorrow.to_string()).unwrap().expires_at.unwrap();
+        assert_eq!(expiry_string(date).unwrap(), format!("{tomorrow} 23:59:59"));
+        assert!(parse("2026-01-01T00:00:00+01:00").is_err());
+        assert!(parse("2026-02-29").is_err());
+    }
+
     #[tokio::test]
     async fn expiry_is_capped_at_one_year_and_must_be_future() {
         let (state, path) = test_state().await;
-        let past = Utc::now().naive_utc().date() - Duration::days(1);
+        let past = Offset::UTC.to_datetime(Timestamp::now()).date() - 1.day();
         let result = create_token_handler(
             State(state.clone()),
             Extension(auth_user("editor")),
@@ -395,7 +395,8 @@ mod tests {
         .await;
         assert!(matches!(result, Err(AppError::ValidationError(_))));
 
-        let too_far = Utc::now().naive_utc().date() + Duration::days(MAX_EXPIRY_DAYS + 1);
+        let too_far =
+            Offset::UTC.to_datetime(Timestamp::now()).date() + (MAX_EXPIRY_DAYS + 1).days();
         let result = create_token_handler(
             State(state.clone()),
             Extension(auth_user("editor")),

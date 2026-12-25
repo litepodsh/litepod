@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
 	import CalendarRangeIcon from '@lucide/svelte/icons/calendar-range';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import UndoIcon from '@lucide/svelte/icons/undo-2';
@@ -14,7 +15,6 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import {
 		HISTORY_RANGES,
-		formatBytes,
 		historyGrid,
 		type ContainerHistory,
 		type MetricsHistory,

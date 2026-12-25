@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -12,7 +13,7 @@
 	} from '#lib/clients/server-client.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { relativeTime } from '#lib/utils/relative-time.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 
 	let { organizationId, serverId }: { organizationId: string; serverId: string } = $props();
 
@@ -40,7 +41,7 @@
 			scan = await getServerVulnerabilities(organizationId, serverId);
 			loadError = '';
 		} catch (caught) {
-			loadError = caught instanceof Error ? caught.message : t('servers.security.vuln_load_failed');
+			loadError = getErrorMessage(caught, t('servers.security.vuln_load_failed'));
 		}
 	}
 
@@ -49,7 +50,7 @@
 		try {
 			scan = await scanServerVulnerabilities(organizationId, serverId);
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : t('servers.security.vuln_failed'));
+			toastError(caught, t('servers.security.vuln_failed'));
 		} finally {
 			busy = false;
 		}
@@ -63,7 +64,7 @@
 			else toast.warning(t('servers.security.vuln_cleanup_failed'));
 			await load();
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : t('servers.security.vuln_failed'));
+			toastError(caught, t('servers.security.vuln_failed'));
 		} finally {
 			busy = false;
 		}

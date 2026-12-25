@@ -51,4 +51,36 @@ describe('openServerTerminalSocket', () => {
 		openServerTerminalSocket('org', 'server');
 		expect(MockWebSocket.instances[0].url).toContain('shell=bash');
 	});
+
+	it('resumes a kept shell from the bytes it already has', () => {
+		const socket = openServerTerminalSocket('org', 'server', 'bash', { id: 'abc', offset: 42 });
+		const native = socket.socket as unknown as MockWebSocket;
+		expect(native.url).toContain('resume=abc');
+		expect(native.url).toContain('offset=42');
+		const emit = (data: unknown) => native.listeners.message?.forEach((cb) => cb({ data }));
+		const sessions: Array<{ id: string; offset: number }> = [];
+		socket.onSession((session) => sessions.push(session));
+		emit('{"type":"session","id":"abc","offset":42}');
+		emit(new Uint8Array([1, 2, 3]).buffer);
+		expect(sessions).toEqual([{ id: 'abc', offset: 42 }]);
+		expect(socket.receivedOffset).toBe(45);
+	});
+
+	it('reports a shell that ended so the caller stops retrying', () => {
+		const socket = openServerTerminalSocket('org', 'server', 'bash', { id: 'gone', offset: 0 });
+		const native = socket.socket as unknown as MockWebSocket;
+		native.listeners.message?.forEach((cb) =>
+			cb({ data: '{"type":"error","code":"session_ended","message":"This shell has ended"}' }),
+		);
+		expect(socket.errorCode).toBe('session_ended');
+	});
+
+	it('asks the API to end the shell only on an explicit close', () => {
+		const socket = openServerTerminalSocket('org', 'server');
+		const native = socket.socket as unknown as MockWebSocket;
+		native.readyState = MockWebSocket.OPEN;
+		socket.closeSession();
+		expect(native.send).toHaveBeenCalledWith('{"type":"close"}');
+		expect(native.close).toHaveBeenCalled();
+	});
 });

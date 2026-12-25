@@ -17,7 +17,7 @@
 	// still the authority; colour only reinforces it.
 	let usedColor = $derived(toneFill(utilizationTone(percent)));
 	let chartData = $derived([
-		{ capacity: 'used', value: safePercent, color: usedColor },
+		{ capacity: 'used', value: safePercent, color: usedColor, props: { class: 'lp-chart-bar' } },
 		{ capacity: 'available', value: 100 - safePercent, color: chartConfig.available.color },
 	]);
 	let value = $derived(percent === null ? 'Unavailable' : `${percent.toFixed(0)}%`);

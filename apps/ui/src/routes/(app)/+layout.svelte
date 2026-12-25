@@ -6,6 +6,7 @@
 	import CommandPalette from '#lib/components/custom/command-palette.svelte';
 	import { UpdateOverlay } from '#lib/components/update/index.js';
 	import OnboardingDock from '#lib/components/onboarding/onboarding-dock.svelte';
+	import ServerTerminalDock from '#lib/components/servers/server-terminal-dock.svelte';
 	import AppSidebar from '#lib/components/shell/app-sidebar.svelte';
 	import { sidebarSide } from '#lib/state/sidebar-side.svelte.js';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
@@ -19,7 +20,7 @@
 	import { endSupportView } from '#lib/clients/admin-users-client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import type { SystemVersion } from '#lib/clients/system-client.js';
 	import { restoreAssistant } from '#lib/state/assistant.svelte.js';
 	import { resolveSelectedOrganization } from '#lib/utils/selected-organization.js';
@@ -90,7 +91,7 @@
 			await endSupportView();
 			window.location.replace(`/admin/users/${encodeURIComponent(userId)}`);
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('operations.users.support_failed'));
+			toastError(error, t('operations.users.support_failed'));
 			endingSupport = false;
 		}
 	}
@@ -103,6 +104,7 @@
 
 <CommandPalette />
 <UpdateOverlay />
+<ServerTerminalDock />
 <Sidebar.Provider
 	bind:open={sidebarOpen}
 	class={sidebarSide.current === 'right' ? 'flex-row-reverse' : ''}>

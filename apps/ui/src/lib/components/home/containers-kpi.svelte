@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
 	import { onMount } from 'svelte';
 	import LayersIcon from '@lucide/svelte/icons/layers';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -9,7 +10,6 @@
 	import { getSystemVersion } from '#lib/clients/system-client.js';
 	import { listPodmanResources, type PodmanRecord } from '#lib/clients/podman-console-client.js';
 	import {
-		formatBytes,
 		getServerMetricsHistory,
 		type MetricsHistory,
 	} from '#lib/clients/container-metrics-client.js';

@@ -1,10 +1,10 @@
 <script lang="ts">
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
-	import { formatAdminDate } from '#lib/components/admin/admin-table-sort.svelte.js';
 	import {
 		adminOrganizationHref,
 		listAdminOrganizations,
@@ -130,7 +130,7 @@
 										</td>
 										<td class="p-3">{member.role_name}</td>
 										<td class="whitespace-nowrap p-3 text-muted-foreground"
-											>{formatAdminDate(member.joined_at)}</td>
+											>{formatDateTime(member.joined_at)}</td>
 									</tr>
 								{/each}
 							</tbody>
@@ -179,7 +179,7 @@
 								</td>
 								<td class="p-3 text-right tabular-nums">{organization.member_count}</td>
 								<td class="whitespace-nowrap p-3 text-muted-foreground"
-									>{formatAdminDate(organization.created_at)}</td>
+									>{formatDateTime(organization.created_at)}</td>
 							</tr>
 						{/each}
 					</tbody>

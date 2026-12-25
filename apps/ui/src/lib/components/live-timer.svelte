@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { formatDuration } from '#lib/utils/format-duration.js';
+	import { formatDurationMs } from '#lib/utils/duration.js';
 
 	let { startedAt }: { startedAt: number } = $props();
 
@@ -14,4 +14,4 @@
 	let elapsed = $derived(Math.max(0, now - startedAt));
 </script>
 
-<span>{formatDuration(elapsed) ?? '0s'}</span>
+<span>{formatDurationMs(elapsed)}</span>

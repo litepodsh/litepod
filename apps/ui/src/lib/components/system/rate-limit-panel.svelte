@@ -10,7 +10,7 @@
 		updateRateLimitSettings,
 		type RateLimitSettings,
 	} from '#lib/clients/rate-limit-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let loading = $state(true);
@@ -29,9 +29,7 @@
 		try {
 			rateLimit = await getRateLimitSettings();
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('account.settings.errors.save_rate_limit'),
-			);
+			toastError(err, t('account.settings.errors.save_rate_limit'));
 		} finally {
 			loading = false;
 		}
@@ -43,9 +41,7 @@
 			rateLimit = await updateRateLimitSettings(rateLimit);
 			toast.success(t('account.settings.success.rate_limit_saved'));
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('account.settings.errors.save_rate_limit'),
-			);
+			toastError(err, t('account.settings.errors.save_rate_limit'));
 		} finally {
 			saving = false;
 		}
@@ -68,7 +64,7 @@
 {/snippet}
 
 <form
-	class="flex max-w-[820px] flex-col gap-4"
+	class="flex flex-col gap-4"
 	onsubmit={(event) => {
 		event.preventDefault();
 		save();

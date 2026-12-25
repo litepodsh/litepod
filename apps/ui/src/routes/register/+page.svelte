@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { z } from 'zod';
@@ -92,7 +93,7 @@
 			}
 		} catch (err) {
 			invitationUnavailable = !!token;
-			error = err instanceof Error ? err.message : t('auth.register.invalid_invitation');
+			error = getErrorMessage(err, t('auth.register.invalid_invitation'));
 		} finally {
 			checking = false;
 		}
@@ -148,7 +149,7 @@
 				goto('/home');
 			}
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('auth.register.something_went_wrong');
+			error = getErrorMessage(err, t('auth.register.something_went_wrong'));
 			if (
 				/invitation (has been revoked|has expired|has already been accepted|not found)/i.test(error)
 			) {

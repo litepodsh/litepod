@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime } from '#lib/utils/date-time.js';
 	import { onMount } from 'svelte';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import CreditCardIcon from '@lucide/svelte/icons/credit-card';
@@ -8,7 +9,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { getBillingDebugStatus, type BillingDebugStatus } from '#lib/clients/debug-client.js';
 	import { toneClass, toneDot, type StatusTone } from '#lib/utils/status-tone.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { pollWhileVisible } from '#lib/utils/poll.js';
 
@@ -44,9 +45,7 @@
 		try {
 			status = await getBillingDebugStatus();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('operations.billing.debug_load_failed'),
-			);
+			toastError(error, t('operations.billing.debug_load_failed'));
 		} finally {
 			if (showLoading) loading = false;
 		}
@@ -141,7 +140,7 @@
 									event.outcome,
 								)}
 								<p class="text-xs text-muted-foreground">
-									{new Date(event.occurred_at).toLocaleString()}
+									{formatDateTime(event.occurred_at)}
 								</p>
 							</div>
 						</li>
@@ -184,7 +183,7 @@
 										String(delivery.response_status ?? t('operations.billing.pending')),
 									)}
 									<p class="text-xs text-muted-foreground">
-										{new Date(delivery.received_at).toLocaleString()}
+										{formatDateTime(delivery.received_at)}
 									</p>
 								</div>
 							</summary>

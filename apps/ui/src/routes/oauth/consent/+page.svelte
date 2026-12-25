@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
@@ -41,7 +42,7 @@
 			redirectHost = info.redirect_host;
 			remote = info.remote;
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('organizations.oauth.error');
+			error = getErrorMessage(err, t('organizations.oauth.error'));
 		} finally {
 			loading = false;
 		}
@@ -67,7 +68,7 @@
 			// The answer always goes to the client's own redirect_uri.
 			window.location.assign(redirectTo);
 		} catch (err) {
-			error = err instanceof Error ? err.message : t('organizations.oauth.error');
+			error = getErrorMessage(err, t('organizations.oauth.error'));
 			submitting = false;
 		}
 	}

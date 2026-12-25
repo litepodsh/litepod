@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
 use podman_api::{Podman, conn::TtyChunk, opts::ExecCreateOpts};
-use rand::RngExt;
-use uuid::Uuid;
 
+use super::input::{
+    generate_password, required, resolve_image, resolve_instance_id, resolve_volume_name,
+    validate_identifier, validate_public_endpoint,
+};
 use crate::{
     cqrs::commands::project as project_cmd,
     cqrs::queries::project as project_query,
@@ -40,87 +41,6 @@ struct PersistedService {
     image: String,
     #[serde(default)]
     volumes: Vec<String>,
-}
-
-fn required(value: Option<&str>, default: &str, label: &str) -> Result<String, AppError> {
-    let value = value.unwrap_or(default).trim();
-    if value.is_empty() {
-        return Err(AppError::ValidationError(format!("{label} is required")));
-    }
-    Ok(value.to_string())
-}
-
-fn validate_identifier(value: &str, label: &str) -> Result<(), AppError> {
-    let valid = value.len() <= 63
-        && value
-            .chars()
-            .enumerate()
-            .all(|(index, character)| match character {
-                'a'..='z' | 'A'..='Z' | '_' => true,
-                '0'..='9' => index > 0,
-                _ => false,
-            });
-    if !valid {
-        return Err(AppError::ValidationError(format!(
-            "{label} must start with a letter or underscore and contain only letters, digits, or underscores"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_image(value: &str) -> Result<(), AppError> {
-    let valid = !value.is_empty()
-        && !value.contains(char::is_whitespace)
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(character, '.' | '_' | '-' | '/' | ':' | '@' | '+')
-        });
-    if !valid {
-        return Err(AppError::ValidationError(
-            "Docker image must be a complete image reference without whitespace".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn derive_volume_name(application_name: &str) -> String {
-    let mut name = application_name
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    name = name.trim_matches('-').to_string();
-    if name.is_empty() {
-        "clickhouse-data".into()
-    } else {
-        format!("{name}-data")
-    }
-}
-
-fn validate_volume_name(value: &str) -> Result<(), AppError> {
-    let valid = !value.is_empty()
-        && value.len() <= 100
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
-        });
-    if !valid {
-        return Err(AppError::ValidationError(
-            "Volume name must contain only letters, digits, hyphens, underscores, or periods"
-                .into(),
-        ));
-    }
-    Ok(())
-}
-
-fn generate_password() -> String {
-    URL_SAFE_NO_PAD.encode(rand::rng().random::<[u8; 24]>())
 }
 
 fn connection_string(user: &str, password: &str, host: &str, port: u16, database: &str) -> String {
@@ -585,8 +505,7 @@ pub fn preview(
     used_ports: &HashSet<u16>,
 ) -> Result<ClickHouseTemplatePreviewDto, AppError> {
     let application_name = required(Some(&input.application_name), "", "Application name")?;
-    let image = required(input.docker_image.as_deref(), DEFAULT_IMAGE, "Docker image")?;
-    validate_image(&image)?;
+    let image = resolve_image(input.docker_image.as_deref(), DEFAULT_IMAGE)?;
     let database_name = required(
         input.database_name.as_deref(),
         DEFAULT_DATABASE,
@@ -605,36 +524,16 @@ pub fn preview(
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(generate_password);
-    let volume_name = input
-        .volume_name
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| value.trim().to_string())
-        .unwrap_or_else(|| derive_volume_name(&application_name));
-    validate_volume_name(&volume_name)?;
-    if private_alias.trim().is_empty() {
-        return Err(AppError::ValidationError(
-            "Private alias is required".into(),
-        ));
-    }
-    let template_instance_id = input
-        .template_instance_id
-        .unwrap_or_else(|| Uuid::now_v7().to_string());
-    Uuid::parse_str(&template_instance_id)
-        .map_err(|_| AppError::ValidationError("Template instance ID is invalid".into()))?;
+    let volume_name = resolve_volume_name(
+        input.volume_name.as_deref(),
+        &application_name,
+        "clickhouse",
+    )?;
+    let template_instance_id = resolve_instance_id(input.template_instance_id, private_alias)?;
 
     let public_connection_string = match input.public_host_port {
         Some(port) => {
-            if public_host.trim().is_empty() {
-                return Err(AppError::ValidationError(
-                    "Configure a public server host before publishing ClickHouse".into(),
-                ));
-            }
-            if reserved_ports.contains(&port) || used_ports.contains(&port) {
-                return Err(AppError::ValidationError(format!(
-                    "Host port {port} is already in use or reserved"
-                )));
-            }
+            validate_public_endpoint("ClickHouse", public_host, port, reserved_ports, used_ports)?;
             Some(connection_string(
                 &database_user,
                 &password,

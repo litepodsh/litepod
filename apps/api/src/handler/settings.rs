@@ -3,7 +3,6 @@ use axum::{
     extract::{Path, State},
     response::IntoResponse,
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -36,22 +35,18 @@ pub async fn get_build_configuration_handler(
     let conn = crate::git::repositories::db::get_conn(&state).await;
     let limit = sqlx::query("SELECT max_concurrent_builds FROM build_configuration WHERE id = 1")
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::DatabaseError(
             "Build configuration is missing".into(),
         ))?
-        .try_get::<i64, _>(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .try_get::<i64, _>(0)?;
     let active_builds = sqlx::query(
         "SELECT COUNT(*) FROM deployment_jobs WHERE status IN ('building', 'deploying')",
     )
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .map(|row| row.try_get::<i64, _>(0))
-    .transpose()
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .transpose()?
     .unwrap_or(0);
     Ok(ok(BuildConfigurationDto {
         max_concurrent_builds: limit,
@@ -76,8 +71,7 @@ pub async fn update_build_configuration_handler(
     sqlx::query("UPDATE build_configuration SET max_concurrent_builds = ?1 WHERE id = 1")
         .bind(request.max_concurrent_builds)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     state.queue_runtime.notify.notify_one();
     let _ = crate::security::security_events::record(
         &state,
@@ -165,8 +159,7 @@ pub async fn update_scheduled_task_history_handler(
     sqlx::query("UPDATE scheduled_task_settings SET history_retention_days = ?1 WHERE id = 1")
         .bind(request.history_retention_days)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     // apply a shortened window right away instead of waiting for the next hourly purge
     if let Err(error) = crate::scheduled_tasks::purge_expired_history(&state).await {
         tracing::warn!(%error, "scheduled tasks history purge failed");
@@ -224,8 +217,7 @@ pub async fn update_rate_limit_handler(
     .bind(request.auth_max_attempts as i64)
     .bind(request.auth_ban_minutes)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     state.rate_limiter.write().await.apply_config(request);
     let _ = crate::security::security_events::record(
         &state,
@@ -419,7 +411,7 @@ pub async fn update_server_domain_handler(
     sync_caddy(&state, &settings).await?;
     let conn = crate::git::repositories::db::get_conn(&state).await;
     let saved = async {
-    let mut tx = conn.begin().await.map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let mut tx = conn.begin().await?;
     sqlx::query(
         "INSERT INTO server_domain_settings (id, domain, email, https, updated_at) VALUES (1, ?1, ?2, ?3, ?4)\
          ON CONFLICT(id) DO UPDATE SET domain = excluded.domain, email = excluded.email, https = excluded.https, updated_at = excluded.updated_at",
@@ -427,12 +419,11 @@ pub async fn update_server_domain_handler(
     .bind(&domain)
     .bind(email)
     .bind(request.https as i64)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&mut *tx)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     crate::deployment::certificates::save_on(&mut tx, SERVER_DOMAIN_ROUTE_ID, &settings.certificate).await?;
-    tx.commit().await.map_err(|error| AppError::DatabaseError(error.to_string()))
+    tx.commit().await.map_err(AppError::from)
     }.await;
     if let Err(error) = saved {
         let _ = sync_caddy(&state, &previous).await;
@@ -465,10 +456,9 @@ pub async fn import_installed_https_domain(
          VALUES (1, ?1, '', 1, ?2) ON CONFLICT(id) DO NOTHING",
     )
     .bind(domain)
-    .bind(Utc::now().timestamp_millis())
+    .bind(crate::utils::now_ms())
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -478,8 +468,7 @@ pub async fn load(state: &SharedState) -> Result<ServerDomainSettings, AppError>
     let Some(row) =
         sqlx::query("SELECT domain, email, https FROM server_domain_settings WHERE id = 1")
             .fetch_optional(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .await?
     else {
         return Ok(ServerDomainSettings {
             domain: None,
@@ -489,18 +478,9 @@ pub async fn load(state: &SharedState) -> Result<ServerDomainSettings, AppError>
         });
     };
     Ok(ServerDomainSettings {
-        domain: Some(
-            row.try_get(0)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        ),
-        email: Some(
-            row.try_get(1)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-        ),
-        https: row
-            .try_get::<i64, _>(2)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
-            != 0,
+        domain: Some(row.try_get(0)?),
+        email: Some(row.try_get(1)?),
+        https: row.try_get::<i64, _>(2)? != 0,
         certificate: crate::deployment::certificates::load(state, SERVER_DOMAIN_ROUTE_ID).await?,
     })
 }

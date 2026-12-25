@@ -146,15 +146,13 @@ pub async fn save_artifact(
         .bind(relative_path)
         .bind(timestamp)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     sqlx::query("UPDATE application_deployments SET artifact_id = ?1, status = 'ready', last_error = NULL, updated_at = ?2 WHERE application_id = ?3")
         .bind(id)
         .bind(timestamp)
         .bind(application_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     prune_unreferenced_artifacts(state, application_id).await;
     deployment(state, application_id).await
 }
@@ -210,19 +208,12 @@ pub async fn download_artifact(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or_else(|| AppError::ValidationError("No static files uploaded".into()))?;
     drop(conn);
-    let filename: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let kind: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let relative_path: String = row
-        .try_get(2)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let filename: String = row.try_get(0)?;
+    let kind: String = row.try_get(1)?;
+    let relative_path: String = row.try_get(2)?;
     let root = state.data_dir.join(relative_path);
     let stem = Path::new(&filename)
         .file_stem()
@@ -293,15 +284,10 @@ pub async fn delete_artifact(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let artifact_id: Option<String> = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let relative_path: Option<String> = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let artifact_id: Option<String> = row.try_get(0)?;
+    let relative_path: Option<String> = row.try_get(1)?;
     let Some(artifact_id) = artifact_id else {
         return Err(AppError::ValidationError("No artifact to remove".into()));
     };
@@ -312,13 +298,11 @@ pub async fn delete_artifact(
     .bind(timestamp)
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     sqlx::query("DELETE FROM application_artifacts WHERE id = ?1")
         .bind(artifact_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     drop(conn);
     if let Some(relative_path) = relative_path {
         let _ = std::fs::remove_dir_all(state.data_dir.join(relative_path));

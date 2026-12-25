@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::utils::now_ms;
 use uuid::Uuid;
 
 use super::{bitbucket_oauth, gitea_oauth, github_app, gitlab_oauth};
@@ -14,10 +14,6 @@ use crate::{
     state::state::SharedState,
     utils::security,
 };
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// `oauth2` sends the token as basic auth `oauth2:<token>` (Gitea/Forgejo OAuth2 apps);
 /// `token` sends it in the provider's token header;
@@ -38,14 +34,10 @@ const SELECT_COLUMNS: &str = "id, organization_id, name, provider_type, host_url
 
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<GitProviderDto, AppError> {
     use sqlx::Row;
-    let read = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    let read_int = |index: usize| -> Result<i64, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let read =
+        |index: usize| -> Result<String, AppError> { row.try_get(index).map_err(AppError::from) };
+    let read_int =
+        |index: usize| -> Result<i64, AppError> { row.try_get(index).map_err(AppError::from) };
     Ok(GitProviderDto {
         id: read(0)?,
         organization_id: read(1)?,
@@ -162,15 +154,10 @@ pub async fn provider_host_url(
     let row = sqlx::query("SELECT provider_type, host_url FROM git_providers WHERE id = ?1")
         .bind(provider_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ProviderNotFound)?;
-    let provider_type: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let host_url: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let provider_type: String = row.try_get(0)?;
+    let host_url: String = row.try_get(1)?;
     Ok((
         effective_host_url(&provider_type, &host_url)?,
         allows_private_addresses(state.is_cloud, &provider_type, &host_url),
@@ -222,8 +209,7 @@ pub async fn list(
     )))
     .bind(organization_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut providers = Vec::new();
     for row in &rows {
         providers.push(row_to_dto(row)?);
@@ -359,8 +345,7 @@ async fn get(
     .bind(provider_id)
     .bind(organization_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ProviderNotFound)?;
     row_to_dto(&row)
 }
@@ -377,18 +362,11 @@ pub async fn credentials(
     )
     .bind(provider_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ProviderNotFound)?;
-    let username: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let encrypted: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let auth_method: String = row
-        .try_get(2)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let username: String = row.try_get(0)?;
+    let encrypted: String = row.try_get(1)?;
+    let auth_method: String = row.try_get(2)?;
     // gitlab_oauth tokens live in a separate column and are refreshed lazily on each use.
     if auth_method == "gitlab_oauth" {
         let token = gitlab_oauth::access_token(state, provider_id).await?;
@@ -430,12 +408,9 @@ pub async fn resolve_credentials(
     let row = sqlx::query("SELECT kind FROM git_providers WHERE id = ?1")
         .bind(provider_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ProviderNotFound)?;
-    let kind: String = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let kind: String = row.try_get(0)?;
     if kind == "github_app" {
         return Ok(GitCredentials {
             username: "x-access-token".into(),
@@ -591,11 +566,8 @@ pub async fn delete(
     let row = sqlx::query("SELECT COUNT(*) FROM applications WHERE git_provider_id = ?1")
         .bind(provider_id)
         .fetch_one(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let count: i64 = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
+    let count: i64 = row.try_get(0)?;
     if count > 0 {
         return Err(AppError::ResourceInUse(format!(
             "Provider is used by {count} application{} — reconfigure them first",
@@ -606,9 +578,48 @@ pub async fn delete(
         .bind(provider_id)
         .bind(organization_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
+}
+
+/// Tries before giving up on a Git host that does not accept the connection. Each one leaves
+/// from another source port, which also gets past a network path that drops only some of them.
+pub const CONNECT_ATTEMPTS: u32 = 3;
+pub const CONNECT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Bounds libgit2's network waits: without them an unanswered connection takes over two
+/// minutes to fail. The two go together, because a connect timeout alone leaves the socket
+/// non-blocking and libgit2 only waits for data when a server timeout is set.
+///
+/// # Safety
+/// Writes libgit2 globals: call it before any other thread starts.
+pub unsafe fn limit_git_network_waits() -> Result<(), git2::Error> {
+    unsafe {
+        git2::opts::set_server_connect_timeout_in_milliseconds(10_000)?;
+        git2::opts::set_server_timeout_in_milliseconds(120_000)
+    }
+}
+
+/// Whether libgit2 failed before the host accepted the connection: nothing was sent, so
+/// trying again is safe.
+pub fn is_connect_failure(error: &git2::Error) -> bool {
+    error.message().starts_with("failed to connect to ")
+}
+
+/// Runs a blocking libgit2 call, again if it could not connect.
+pub fn retry_connect<T>(
+    mut call: impl FnMut() -> Result<T, git2::Error>,
+) -> Result<T, git2::Error> {
+    let mut attempt = 1;
+    loop {
+        match call() {
+            Err(error) if attempt < CONNECT_ATTEMPTS && is_connect_failure(&error) => {
+                attempt += 1;
+                std::thread::sleep(CONNECT_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Strips credentials from git error messages before they reach logs or clients.
@@ -649,15 +660,10 @@ pub async fn application_git_credentials(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    let username: Option<String> = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let encrypted: Option<String> = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let username: Option<String> = row.try_get(0)?;
+    let encrypted: Option<String> = row.try_get(1)?;
     match (username, encrypted) {
         (Some(username), Some(encrypted)) => {
             let key = security::get_encryption_key();
@@ -1063,7 +1069,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

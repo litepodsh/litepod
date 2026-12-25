@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { formatFileSize } from '#lib/utils/bytes.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import SoftCheckbox from '#lib/components/custom/soft-checkbox.svelte';
 	import DeleteConfirmControl from '#lib/components/custom/delete-confirm-control.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { api } from '#lib/clients/base-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -34,13 +35,6 @@
 		deployment_log_lines_deleted: number;
 	}
 
-	function formatBytes(bytes: number): string {
-		if (bytes === 0) return '0 B';
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(1024));
-		return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
-	}
-
 	async function runPrune() {
 		pruning = true;
 		result = null;
@@ -52,9 +46,7 @@
 			result = response.data;
 			toast.success(t('operations.maintenance.pruning_completed'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('operations.maintenance.prune_failed'),
-			);
+			toastError(error, t('operations.maintenance.prune_failed'));
 		} finally {
 			pruning = false;
 		}
@@ -76,9 +68,7 @@
 			historyDialogOpen = false;
 			toast.success(t('operations.maintenance.history_deleted'));
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('operations.maintenance.history_delete_failed'),
-			);
+			toastError(error, t('operations.maintenance.history_delete_failed'));
 		} finally {
 			deletingHistory = false;
 		}
@@ -180,7 +170,7 @@
 							{t('operations.maintenance.removed', { count: row.count })}
 						</p>
 						<p class="text-sm text-muted-foreground">
-							{t('operations.maintenance.freed', { amount: formatBytes(row.space) })}
+							{t('operations.maintenance.freed', { amount: formatFileSize(row.space) })}
 						</p>
 						{#if row.skipped}
 							<p class="text-sm text-muted-foreground">

@@ -213,6 +213,15 @@ podman_user_run() {
 }
 assert_fails cleanup_deployed_workloads
 
+for old_pasta in 'pasta pasta 0.0~git20260120.386b5f5-1ubuntu0.1'$'\n''Copyright Red Hat' \
+	'pasta pasta 0^20250919.g623dbf6-1.fc43.x86_64-pasta' 'pasta pasta 2026_01_20.386b5f5'; do
+	[[ "$(warn_outdated_pasta "${old_pasta}" 2>&1)" == *'older than 2026-05-07'* ]]
+done
+for fine_pasta in 'pasta pasta 0.0~git20260728.f8df3f1-1ubuntu0.1' 'pasta pasta 2026_05_07.1afd4ed' \
+	'slirp4netns pasta 0.0~git20240220.1e6f92b-1' 'pasta pasta unknown version' ''; do
+	assert_eq '' "$(warn_outdated_pasta "${fine_pasta}" 2>&1)"
+done
+
 # The API only enforces the token if the generated compose hands it over.
 grep -q '^      SETUP_TOKEN: \\${SETUP_TOKEN:-}$' "${script_dir}/install.sh"
 

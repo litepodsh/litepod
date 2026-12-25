@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use chrono::Utc;
+pub(super) use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -14,10 +14,6 @@ use super::caddy_sync::*;
 use super::validate::*;
 
 static DOMAIN_WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-pub(super) fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// Validates a requested domain pin: when set, it must be one of the
 /// application's target servers (its single server, or a member of its group).
@@ -44,12 +40,9 @@ async fn resolve_domain_server(
             let row = sqlx::query("SELECT server_group_id FROM applications WHERE id = ?1")
                 .bind(application_id)
                 .fetch_optional(&conn)
-                .await
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?
+                .await?
                 .ok_or(AppError::ApplicationNotFound)?;
-            let group_id: Option<String> = row
-                .try_get(0)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+            let group_id: Option<String> = row.try_get(0)?;
             if group_id.is_some() {
                 return Err(AppError::ValidationError(
                     "This application targets a server group; pin the domain to a server first"
@@ -76,36 +69,27 @@ async fn effective_domain_server(
     let row = sqlx::query("SELECT server_id FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    row.try_get::<Option<String>, _>(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
-        .ok_or_else(|| {
-            AppError::ValidationError(
-                "This domain's application targets a server group; pin the domain to a server first"
-                    .into(),
-            )
-        })
+    row.try_get::<Option<String>, _>(0)?.ok_or_else(|| {
+        AppError::ValidationError(
+            "This domain's application targets a server group; pin the domain to a server first"
+                .into(),
+        )
+    })
 }
 
 pub(super) const SELECT_COLUMNS: &str = "id, application_id, host, port, https, is_primary, created_at, updated_at, server_id, path, https_redirect, protocol";
 
 pub(super) fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<DomainDto, AppError> {
-    let read = |index: usize| -> Result<String, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    let read_int = |index: usize| -> Result<i64, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let read =
+        |index: usize| -> Result<String, AppError> { row.try_get(index).map_err(AppError::from) };
+    let read_int =
+        |index: usize| -> Result<i64, AppError> { row.try_get(index).map_err(AppError::from) };
     let host = read(2)?;
     let port = read_int(3)?;
     let https = read_int(4)? != 0;
-    let path: Option<String> = row
-        .try_get(9)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let path: Option<String> = row.try_get(9)?;
     Ok(DomainDto {
         certificate_id: None,
         certificate_name: None,
@@ -126,9 +110,7 @@ pub(super) fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<DomainDto, App
         https_redirect: read_int(10)? != 0,
         protocol: read(11)?,
         is_primary: read_int(5)? != 0,
-        server_id: row
-            .try_get::<Option<String>, _>(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        server_id: row.try_get::<Option<String>, _>(8)?,
         created_at: read_int(6)?,
         updated_at: read_int(7)?,
     })
@@ -150,11 +132,9 @@ pub(super) async fn with_ingress_details(
             let row = sqlx::query("SELECT server_id FROM applications WHERE id = ?1")
                 .bind(&domain.application_id)
                 .fetch_optional(&conn)
-                .await
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?
+                .await?
                 .ok_or(AppError::ApplicationNotFound)?;
-            row.try_get::<Option<String>, _>(0)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            row.try_get::<Option<String>, _>(0)?
                 .ok_or_else(|| {
                     AppError::ValidationError(
                         "This domain's application targets a server group; pin the domain to a server first"
@@ -167,23 +147,12 @@ pub(super) async fn with_ingress_details(
         sqlx::query("SELECT kind, ingress_mode, public_address, state FROM servers WHERE id = ?1")
             .bind(&server_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .await?
             .ok_or(AppError::ApplicationNotFound)?;
-    let kind: String = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let mode: IngressMode = row
-        .try_get::<String, _>(1)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
-        .parse()?;
-    let public_address: Option<String> = row
-        .try_get(2)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
-    let server_state: ServerState = row
-        .try_get::<String, _>(3)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
-        .parse()?;
+    let kind: String = row.try_get(0)?;
+    let mode: IngressMode = row.try_get::<String, _>(1)?.parse()?;
+    let public_address: Option<String> = row.try_get(2)?;
+    let server_state: ServerState = row.try_get::<String, _>(3)?.parse()?;
 
     if domain.is_local {
         domain.ingress_mode = if kind == "local" {
@@ -278,8 +247,7 @@ pub(crate) async fn is_grpc(state: &SharedState, domain_id: &str) -> Result<bool
         sqlx::query_scalar("SELECT protocol FROM application_domains WHERE id = ?1")
             .bind(domain_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
     Ok(protocol.as_deref() == Some(PROTOCOL_GRPC))
 }
 
@@ -288,8 +256,7 @@ pub async fn list(state: &SharedState, application_id: &str) -> Result<Vec<Domai
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {SELECT_COLUMNS} FROM application_domains WHERE application_id = ?1 ORDER BY created_at, id")))
         .bind(application_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut domains = Vec::new();
     for row in &rows {
         domains.push(with_ingress_details(state, row_to_dto(row)?).await?);
@@ -309,8 +276,7 @@ pub async fn get(
     .bind(domain_id)
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
     with_ingress_details(state, row_to_dto(&row)?).await
 }
@@ -751,8 +717,7 @@ pub async fn delete(
         .bind(domain_id)
         .bind(application_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
 
     sqlx::query("DELETE FROM domain_certificates WHERE route_id=?")
         .bind(route_id(domain_id))
@@ -786,14 +751,10 @@ pub(super) async fn allocate_local_port(state: &SharedState) -> Result<i64, AppE
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT port FROM application_domains")
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut taken = std::collections::HashSet::new();
     for row in &rows {
-        taken.insert(
-            row.try_get::<i64, _>(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        );
+        taken.insert(row.try_get::<i64, _>(0)?);
     }
     (state.port_range.0..=state.port_range.1)
         .find(|port| !taken.contains(port) && !state.reserved_ports.contains(port))
@@ -811,16 +772,11 @@ pub async fn port_constraints(state: &SharedState) -> Result<PortConstraintsDto,
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT host, port FROM application_domains")
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut taken_ports = Vec::new();
     for row in &rows {
-        let host: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let port: i64 = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let host: String = row.try_get(0)?;
+        let port: i64 = row.try_get(1)?;
         if is_local(&host) {
             taken_ports.push(port);
         }
@@ -872,12 +828,9 @@ pub(crate) async fn targets_server_group(
     let row = sqlx::query("SELECT server_group_id FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    let group_id: Option<String> = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let group_id: Option<String> = row.try_get(0)?;
     Ok(group_id.is_some())
 }
 
@@ -997,8 +950,7 @@ pub async fn get_by_id(state: &SharedState, domain_id: &str) -> Result<DomainDto
     )))
     .bind(domain_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ResourceNotFound)?;
     with_ingress_details(state, row_to_dto(&row)?).await
 }

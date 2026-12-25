@@ -12,7 +12,7 @@
 	} from '#lib/clients/scheduled-tasks-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { renderTerminalText } from '#lib/utils/terminal-text.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { cn } from '#lib/utils.js';
 	import { pollWhileVisible } from '#lib/utils/poll.js';
@@ -53,10 +53,7 @@
 		try {
 			detail = await getScheduledTaskExecution(organizationId, taskId, executionId);
 		} catch (error) {
-			if (notify)
-				toast.error(
-					error instanceof Error ? error.message : t('organizations.tasks.execution_load_failed'),
-				);
+			if (notify) toastError(error, t('organizations.tasks.execution_load_failed'));
 		}
 	}
 
@@ -130,9 +127,7 @@
 			await refresh();
 			onFinished?.();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.tasks.execution_kill_failed'),
-			);
+			toastError(error, t('organizations.tasks.execution_kill_failed'));
 		} finally {
 			killing = false;
 		}

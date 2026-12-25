@@ -16,7 +16,7 @@
 //! `BasicAuthUserDto` reports only `has_password: bool` so the UI can show
 //! "Set password" without ever rendering the hash.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -42,10 +42,6 @@ const MAX_REALM_LEN: usize = 64;
 pub(crate) struct BasicAuthPayload {
     pub realm: String,
     pub accounts: Vec<(String, String)>,
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
 }
 
 pub(crate) fn validate_username(username: &str) -> Result<(), AppError> {
@@ -90,14 +86,8 @@ fn validate_realm(realm: &str) -> Result<(), AppError> {
 }
 
 fn row_to_user(row: &sqlx::sqlite::SqliteRow) -> Result<BasicAuthUserDto, AppError> {
-    let text = |i: usize| -> Result<String, AppError> {
-        row.try_get(i)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
-    let int = |i: usize| -> Result<i64, AppError> {
-        row.try_get(i)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
-    };
+    let text = |i: usize| -> Result<String, AppError> { row.try_get(i).map_err(AppError::from) };
+    let int = |i: usize| -> Result<i64, AppError> { row.try_get(i).map_err(AppError::from) };
     let hash: String = text(2)?;
     Ok(BasicAuthUserDto {
         id: text(0)?,
@@ -116,12 +106,9 @@ async fn ensure_auth_id(state: &SharedState, application_id: &str) -> Result<Str
         sqlx::query("SELECT id FROM application_basic_auth WHERE application_id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
     {
-        let id: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let id: String = row.try_get(0)?;
         return Ok(id);
     }
     let id = Uuid::now_v7().to_string();
@@ -134,8 +121,7 @@ async fn ensure_auth_id(state: &SharedState, application_id: &str) -> Result<Str
     .bind(application_id)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     Ok(id)
 }
 
@@ -150,8 +136,7 @@ async fn fetch_users(
     )
     .bind(auth_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter().map(row_to_user).collect()
 }
 
@@ -165,13 +150,9 @@ async fn fetch_protected_domain_ids(
     )
     .bind(auth_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     rows.iter()
-        .map(|row| {
-            row.try_get::<String, _>(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))
-        })
+        .map(|row| row.try_get::<String, _>(0).map_err(AppError::from))
         .collect()
 }
 
@@ -183,14 +164,9 @@ async fn fetch_enabled_and_realm(
     let row = sqlx::query("SELECT enabled, realm FROM application_basic_auth WHERE id = ?1")
         .bind(auth_id)
         .fetch_one(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let enabled: i64 = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-    let realm: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
+    let enabled: i64 = row.try_get(0)?;
+    let realm: String = row.try_get(1)?;
     Ok((enabled != 0, realm))
 }
 
@@ -244,10 +220,7 @@ pub async fn update(
             query = query.bind(realm);
         }
         query = query.bind(&auth_id);
-        query
-            .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        query.execute(&conn).await?;
     }
     let mut next_ids: Vec<String> = Vec::new();
     if let Some(ids) = request.protected_domain_ids.as_ref() {
@@ -263,21 +236,15 @@ pub async fn update(
         for id in ids {
             query = query.bind(id);
         }
-        let rows = query
-            .fetch_all(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let rows = query.fetch_all(&conn).await?;
         for row in &rows {
-            let id: String = row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            let id: String = row.try_get(0)?;
             next_ids.push(id);
         }
         sqlx::query("DELETE FROM application_basic_auth_domains WHERE auth_id = ?1")
             .bind(&auth_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         for domain_id in &next_ids {
             sqlx::query(
                 "INSERT OR IGNORE INTO application_basic_auth_domains (auth_id, domain_id) VALUES (?1, ?2)",
@@ -285,8 +252,7 @@ pub async fn update(
             .bind(&auth_id)
             .bind(domain_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
         }
     } else {
         next_ids = previous.clone();
@@ -332,8 +298,7 @@ pub async fn add_user(
     .bind(&auth_id)
     .bind(&username)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     if existing.is_some() {
         return Err(AppError::ValidationError(format!(
             "User {username} already exists"
@@ -353,16 +318,14 @@ pub async fn add_user(
     .bind(&hash)
     .bind(now)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
 
     let user = sqlx::query(
         "SELECT id, username, password_hash, created_at, updated_at FROM application_basic_auth_users WHERE id = ?1",
     )
     .bind(&id)
     .fetch_one(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let dto = row_to_user(&user)?;
     drop(conn);
 
@@ -400,14 +363,11 @@ pub async fn update_user(
     .bind(user_id)
     .bind(&auth_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let Some(row) = existing else {
         return Err(AppError::ResourceNotFound);
     };
-    let row_username: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let row_username: String = row.try_get(1)?;
     if let Some(username) = new_username.as_deref() {
         if username != row_username {
             let clash = sqlx::query(
@@ -417,8 +377,7 @@ pub async fn update_user(
             .bind(username)
             .bind(user_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
             if clash.is_some() {
                 return Err(AppError::ValidationError(format!(
                     "User {username} already exists"
@@ -445,8 +404,7 @@ pub async fn update_user(
         .bind(now_ms())
         .bind(&auth_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     } else {
         sqlx::query(
             "UPDATE application_basic_auth_users SET username = ?2, updated_at = ?3 \
@@ -457,16 +415,14 @@ pub async fn update_user(
         .bind(now_ms())
         .bind(&auth_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     }
     let refreshed = sqlx::query(
         "SELECT id, username, password_hash, created_at, updated_at FROM application_basic_auth_users WHERE id = ?1",
     )
     .bind(user_id)
     .fetch_one(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let dto = row_to_user(&refreshed)?;
     drop(conn);
 
@@ -488,8 +444,7 @@ pub async fn delete_user(
             .bind(user_id)
             .bind(&auth_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
     drop(conn);
     if result.rows_affected() == 0 {
         return Err(AppError::ResourceNotFound);
@@ -502,8 +457,7 @@ pub async fn delete_user(
         sqlx::query("DELETE FROM application_basic_auth_domains WHERE auth_id = ?1")
             .bind(&auth_id)
             .execute(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .await?;
     }
     for domain_id in protected {
         super::reconcile_caddy_basicauth(state, &domain_id).await;
@@ -525,8 +479,7 @@ pub(crate) async fn load_payload_for_domain(
     )
     .bind(domain_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .flatten();
     if let Some(parent_id) = preview_of {
         let settings = super::previews::settings(state, &parent_id).await?;
@@ -549,20 +502,15 @@ pub(crate) async fn load_payload_for_domain(
     )
     .bind(domain_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let Some(row) = row else {
         return Ok(None);
     };
-    let enabled: i64 = row
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let enabled: i64 = row.try_get(0)?;
     if enabled == 0 {
         return Ok(None);
     }
-    let realm: String = row
-        .try_get(1)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    let realm: String = row.try_get(1)?;
     let account_rows = sqlx::query(
         "SELECT u.username, u.password_hash \
          FROM application_basic_auth_users u \
@@ -572,16 +520,11 @@ pub(crate) async fn load_payload_for_domain(
     )
     .bind(domain_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut accounts = Vec::with_capacity(account_rows.len());
     for row in &account_rows {
-        let username: String = row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
-        let password_hash: String = row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        let username: String = row.try_get(0)?;
+        let password_hash: String = row.try_get(1)?;
         accounts.push((username, password_hash));
     }
     if accounts.is_empty() {

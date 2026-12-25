@@ -21,7 +21,7 @@
 	import TerminalSessionHistory from './terminal-session-history.svelte';
 	import { isRunning } from '#lib/utils/container-status.js';
 	import { loadNerdFont } from '#lib/utils/lazy-nerd-font.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -321,9 +321,7 @@
 		} catch (err) {
 			status = 'error';
 			if (!notified) {
-				toast.error(
-					err instanceof Error ? err.message : t('projects.application_terminal.failed_to_start'),
-				);
+				toastError(err, t('projects.application_terminal.failed_to_start'));
 				notified = true;
 			}
 		}

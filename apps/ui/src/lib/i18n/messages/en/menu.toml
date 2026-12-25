@@ -76,6 +76,10 @@ move_right = "Move sidebar right"
 nav = "Nav"
 resize = "Resize sidebar"
 toggle = "Toggle sidebar"
+widget = "Sidebar widget"
+widget_cpu = "Container CPU usage as a share of server capacity"
+widget_server = "Server resources"
+widget_traffic = "HTTP traffic"
 
 [tabs]
 admin = "Admin"

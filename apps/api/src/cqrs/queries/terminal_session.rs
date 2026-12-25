@@ -67,8 +67,7 @@ pub async fn list_sessions(
     // Same rule as `audit_log::record`: cloud support access is not shown to the customer.
     .bind(state.is_cloud)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     rows.iter()
         .map(|row| {
             Ok(TerminalSessionDto {
@@ -86,7 +85,7 @@ pub async fn list_sessions(
             })
         })
         .collect::<Result<_, sqlx::Error>>()
-        .map_err(|error| AppError::DatabaseError(error.to_string()))
+        .map_err(AppError::from)
 }
 
 #[cfg(test)]

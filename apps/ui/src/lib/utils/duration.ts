@@ -1,3 +1,5 @@
+import { parseTimestamp } from './date-time.js';
+
 const UNITS: [label: string, seconds: number][] = [
 	['d', 86_400],
 	['h', 3_600],
@@ -5,8 +7,8 @@ const UNITS: [label: string, seconds: number][] = [
 	['s', 1],
 ];
 
-/** "90061" -> "1d 1h 1m 1s", keeping at most the two largest non-zero units. */
-export function formatDuration(totalSeconds: number): string {
+/** "90061" -> "1d 1h", keeping at most the two largest non-zero units. */
+export function formatDurationSeconds(totalSeconds: number): string {
 	const seconds = Math.max(0, Math.floor(totalSeconds));
 	if (seconds === 0) return '0s';
 
@@ -21,12 +23,16 @@ export function formatDuration(totalSeconds: number): string {
 	return parts.join(' ');
 }
 
+export function formatDurationMs(ms: number | null): string {
+	return ms === null ? '-' : formatDurationSeconds(ms / 1000);
+}
+
 /** Live relative label: "never", "12s ago", "3m 20s ago". */
 export function formatRelative(iso: string | null, now: number = Date.now()): string {
 	if (!iso) return 'never';
-	const then = new Date(iso).getTime();
-	if (Number.isNaN(then)) return 'never';
+	const then = parseTimestamp(iso);
+	if (then === null) return 'never';
 	const seconds = Math.floor((now - then) / 1_000);
 	if (seconds < 1) return 'just now';
-	return `${formatDuration(seconds)} ago`;
+	return `${formatDurationSeconds(seconds)} ago`;
 }

@@ -7,7 +7,7 @@
 		updateSecurityEventRetention,
 		type SecurityEventRetention,
 	} from '#lib/clients/admin-security-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let current = $state<SecurityEventRetention | null>(null);
@@ -20,9 +20,7 @@
 			current = await getSecurityEventRetention();
 			days = current.retention_days;
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('operations.security.retention_failed'),
-			);
+			toastError(error, t('operations.security.retention_failed'));
 		}
 	});
 
@@ -37,9 +35,7 @@
 			toast.success(t('operations.security.retention_updated'));
 		} catch (error) {
 			days = current.retention_days;
-			toast.error(
-				error instanceof Error ? error.message : t('operations.security.retention_failed'),
-			);
+			toastError(error, t('operations.security.retention_failed'));
 		} finally {
 			saving = false;
 		}

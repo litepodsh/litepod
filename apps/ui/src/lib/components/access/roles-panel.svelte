@@ -22,7 +22,7 @@
 		type CatalogEntry,
 		type Role,
 	} from '#lib/clients/access-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let { organizationId, canManage }: { organizationId: string; canManage: boolean } = $props();
@@ -44,7 +44,7 @@
 		try {
 			[roles, catalog] = await Promise.all([listRoles(organizationId), getCatalog(organizationId)]);
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.access.load_failed'));
+			toastError(err, t('organizations.access.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -78,7 +78,7 @@
 			toast.success(t('organizations.access.role_saved'));
 			editorOpen = false;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.access.save_failed'));
+			toastError(err, t('organizations.access.save_failed'));
 		} finally {
 			saving = false;
 		}
@@ -91,7 +91,7 @@
 			roles = roles.filter((r) => r.id !== role.id);
 			toast.success(t('organizations.access.role_deleted'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('organizations.access.save_failed'));
+			toastError(err, t('organizations.access.save_failed'));
 		} finally {
 			toDelete = null;
 		}

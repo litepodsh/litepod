@@ -2,7 +2,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import UploadIcon from '@lucide/svelte/icons/upload';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	const MAX_BYTES = 2 * 1024 * 1024;
@@ -33,7 +33,7 @@
 		try {
 			onUploaded(await onUpload(file));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('common.common.icon_upload_failed'));
+			toastError(err, t('common.common.icon_upload_failed'));
 		} finally {
 			uploading = false;
 		}

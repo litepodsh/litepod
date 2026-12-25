@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { goto } from '$app/navigation';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -36,7 +37,7 @@
 			toast.success(t('account.deactivate.success'));
 			goto('/login');
 		} catch (error) {
-			const message = error instanceof Error ? error.message : t('account.deactivate.failed');
+			const message = getErrorMessage(error, t('account.deactivate.failed'));
 			subscriptionBlocked = /cancel your active subscription/i.test(message);
 			toast.error(message);
 		} finally {

@@ -127,12 +127,9 @@ impl ServerRuntime {
         let application = sqlx::query("SELECT server_id FROM applications WHERE id = ?1")
             .bind(application_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .await?
             .ok_or(AppError::ApplicationNotFound)?;
-        let server_id: Option<String> = application
-            .try_get(0)
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        let server_id: Option<String> = application.try_get(0)?;
         let server_id = server_id.ok_or_else(|| {
             AppError::ValidationError(
                 "This application targets a server group; deploy through a replica".into(),

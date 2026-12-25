@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::UpdateChannel;
@@ -17,7 +17,7 @@ pub struct Pin {
     /// The channel that supplied `pinned_tag`. Missing legacy values are stable.
     #[serde(default)]
     pub channel: UpdateChannel,
-    pub applied_at: DateTime<Utc>,
+    pub applied_at: Timestamp,
 }
 
 pub fn path(data_dir: &Path) -> PathBuf {
@@ -84,14 +84,14 @@ mod tests {
         let pin = Pin {
             pinned_tag: "v0.1.19".into(),
             channel: UpdateChannel::Stable,
-            applied_at: Utc::now(),
+            applied_at: Timestamp::now(),
         };
         write(&scratch.0, &pin).unwrap();
 
         let loaded = read(&scratch.0).unwrap();
         assert_eq!(loaded.pinned_tag, "v0.1.19");
         assert_eq!(loaded.channel, UpdateChannel::Stable);
-        assert_eq!(loaded.applied_at.timestamp(), pin.applied_at.timestamp());
+        assert_eq!(loaded.applied_at, pin.applied_at);
     }
 
     #[test]
@@ -102,7 +102,7 @@ mod tests {
             &Pin {
                 pinned_tag: "v0.1.16".into(),
                 channel: UpdateChannel::Stable,
-                applied_at: Utc::now(),
+                applied_at: Timestamp::now(),
             },
         )
         .unwrap();
@@ -111,7 +111,7 @@ mod tests {
             &Pin {
                 pinned_tag: "v0.1.19".into(),
                 channel: UpdateChannel::Stable,
-                applied_at: Utc::now(),
+                applied_at: Timestamp::now(),
             },
         )
         .unwrap();
@@ -134,7 +134,7 @@ mod tests {
             &Pin {
                 pinned_tag: "v0.1.19".into(),
                 channel: UpdateChannel::Stable,
-                applied_at: Utc::now(),
+                applied_at: Timestamp::now(),
             },
         )
         .unwrap();
@@ -156,7 +156,7 @@ mod tests {
             &Pin {
                 pinned_tag: "v0.1.23-next.2".into(),
                 channel: UpdateChannel::Next,
-                applied_at: Utc::now(),
+                applied_at: Timestamp::now(),
             },
         )
         .unwrap();

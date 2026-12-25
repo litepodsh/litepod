@@ -25,7 +25,7 @@
 		getErrorPageSettings,
 		updateErrorPageSettings,
 	} from '#lib/clients/error-page-settings-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
 
@@ -57,7 +57,7 @@
 			reverseEnabled = saved.enabled;
 			reverseReady = true;
 		} catch (err) {
-			toast.error(String(err));
+			toastError(err);
 		}
 	});
 
@@ -75,7 +75,7 @@
 			reverseEnabled = saved.enabled;
 			toast.success(t('servers.connect.reverse_saved'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : String(err));
+			toastError(err);
 		} finally {
 			savingReverse = false;
 		}
@@ -112,7 +112,7 @@
 			certificateName = serverSettings.certificate_name ?? '';
 			historyRetentionDays = taskHistorySettings.history_retention_days;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.settings.errors.save_domain'));
+			toastError(err, t('account.settings.errors.save_domain'));
 		} finally {
 			loading = false;
 		}
@@ -136,7 +136,7 @@
 			certificateName = saved.certificate_name ?? '';
 			toast.success(t('account.settings.success.domain_saved'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.settings.errors.save_domain'));
+			toastError(err, t('account.settings.errors.save_domain'));
 		} finally {
 			savingDomain = false;
 		}
@@ -150,9 +150,7 @@
 			await restartInfrastructure(target);
 			toast.success(t('account.settings.success.restart_triggered', { target }));
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('account.settings.errors.restart', { target }),
-			);
+			toastError(err, t('account.settings.errors.restart', { target }));
 		} finally {
 			restarting[target] = false;
 			confirmTarget = null;
@@ -166,9 +164,7 @@
 			toast.success(t('account.settings.success.error_page_saved'));
 		} catch (err) {
 			errorPageEnabled = !enabled;
-			toast.error(
-				err instanceof Error ? err.message : t('account.settings.errors.save_error_page'),
-			);
+			toastError(err, t('account.settings.errors.save_error_page'));
 		} finally {
 			savingErrorPage = false;
 		}
@@ -181,9 +177,7 @@
 			historyRetentionDays = saved.history_retention_days;
 			toast.success(t('account.settings.success.task_history_saved'));
 		} catch (err) {
-			toast.error(
-				err instanceof Error ? err.message : t('account.settings.errors.save_task_history'),
-			);
+			toastError(err, t('account.settings.errors.save_task_history'));
 		} finally {
 			savingHistoryRetention = false;
 		}
@@ -197,7 +191,7 @@
 	</div>
 {/snippet}
 
-<div class="flex max-w-[820px] flex-col gap-4">
+<div class="flex flex-col gap-4">
 	<SettingsSection
 		title={t('account.settings.server_domain')}
 		description={t('account.settings.server_domain_description')}>

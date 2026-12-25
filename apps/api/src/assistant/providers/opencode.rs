@@ -23,7 +23,7 @@ pub fn build(
                 .http_client(transport)
                 .build()
                 .map_err(|error| AppError::ValidationError(error.to_string()))?;
-            Ok(rig::agent::ModelHandle::new(
+            Ok(rig_agent::agent::ModelHandle::new(
                 rig::providers::openai::CompletionModel::new(client, model),
             ))
         }
@@ -34,7 +34,7 @@ pub fn build(
                 .http_client(transport)
                 .build()
                 .map_err(|error| AppError::ValidationError(error.to_string()))?;
-            Ok(rig::agent::ModelHandle::new(
+            Ok(rig_agent::agent::ModelHandle::new(
                 rig::providers::anthropic::completion::CompletionModel::with_model(client, model),
             ))
         }

@@ -12,7 +12,7 @@
 		terminalFontZoom,
 		zoomedTerminalFontSize,
 	} from '#lib/utils/terminal-font-zoom.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 	import {
 		createContainerExec,
@@ -176,9 +176,7 @@
 			});
 		} catch (err) {
 			status = 'error';
-			toast.error(
-				err instanceof Error ? err.message : t('organizations.containers.shell_start_failed'),
-			);
+			toastError(err, t('organizations.containers.shell_start_failed'));
 		}
 	}
 

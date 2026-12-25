@@ -163,7 +163,7 @@ pub async fn validate_logout_token(
     if !claims.events.contains_key(BACKCHANNEL_EVENT) {
         return Err(invalid("missing back-channel event"));
     }
-    if (chrono::Utc::now().timestamp() - claims.iat).abs() > 300 {
+    if (crate::utils::now_secs() - claims.iat).abs() > 300 {
         return Err(invalid("iat out of range"));
     }
     let sub = claims
@@ -312,8 +312,10 @@ pub async fn finish(
     match gate(
         &login,
         &identity.email,
-        claims.auth_time(),
-        chrono::Utc::now(),
+        claims.auth_time().and_then(|at| {
+            jiff::Timestamp::new(at.timestamp(), at.timestamp_subsec_nanos() as i32).ok()
+        }),
+        jiff::Timestamp::now(),
     ) {
         Gate::Refuse => return Err(AppError::ValidationError(REAUTH_REFUSED.into())),
         Gate::Reauth => {
@@ -506,7 +508,7 @@ pub(crate) mod tests {
 
         /// A valid logout token's claims; a `null` override removes the claim.
         pub(crate) fn logout_claims(&self, overrides: Value) -> Value {
-            let now = chrono::Utc::now().timestamp();
+            let now = crate::utils::now_secs();
             let mut claims = json!({
                 "iss": self.issuer, "aud": "litepod", "sub": "sub-ana", "iat": now, "exp": now + 120,
                 "jti": uuid::Uuid::now_v7().to_string(),
@@ -524,7 +526,7 @@ pub(crate) mod tests {
 
         /// Claims for a good login; `nonce` must be the one `start` stored.
         pub(crate) fn set(&self, nonce: &str, overrides: Value) {
-            let now = chrono::Utc::now().timestamp();
+            let now = crate::utils::now_secs();
             let mut claims = json!({
                 "iss": self.issuer, "aud": "litepod", "sub": "sub-ana",
                 "email": "ana@contoso.com", "name": "Ana",
@@ -687,10 +689,7 @@ pub(crate) mod tests {
         assert_eq!(params["login_hint"], "eve@contoso.com");
 
         // The IdP really asked: fresh auth_time, accepted whoever it is.
-        idp.set(
-            &nonce,
-            json!({ "auth_time": chrono::Utc::now().timestamp() }),
-        );
+        idp.set(&nonce, json!({ "auth_time": crate::utils::now_secs() }));
         signed_in(
             finish(&state, "code", &csrf, "http://litepod.test")
                 .await
@@ -705,7 +704,7 @@ pub(crate) mod tests {
         for (case, overrides) in [
             (
                 "IdP ignored prompt",
-                json!({ "auth_time": chrono::Utc::now().timestamp() - 3600 }),
+                json!({ "auth_time": crate::utils::now_secs() - 3600 }),
             ),
             ("no auth_time", json!({})),
         ] {
@@ -818,7 +817,7 @@ pub(crate) mod tests {
         // The `jti` replay guard needs Dragonfly, absent in tests; it is
         // best-effort by design (a replay only deletes sessions again).
 
-        let old = chrono::Utc::now().timestamp() - 3600;
+        let old = crate::utils::now_secs() - 3600;
         for (case, overrides) in [
             ("nonce present", json!({"nonce": "n"})),
             ("wrong audience", json!({"aud": "other"})),

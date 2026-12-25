@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -24,12 +24,12 @@ pub struct ContainerMetric {
     pub cpu_percent: Option<f64>,
     pub memory_usage_bytes: Option<u64>,
     pub memory_limit_bytes: Option<u64>,
-    pub observed_at: DateTime<Utc>,
+    pub observed_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContainerMetricsSnapshot {
-    pub observed_at: DateTime<Utc>,
+    pub observed_at: Timestamp,
     pub metrics: Vec<ContainerMetric>,
 }
 
@@ -108,7 +108,7 @@ pub(crate) async fn collect_runtime_container_metrics(
             .and_then(|output| serde_json::from_str(&output.stdout).ok())
             .unwrap_or(Value::Array(Vec::new()))
     };
-    Ok(normalize_stats(stats, &identities, Utc::now()))
+    Ok(normalize_stats(stats, &identities, Timestamp::now()))
 }
 
 fn discover_cli_identities(containers: &Value, filters: &[String]) -> Vec<ContainerIdentity> {
@@ -171,7 +171,7 @@ fn discover_cli_identities(containers: &Value, filters: &[String]) -> Vec<Contai
 pub(crate) fn normalize_stats(
     stats: Value,
     identities: &[ContainerIdentity],
-    observed_at: DateTime<Utc>,
+    observed_at: Timestamp,
 ) -> ContainerMetricsSnapshot {
     let mut values = Vec::new();
     collect_stat_values(&stats, None, &mut values);
@@ -305,7 +305,7 @@ fn memory_values(value: &Value) -> (Option<u64>, Option<u64>) {
     (used_bytes, limit_bytes)
 }
 
-fn value_as_bytes(value: &Value) -> Option<u64> {
+pub(crate) fn value_as_bytes(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| value.as_str().and_then(parse_bytes))
@@ -339,15 +339,15 @@ fn parse_bytes(value: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use serde_json::json;
 
     use super::{
         ContainerIdentity, ContainerMetricState, discover_cli_identities, normalize_stats,
     };
 
-    fn fixed_time() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 7, 20, 12, 0, 0).unwrap()
+    fn fixed_time() -> Timestamp {
+        "2026-07-20T12:00:00Z".parse().unwrap()
     }
 
     #[test]

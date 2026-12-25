@@ -4,15 +4,11 @@
 //! token in the URL is the credential. Only its SHA-256 digest is stored, so the URL is shown
 //! once, when it is created or rotated; rotating revokes a leaked URL.
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use sqlx::Row;
 
 use crate::utils::security::digest_token as digest;
 use crate::{dtos::response::AppError, state::state::SharedState};
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
 
 /// 32 random bytes, base64url — the whole security of the endpoint rests on this being unguessable.
 fn generate_token() -> String {
@@ -34,11 +30,9 @@ pub async fn has_token(state: &SharedState, application_id: &str) -> Result<bool
     let row = sqlx::query("SELECT deploy_token_digest IS NOT NULL FROM applications WHERE id = ?1")
         .bind(application_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    row.try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+    row.try_get(0).map_err(AppError::from)
 }
 
 /// New token, invalidating the previous one. Returned once: only its digest is kept.
@@ -54,8 +48,7 @@ pub async fn rotate_token(state: &SharedState, application_id: &str) -> Result<S
         .bind(now_ms())
         .bind(application_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .rows_affected();
         if changed == 0 {
             return Err(AppError::ApplicationNotFound);
@@ -76,11 +69,9 @@ pub async fn application_for_token(state: &SharedState, token: &str) -> Result<S
     let row = sqlx::query("SELECT id FROM applications WHERE deploy_token_digest = ?1")
         .bind(digest(token))
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    row.try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+    row.try_get(0).map_err(AppError::from)
 }
 
 /// Hashes tokens stored in the clear before migration 0091, so existing deploy URLs

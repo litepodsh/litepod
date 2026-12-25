@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use chrono::Utc;
+use crate::utils::now_ms;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use utoipa::ToSchema;
@@ -289,14 +289,6 @@ fn parse_report(output: &str) -> Report {
     report
 }
 
-fn database_error(error: sqlx::Error) -> AppError {
-    AppError::DatabaseError(error.to_string())
-}
-
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
 pub async fn get(state: &SharedState, server_id: &str) -> Result<VulnerabilityScanDto, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query(
@@ -305,28 +297,25 @@ pub async fn get(state: &SharedState, server_id: &str) -> Result<VulnerabilitySc
     )
     .bind(server_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     let Some(row) = row else {
         return Ok(VulnerabilityScanDto::default());
     };
     Ok(VulnerabilityScanDto {
         enabled: true,
-        status: Some(row.try_get("status").map_err(database_error)?),
-        started_at: row.try_get("started_at").map_err(database_error)?,
-        finished_at: row.try_get("finished_at").map_err(database_error)?,
-        scanned_at: row.try_get("scanned_at").map_err(database_error)?,
-        error: row.try_get("error").map_err(database_error)?,
+        status: Some(row.try_get("status")?),
+        started_at: row.try_get("started_at")?,
+        finished_at: row.try_get("finished_at")?,
+        scanned_at: row.try_get("scanned_at")?,
+        error: row.try_get("error")?,
         summary: row
-            .try_get::<Option<String>, _>("summary_json")
-            .map_err(database_error)?
+            .try_get::<Option<String>, _>("summary_json")?
             .and_then(|json| serde_json::from_str(&json).ok()),
         findings: row
-            .try_get::<Option<String>, _>("findings_json")
-            .map_err(database_error)?
+            .try_get::<Option<String>, _>("findings_json")?
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default(),
-        truncated: row.try_get::<i64, _>("truncated").map_err(database_error)? != 0,
+        truncated: row.try_get::<i64, _>("truncated")? != 0,
     })
 }
 
@@ -339,13 +328,12 @@ pub async fn summaries(
         "SELECT server_id, summary_json FROM server_vulnerability_scans WHERE summary_json IS NOT NULL",
     )
     .fetch_all(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     let mut summaries = HashMap::with_capacity(rows.len());
     for row in rows {
-        let json: String = row.try_get("summary_json").map_err(database_error)?;
+        let json: String = row.try_get("summary_json")?;
         if let Ok(summary) = serde_json::from_str(&json) {
-            summaries.insert(row.try_get("server_id").map_err(database_error)?, summary);
+            summaries.insert(row.try_get("server_id")?, summary);
         }
     }
     Ok(summaries)
@@ -361,8 +349,7 @@ async fn claim(state: &SharedState, server_id: &str) -> Result<bool, AppError> {
     .bind(server_id)
     .bind(now_ms())
     .execute(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     Ok(result.rows_affected() == 1)
 }
 
@@ -381,8 +368,7 @@ pub async fn scan_now(
     sqlx::query("INSERT OR IGNORE INTO server_vulnerability_scans (server_id) VALUES (?1)")
         .bind(&server.id)
         .execute(&conn)
-        .await
-        .map_err(database_error)?;
+        .await?;
     let id = server.id.clone();
     if claim(state, &id).await? {
         start(state, server);
@@ -409,8 +395,7 @@ pub async fn disable(state: &SharedState, server: &ServerRecord) -> Result<bool,
     )
     .bind(&server.id)
     .execute(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     if removed.rows_affected() == 0 {
         return Err(AppError::ValidationError(
             "Wait for the running scan to finish, or scanning is already off".into(),
@@ -514,8 +499,7 @@ async fn complete(
     .bind(findings_json)
     .bind(i64::from(report.truncated))
     .execute(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     if let (false, Some(organization_id)) = (new_urgent.is_empty(), &server.organization_id) {
         crate::notifications::emit::notify_server_vulnerabilities(
             state,
@@ -542,8 +526,7 @@ async fn fail(state: &SharedState, server: &ServerRecord, message: String) -> Re
     .bind(now_ms())
     .bind(&message)
     .execute(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     if let (true, Some(organization_id)) = (first_failure, &server.organization_id) {
         crate::notifications::emit::notify_server_vulnerability_scan_failed(
             state,
@@ -566,10 +549,9 @@ async fn due_server_ids(state: &SharedState) -> Result<Vec<String>, AppError> {
     )
     .bind(now_ms() - RESCAN_AFTER_MS)
     .fetch_all(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     rows.iter()
-        .map(|row| row.try_get("server_id").map_err(database_error))
+        .map(|row| row.try_get("server_id").map_err(AppError::from))
         .collect()
 }
 
@@ -581,8 +563,7 @@ async fn fail_interrupted(state: &SharedState) -> Result<(), AppError> {
         "UPDATE server_vulnerability_scans SET status = 'failed', error = 'Interrupted by a litepod restart.' WHERE status = 'running'",
     )
     .execute(&conn)
-    .await
-    .map_err(database_error)?;
+    .await?;
     Ok(())
 }
 

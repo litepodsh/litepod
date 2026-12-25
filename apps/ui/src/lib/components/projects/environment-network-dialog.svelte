@@ -8,10 +8,19 @@
 		type ResourceNetworkLinkDto,
 	} from '#lib/clients/project-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import DatabaseNetworkSwitches from './database-network-switches.svelte';
 
-	let { organizationId, projectId, environmentId, applicationId, name, href, onClose, onChange }: {
+	let {
+		organizationId,
+		projectId,
+		environmentId,
+		applicationId,
+		name,
+		href,
+		onClose,
+		onChange,
+	}: {
 		organizationId: string;
 		projectId: string;
 		environmentId: string;
@@ -39,7 +48,9 @@
 		}
 	}
 
-	$effect(() => { void load(); });
+	$effect(() => {
+		void load();
+	});
 
 	async function toggle(id: string, linked: boolean) {
 		try {
@@ -48,21 +59,27 @@
 			onChange();
 			toast.success(t('projects.environment.network_saved'));
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.environment.network_save_failed'));
+			toastError(error, t('projects.environment.network_save_failed'));
 		}
 	}
 </script>
 
-<Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+<Dialog.Root
+	open
+	onOpenChange={(open) => {
+		if (!open) onClose();
+	}}>
 	<Dialog.Content>
 		<Dialog.Header>
 			<Dialog.Title>{t('projects.environment.networks_for', { name })}</Dialog.Title>
-			<Dialog.Description>{t('projects.application_networks.database_networks_hint')}</Dialog.Description>
+			<Dialog.Description
+				>{t('projects.application_networks.database_networks_hint')}</Dialog.Description>
 		</Dialog.Header>
 		{#if failed}
 			<div role="alert" class="flex flex-wrap items-center justify-between gap-2">
 				<span>{t('projects.environment.network_load_failed')}</span>
-				<Button size="sm" variant="outline" onclick={() => void load()}>{t('common.home.retry')}</Button>
+				<Button size="sm" variant="outline" onclick={() => void load()}
+					>{t('common.home.retry')}</Button>
 			</div>
 		{:else}
 			<DatabaseNetworkSwitches {links} {loading} onToggle={toggle} />

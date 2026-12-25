@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDurationMs } from '#lib/utils/duration.js';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
@@ -19,7 +20,6 @@
 	import RunBars from './run-bars.svelte';
 	import { RUNNER_ICON } from './runner-cards.svelte';
 	import {
-		formatDuration,
 		isActiveRun,
 		runDurationMs,
 		runOutcome,
@@ -147,7 +147,7 @@
 				<Badge variant="destructive">{t('organizations.task_ui.failed')}</Badge>
 			{/if}
 			{#if last}<small class="mt-0.5 block text-xs text-muted-foreground"
-					>{relativeTime(last.queued_at, now, i18n.locale)}, {formatDuration(
+					>{relativeTime(last.queued_at, now, i18n.locale)}, {formatDurationMs(
 						runDurationMs(last),
 					)}</small
 				>{/if}

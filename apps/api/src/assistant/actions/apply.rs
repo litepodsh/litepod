@@ -19,7 +19,7 @@ async fn enqueue_deploy(
     application_id: &str,
     actor: &AuthUser,
 ) -> Result<deployment::queue::DeploymentJobDto, AppError> {
-    let since = chrono::Utc::now().timestamp_millis();
+    let since = crate::utils::now_ms();
     let job = deployment::enqueue_for_application(
         state,
         application_id,
@@ -344,8 +344,7 @@ async fn write_compose(
             false,
             false,
         )
-        .await
-        .map_err(AppError::DatabaseError)?;
+        .await?;
     }
     Ok(())
 }
@@ -841,6 +840,33 @@ pub(super) async fn apply_maintenance(
             }
             .into(),
         ),
+        removed: None,
+    })
+}
+
+pub(super) async fn apply_previews(
+    state: &SharedState,
+    stored: &StoredAction,
+) -> Result<Applied, AppError> {
+    let arguments: SetPreviews = serde_json::from_str(&stored.arguments)
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    let change = crate::utils::security::decrypt_data(
+        &arguments.sealed,
+        &crate::utils::security::get_encryption_key(),
+    )
+    .map_err(AppError::InternalError)?;
+    let change = serde_json::from_str(&change)
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    let request = deployment::previews::merged(state, &stored.application_id, change).await?;
+    let saved = deployment::previews::save(state, &stored.application_id, request).await?;
+
+    Ok(Applied {
+        audit_action: "application.previews_updated",
+        added: Some(if saved.enabled {
+            format!("preview deployments on, up to {}", saved.max_previews)
+        } else {
+            "preview deployments off".into()
+        }),
         removed: None,
     })
 }
@@ -1605,7 +1631,9 @@ pub(super) async fn apply_source_app(
             )));
         }
         let previous = deployment::source::get(state, application_id).await?;
-        let url = match publish_source_app(state, actor, organization_id, application_id, &app, zip).await {
+        let url = match publish_source_app(state, actor, organization_id, application_id, &app, zip)
+            .await
+        {
             Ok(url) => url,
             Err(error) => {
                 if !previous.source_upload {
@@ -1718,8 +1746,8 @@ async fn publish_source_app(
             git_provider_id: app.git_provider_id.clone(),
             git_url: app.git_url.clone(),
             git_branch: app.git_branch.clone(),
-            auto_deploy: Some(false),
-            watch_paths: None,
+            auto_deploy: Some(app.auto_deploy.unwrap_or(false)),
+            watch_paths: app.watch_paths.clone(),
             dockerfile_path: app.dockerfile_path.clone(),
             compose_file_path: None,
             compose_public_service: None,

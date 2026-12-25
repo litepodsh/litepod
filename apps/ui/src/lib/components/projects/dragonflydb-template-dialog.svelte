@@ -1,4 +1,11 @@
 <script lang="ts">
+	import { randomTemplatePassword } from '#lib/utils/env-secret-markers.js';
+	import {
+		optionalNumber,
+		validateTemplateName,
+		validatePublicPort,
+		validateRuntimeLimits,
+	} from './template-input.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import SoftCheckbox from '#lib/components/custom/soft-checkbox.svelte';
@@ -15,7 +22,7 @@
 		type ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
 	import { maskConnectionStringPassword } from '#lib/utils/connection-string.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { suggestedResourceName } from '#lib/utils/suggested-resource-name.js';
 
@@ -54,17 +61,12 @@
 	let preview = $state<DragonflyDbTemplatePreview | null>(null);
 	let previewing = $state(false);
 	let creating = $state(false);
-	function randomPassword() {
-		const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_=!';
-		const bytes = crypto.getRandomValues(new Uint8Array(24));
-		return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
-	}
 	function reset() {
 		step = 'configure';
 		applicationName = suggestedResourceName('dragonflydb');
 		description = '';
 		dockerImage = 'docker.dragonflydb.io/dragonflydb/dragonfly';
-		password = randomPassword();
+		password = randomTemplatePassword();
 		volumeName = '';
 		snapshotCron = '*/5 * * * *';
 		maxMemoryMib = '';
@@ -76,9 +78,6 @@
 		preview = null;
 	}
 	reset();
-	function optionalNumber(value: number | '') {
-		return value === '' || !Number.isFinite(value) ? undefined : value;
-	}
 	function input(): DragonflyDbTemplateInput {
 		return {
 			application_name: applicationName.trim(),
@@ -97,31 +96,14 @@
 		};
 	}
 	function validateConfiguration() {
-		if (!applicationName.trim()) {
-			toast.error(t('projects.template_common.application_name_required'));
-			return false;
-		}
-		const port = optionalNumber(hostPort);
-		if (
-			publicAccess &&
-			(port === undefined || !Number.isInteger(port) || port < 1 || port > 65535)
-		) {
-			toast.error(t('projects.template_common.public_port_invalid'));
-			return false;
-		}
+		if (!validateTemplateName(applicationName)) return false;
+		if (!validatePublicPort(publicAccess, hostPort)) return false;
 		const memory = optionalNumber(maxMemoryMib);
 		if (cacheMode && (memory === undefined || !Number.isInteger(memory) || memory < 1)) {
 			toast.error(t('projects.template_dragonfly.max_memory_cache_invalid'));
 			return false;
 		}
-		if (
-			(runtimeCpuCores !== '' || runtimeMemoryMib !== '') &&
-			(!optionalNumber(runtimeCpuCores) || !optionalNumber(runtimeMemoryMib))
-		) {
-			toast.error(t('projects.template_common.runtime_limits_both_required'));
-			return false;
-		}
-		return true;
+		return validateRuntimeLimits(runtimeCpuCores, runtimeMemoryMib);
 	}
 	async function review() {
 		if (!validateConfiguration()) return;
@@ -131,9 +113,7 @@
 			password = preview.resolved_password;
 			step = 'review';
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.template_dragonfly.preview_failed'),
-			);
+			toastError(error, t('projects.template_dragonfly.preview_failed'));
 		} finally {
 			previewing = false;
 		}
@@ -151,9 +131,7 @@
 			await onCreated(created);
 			onCancel();
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : t('projects.template_dragonfly.create_failed'),
-			);
+			toastError(error, t('projects.template_dragonfly.create_failed'));
 		} finally {
 			creating = false;
 		}
@@ -214,7 +192,8 @@
 							type="button"
 							variant="ghost"
 							size="sm"
-							onclick={() => (password = randomPassword())}>{t('account.common.generate')}</Button>
+							onclick={() => (password = randomTemplatePassword())}
+							>{t('account.common.generate')}</Button>
 					</div>
 					<Input
 						id="dragonfly-password"

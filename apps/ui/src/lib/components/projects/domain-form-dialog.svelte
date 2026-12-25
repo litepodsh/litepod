@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import CertificateFields from '#lib/components/custom/certificate-fields.svelte';
 	import type { CertificateProvider } from '#lib/clients/server-settings-client.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -20,7 +21,7 @@
 		PortConstraintsDto,
 		ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import BoxIcon from '@lucide/svelte/icons/box';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -218,7 +219,7 @@
 			if (run === dnsRun)
 				dnsCheck = {
 					loading: false,
-					error: error instanceof Error ? error.message : t('projects.domain_form.dns_error'),
+					error: getErrorMessage(error, t('projects.domain_form.dns_error')),
 				};
 		}
 	}
@@ -349,7 +350,7 @@
 				await onSubmit({ host: wwwVariant, ...shared }).catch(() => {});
 			open = false;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.domain_form.failed_save'));
+			toastError(error, t('projects.domain_form.failed_save'));
 		} finally {
 			saving = false;
 		}
@@ -361,7 +362,7 @@
 			await onDelete();
 			open = false;
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.domain_form.failed_remove'));
+			toastError(error, t('projects.domain_form.failed_remove'));
 		}
 	}
 
@@ -371,7 +372,7 @@
 		try {
 			host = await onRandomSslipHost();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('projects.domain_form.sslip_failed'));
+			toastError(error, t('projects.domain_form.sslip_failed'));
 		} finally {
 			generatingSslip = false;
 		}

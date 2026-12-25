@@ -25,8 +25,7 @@ async fn load(state: &SharedState) -> Result<Branding, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query("SELECT name, logo_url, favicon_url FROM instance_branding WHERE id = 1")
         .fetch_one(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(Branding {
         name: row.get("name"),
         logo_url: row.get("logo_url"),
@@ -104,8 +103,7 @@ pub async fn update_handler(
     .bind(&logo_url)
     .bind(&favicon_url)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let _ = crate::security::security_events::record(
         &state,
         None,

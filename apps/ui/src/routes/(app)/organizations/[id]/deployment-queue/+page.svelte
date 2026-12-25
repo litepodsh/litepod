@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { brandedTitle } from '#lib/ee/branding/branding.svelte.js';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -23,7 +24,7 @@
 	import { queueEventAction } from '#lib/utils/deployment-queue-events.js';
 	import { isActiveDeployment } from '#lib/utils/deployment-run-presentation.js';
 	import { runSteps } from '#lib/utils/deployment-steps.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	const organizationId = $derived(page.params.id!);
@@ -49,7 +50,7 @@
 			loadError = '';
 		} catch (error) {
 			if (generation === queueGeneration)
-				loadError = error instanceof Error ? error.message : t('organizations.queue.load_failed');
+				loadError = getErrorMessage(error, t('organizations.queue.load_failed'));
 		} finally {
 			if (generation === queueGeneration) loading = false;
 		}
@@ -80,8 +81,7 @@
 			selectedRun = detail;
 		} catch (error) {
 			if (selected === job.id && generation === outputGeneration)
-				outputError =
-					error instanceof Error ? error.message : t('organizations.queue.output_load_failed');
+				outputError = getErrorMessage(error, t('organizations.queue.output_load_failed'));
 		}
 	}
 
@@ -105,7 +105,7 @@
 			jobs = jobs.map((item) => (item.id === updated.id ? updated : item));
 			toast.success(t('organizations.queue.cancel_requested'));
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : t('organizations.queue.cancel_failed'));
+			toastError(error, t('organizations.queue.cancel_failed'));
 		} finally {
 			canceling = null;
 		}

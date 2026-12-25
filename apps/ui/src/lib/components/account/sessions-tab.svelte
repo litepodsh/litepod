@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDateTime, formatSqliteDate, isExpired } from '#lib/utils/date-time.js';
 	import SkeletonRows from '#lib/components/custom/skeleton-rows.svelte';
 	import SettingsSection from '#lib/components/projects/settings-section.svelte';
 	import { toneBadge, toneDot, type StatusTone } from '#lib/utils/status-tone.js';
@@ -34,16 +35,14 @@
 	onMount(() => sessionsResource.load());
 
 	/** A session row is open until it expires or its grant is closed. */
-	function isExpired(session: SessionDto): boolean {
-		return new Date(session.expires_at + 'Z').getTime() < Date.now();
-	}
 	function isClosed(session: SessionDto): boolean {
-		return session.kind === 'mcp' && (session.closed_at !== null || isExpired(session));
+		return session.kind === 'mcp' && (session.closed_at !== null || isExpired(session.expires_at));
 	}
 
 	function badgeFor(session: SessionDto): { tone: StatusTone; label: string } {
 		if (isClosed(session)) return { tone: 'neutral', label: t('account.sessions.closed') };
-		if (isExpired(session)) return { tone: 'danger', label: t('account.common.expired') };
+		if (isExpired(session.expires_at))
+			return { tone: 'danger', label: t('account.common.expired') };
 		if (session.is_current) return { tone: 'ok', label: t('account.sessions.current') };
 		if (session.kind === 'mcp') return { tone: 'ok', label: t('account.sessions.mcp_open') };
 		return { tone: 'neutral', label: t('account.sessions.active') };
@@ -61,9 +60,7 @@
 			if (session?.kind === 'mcp') {
 				// The record stays as history, now marked closed.
 				sessionsResource.data = sessions.map((s) =>
-					s.id === id
-						? { ...s, closed_at: new Date().toISOString().slice(0, 19).replace('T', ' ') }
-						: s,
+					s.id === id ? { ...s, closed_at: formatSqliteDate(new Date()) } : s,
 				);
 			} else {
 				sessionsResource.data = sessions.filter((s) => s.id !== id);
@@ -82,11 +79,7 @@
 			// Other devices vanish; agent grants stay listed, marked closed.
 			sessionsResource.data = sessions
 				.filter((s) => s.is_current || s.kind === 'mcp')
-				.map((s) =>
-					s.kind === 'mcp'
-						? { ...s, closed_at: new Date().toISOString().slice(0, 19).replace('T', ' ') }
-						: s,
-				);
+				.map((s) => (s.kind === 'mcp' ? { ...s, closed_at: formatSqliteDate(new Date()) } : s));
 			toast.success(t('account.sessions.others_revoked'));
 		} catch (err) {
 			toastError(err, t('account.sessions.revoke_others_failed'));
@@ -213,7 +206,7 @@
 								<div class="flex items-center gap-1">
 									<dt>{t('account.sessions.created')}</dt>
 									<dd class="tabular-nums">
-										{new Date(session.created_at + 'Z').toLocaleString()}
+										{formatDateTime(session.created_at)}
 									</dd>
 								</div>
 							{/if}
@@ -221,14 +214,14 @@
 								<div class="flex items-center gap-1">
 									<dt>{t('account.sessions.closed_at')}</dt>
 									<dd class="tabular-nums">
-										{new Date(session.closed_at + 'Z').toLocaleString()}
+										{formatDateTime(session.closed_at)}
 									</dd>
 								</div>
 							{:else}
 								<div class="flex items-center gap-1">
 									<dt>{t('account.sessions.expires')}</dt>
 									<dd class="tabular-nums">
-										{new Date(session.expires_at + 'Z').toLocaleString()}
+										{formatDateTime(session.expires_at)}
 									</dd>
 								</div>
 							{/if}

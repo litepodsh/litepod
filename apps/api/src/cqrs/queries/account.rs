@@ -51,10 +51,7 @@ pub async fn sessions(
             },
         )
         .collect();
-    for row in crate::git::repositories::oauth::list_sessions(state, user_id)
-        .await
-        .map_err(AppError::DatabaseError)?
-    {
+    for row in crate::git::repositories::oauth::list_sessions(state, user_id).await? {
         sessions.push(SessionDto {
             id: row.id,
             created_at: row.created_at,

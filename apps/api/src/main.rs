@@ -62,13 +62,20 @@ fn main() {
         && rest.len() <= 1
     {
         // Gateways created before the port was configurable pass no port.
-        let port = rest.first().map_or(Ok(2222), |p| p.parse()).expect("Invalid gateway port");
+        let port = rest
+            .first()
+            .map_or(Ok(2222), |p| p.parse())
+            .expect("Invalid gateway port");
         return crate::servers::ssh_gateway::run(api.clone(), port)
             .expect("Reverse SSH gateway failed");
     }
     if argv.len() > 1 {
         std::process::exit(cli::run(argv));
     }
+
+    // SAFETY: no other thread has started yet.
+    unsafe { crate::git::git_providers::limit_git_network_waits() }
+        .expect("libgit2 network timeouts");
 
     eprintln!("[boot] starting");
 
@@ -410,7 +417,7 @@ async fn async_main(sentry_kind: Option<&'static str>) {
         .filter(|value| !value.trim().is_empty());
 
     let shared_state: SharedState = std::sync::Arc::new(AppState {
-        started_at: chrono::Local::now(),
+        started_at: jiff::ZonedDateTime::now(),
         db: db_pool,
         caddy_url,
         caddy_admin_url,

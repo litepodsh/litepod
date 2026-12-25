@@ -8,8 +8,7 @@ pub async fn mcp_connections(
     user_id: &str,
 ) -> Result<Vec<McpConnectionDto>, AppError> {
     Ok(oauth::list_sessions(state, user_id)
-        .await
-        .map_err(AppError::DatabaseError)?
+        .await?
         .into_iter()
         .map(|row| McpConnectionDto {
             id: row.id,
@@ -28,24 +27,14 @@ pub async fn list_users(state: &SharedState) -> Result<Vec<UserWithOrgsDto>, App
     let rows = user::list_all_users(state)
         .await
         .map_err(|e| AppError::DatabaseError(e))?;
-    let mut usage = user::list_usage(state)
-        .await
-        .map_err(AppError::DatabaseError)?;
-    let mut running = user::list_running_work(state)
-        .await
-        .map_err(AppError::DatabaseError)?;
-    let mut open_connections = oauth::count_open_sessions(state)
-        .await
-        .map_err(AppError::DatabaseError)?;
+    let mut usage = user::list_usage(state).await?;
+    let mut running = user::list_running_work(state).await?;
+    let mut open_connections = oauth::count_open_sessions(state).await?;
 
     let mut users = Vec::new();
     for row in rows {
-        let organizations = organization::list_organizations_for_user(state, &row.id)
-            .await
-            .map_err(AppError::DatabaseError)?;
-        let memberships = organization_member::list_memberships_for_user(state, &row.id)
-            .await
-            .map_err(AppError::DatabaseError)?;
+        let organizations = organization::list_organizations_for_user(state, &row.id).await?;
+        let memberships = organization_member::list_memberships_for_user(state, &row.id).await?;
         let mut by_org: std::collections::HashMap<String, (i64, String, String)> =
             std::collections::HashMap::new();
         for m in memberships {

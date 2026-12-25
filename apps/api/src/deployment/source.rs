@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::utils::now_ms;
 
 use crate::{
     dtos::{
@@ -8,74 +8,39 @@ use crate::{
     state::state::SharedState,
 };
 
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
 fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<SourceConfigDto, AppError> {
     use sqlx::Row;
     let read = |index: usize| -> Result<Option<String>, AppError> {
-        row.try_get(index)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))
+        row.try_get(index).map_err(AppError::from)
     };
     Ok(SourceConfigDto {
-        deploy_type: row
-            .try_get::<String, _>(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_method: row
-            .try_get::<String, _>(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        deploy_type: row.try_get::<String, _>(0)?,
+        build_method: row.try_get::<String, _>(1)?,
         git_provider_id: read(2)?,
         git_url: read(3)?,
         git_branch: read(4)?,
         dockerfile_path: read(5)?,
         compose_file_path: read(6)?,
         compose_public_service: read(7)?,
-        container_port: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        railpack_project_path: row
-            .try_get::<String, _>(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        container_port: row.try_get(8)?,
+        railpack_project_path: row.try_get::<String, _>(9)?,
         railpack_start_command: read(17)?,
         image_url: read(18)?,
         has_registry_credentials: read(19)?.is_some(),
         restart_policy: row
             .try_get::<String, _>(21)
             .unwrap_or_else(|_| "unless-stopped".into()),
-        auto_deploy: row
-            .try_get::<i64, _>(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            == 1,
-        clean_build: row
-            .try_get::<i64, _>(13)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            == 1,
-        build_cpu_cores: row
-            .try_get(11)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_memory_mib: row
-            .try_get(12)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        build_swap_mib: row
-            .try_get(14)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        has_git_credentials: row
-            .try_get::<Option<String>, _>(15)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            .is_some(),
+        auto_deploy: row.try_get::<i64, _>(10)? == 1,
+        clean_build: row.try_get::<i64, _>(13)? == 1,
+        build_cpu_cores: row.try_get(11)?,
+        build_memory_mib: row.try_get(12)?,
+        build_swap_mib: row.try_get(14)?,
+        has_git_credentials: row.try_get::<Option<String>, _>(15)?.is_some(),
         watch_paths: read(16)?,
-        source_upload: row
-            .try_get::<i64, _>(22)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
-            == 1,
+        source_upload: row.try_get::<i64, _>(22)? == 1,
         source_archive_bytes: None,
-        runtime_cpu_cores: row
-            .try_get(23)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        runtime_memory_mib: row
-            .try_get(24)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        runtime_cpu_cores: row.try_get(23)?,
+        runtime_memory_mib: row.try_get(24)?,
     })
 }
 
@@ -86,8 +51,7 @@ pub async fn get(state: &SharedState, application_id: &str) -> Result<SourceConf
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
     let mut source = row_to_dto(&row)?;
     if source.source_upload {
@@ -117,8 +81,7 @@ pub async fn set_clean_build(
         .bind(now_ms())
         .bind(application_id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     get(state, application_id).await
 }
 
@@ -140,16 +103,14 @@ pub async fn set_runtime_limits(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     sqlx::query(
         "UPDATE application_deployments SET config_stale = 1, updated_at = ?1 WHERE application_id = ?2 AND status = 'running'",
     )
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     get(state, application_id).await
 }
 
@@ -417,17 +378,9 @@ async fn current_git_credentials(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    Ok((
-        row.try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-    ))
+    Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
 }
 
 /// Raw stored image reference + registry credentials, used at save time to keep
@@ -443,17 +396,9 @@ async fn current_registry_credentials(
     )
     .bind(application_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?
+    .await?
     .ok_or(AppError::ApplicationNotFound)?;
-    Ok((
-        row.try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        row.try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-    ))
+    Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
 }
 
 pub async fn save(
@@ -491,18 +436,8 @@ pub async fn save(
             sqlx::query("SELECT kind, provider_type, host_url FROM git_providers WHERE id = ?1")
                 .bind(provider_id.clone())
                 .fetch_optional(&conn)
-                .await
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?
-                .map(|row| {
-                    Ok::<_, AppError>((
-                        row.try_get(0)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                        row.try_get(1)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                        row.try_get(2)
-                            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-                    ))
-                })
+                .await?
+                .map(|row| Ok::<_, AppError>((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
                 .transpose()?;
         let Some((kind, provider_type, host_url)) = provider else {
             return Err(AppError::ProviderNotFound);
@@ -512,14 +447,7 @@ pub async fn save(
         let repository_url = request.git_url.as_deref().unwrap_or_default();
         crate::security::ssrf::parse_url_for_host(repository_url, &provider_host)
             .map_err(AppError::ValidationError)?;
-        // GitHub App providers (kind=github_app) always have a webhook. Other providers need
-        // a known provider_type with a push-webhook signature scheme (gitea/forgejo/gitlab).
-        let has_webhook = kind == "github_app"
-            || matches!(
-                provider_type.as_str(),
-                "gitea" | "forgejo" | "gitlab" | "github"
-            );
-        if auto_deploy && !has_webhook {
+        if auto_deploy && !has_push_webhook(&kind, &provider_type) {
             return Err(AppError::ValidationError(
                 "Auto-deploy needs a git provider with push-webhook support — configure one to receive push events"
                     .into(),
@@ -654,8 +582,7 @@ pub async fn save(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     // A saved source no longer matches the running container.
     sqlx::query(
         "UPDATE application_deployments SET config_stale = 1, updated_at = ?1 WHERE application_id = ?2 AND status = 'running'",
@@ -663,9 +590,32 @@ pub async fn save(
     .bind(now_ms())
     .bind(application_id)
     .execute(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     get(state, application_id).await
+}
+
+/// GitHub App providers (kind=github_app) always have a webhook. Other providers need
+/// a known provider_type with a push-webhook signature scheme (gitea/forgejo/gitlab).
+fn has_push_webhook(kind: &str, provider_type: &str) -> bool {
+    kind == "github_app" || matches!(provider_type, "gitea" | "forgejo" | "gitlab" | "github")
+}
+
+/// Whether a repository on this provider can redeploy on push. False without a
+/// provider, or with one that does not exist.
+pub async fn can_auto_deploy(
+    state: &SharedState,
+    git_provider_id: Option<&str>,
+) -> Result<bool, AppError> {
+    let Some(provider_id) = git_provider_id else {
+        return Ok(false);
+    };
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let provider: Option<(String, String)> =
+        sqlx::query_as("SELECT kind, provider_type FROM git_providers WHERE id = ?1")
+            .bind(provider_id)
+            .fetch_optional(&conn)
+            .await?;
+    Ok(provider.is_some_and(|(kind, provider_type)| has_push_webhook(&kind, &provider_type)))
 }
 
 #[cfg(test)]
@@ -684,7 +634,7 @@ mod tests {
         let db = crate::testing::sqlite_pool_at(&path).await;
         migrations::run(&db).await;
         let state: SharedState = Arc::new(AppState {
-            started_at: chrono::Local::now(),
+            started_at: jiff::ZonedDateTime::now(),
             db,
             caddy_url: String::new(),
             caddy_admin_url: String::new(),

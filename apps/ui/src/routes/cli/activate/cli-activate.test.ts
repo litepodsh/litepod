@@ -15,8 +15,16 @@ afterEach(() => {
 });
 
 it('authorizes a paste once, then requires manual submission after failure', async () => {
-	vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-	vi.mocked(api).mockRejectedValueOnce(new Error('Invalid')).mockResolvedValueOnce({ error: null, data: null });
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			disconnect() {}
+		},
+	);
+	vi.mocked(api)
+		.mockRejectedValueOnce(new Error('Invalid'))
+		.mockResolvedValueOnce({ error: null, data: null });
 	render(Activate);
 	const input = screen.getByRole('textbox') as HTMLInputElement;
 	await waitFor(() => expect(document.activeElement).toBe(input));
@@ -27,7 +35,12 @@ it('authorizes a paste once, then requires manual submission after failure', asy
 	expect(input.value).toBe('');
 	expect(api).toHaveBeenCalledExactlyOnceWith('/api/v1/account/cli/authorize', {
 		method: 'POST',
-		body: JSON.stringify({ user_code: 'ABCDE12345', approve: true, allow_deploy: false, allow_exec: false }),
+		body: JSON.stringify({
+			user_code: 'ABCDE12345',
+			approve: true,
+			allow_deploy: false,
+			allow_exec: false,
+		}),
 	});
 	await paste();
 	expect(api).toHaveBeenCalledTimes(1);
@@ -37,6 +50,11 @@ it('authorizes a paste once, then requires manual submission after failure', asy
 	expect(api).toHaveBeenCalledTimes(2);
 	expect(api).toHaveBeenLastCalledWith('/api/v1/account/cli/authorize', {
 		method: 'POST',
-		body: JSON.stringify({ user_code: 'ABCDE12345', approve: true, allow_deploy: true, allow_exec: false }),
+		body: JSON.stringify({
+			user_code: 'ABCDE12345',
+			approve: true,
+			allow_deploy: true,
+			allow_exec: false,
+		}),
 	});
 });

@@ -120,8 +120,7 @@ pub async fn record_webhook_delivery(
     .bind(super::audit::headers(request_headers))
     .bind(super::audit::body(request_body))
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -141,8 +140,7 @@ pub async fn complete_webhook_delivery(
     .bind(error_message)
     .bind(id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -156,41 +154,20 @@ pub async fn recent_webhook_deliveries(
     )
     .bind(limit)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut deliveries = Vec::new();
     for row in &rows {
         deliveries.push(WebhookDeliveryRow {
-            id: row
-                .try_get(0)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            polar_event_id: row
-                .try_get(1)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            event_type: row
-                .try_get(2)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            request_headers_json: row
-                .try_get(3)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            request_body: row
-                .try_get(4)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            response_status: row
-                .try_get(5)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            response_body: row
-                .try_get(6)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            error_message: row
-                .try_get(7)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            received_at: row
-                .try_get(8)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
-            completed_at: row
-                .try_get(9)
-                .map_err(|error| AppError::DatabaseError(error.to_string()))?,
+            id: row.try_get(0)?,
+            polar_event_id: row.try_get(1)?,
+            event_type: row.try_get(2)?,
+            request_headers_json: row.try_get(3)?,
+            request_body: row.try_get(4)?,
+            response_status: row.try_get(5)?,
+            response_body: row.try_get(6)?,
+            error_message: row.try_get(7)?,
+            received_at: row.try_get(8)?,
+            completed_at: row.try_get(9)?,
         });
     }
     Ok(deliveries)
@@ -206,60 +183,27 @@ pub async fn get_account(
     )
     .bind(user_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     else {
         return Ok(None);
     };
     Ok(Some(BillingAccountRow {
-        user_id: row
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        polar_customer_id: row
-            .try_get(1)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        polar_subscription_id: row
-            .try_get(2)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        polar_product_id: row
-            .try_get(3)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        polar_price_id: row
-            .try_get(4)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        status: row
-            .try_get(5)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        period_starts_at: row
-            .try_get(6)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        period_ends_at: row
-            .try_get(7)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        grace_until: row
-            .try_get(8)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        entitlement_json: row
-            .try_get(9)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        base_price_id: row
-            .try_get(10)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        per_server_price_id: row
-            .try_get(11)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        purchased_server_quantity: row
-            .try_get(12)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        quantity_synced_at: row
-            .try_get(13)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        quantity_sync_error: row
-            .try_get(14)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        cancel_at_period_end: row
-            .try_get(15)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+        user_id: row.try_get(0)?,
+        polar_customer_id: row.try_get(1)?,
+        polar_subscription_id: row.try_get(2)?,
+        polar_product_id: row.try_get(3)?,
+        polar_price_id: row.try_get(4)?,
+        status: row.try_get(5)?,
+        period_starts_at: row.try_get(6)?,
+        period_ends_at: row.try_get(7)?,
+        grace_until: row.try_get(8)?,
+        entitlement_json: row.try_get(9)?,
+        base_price_id: row.try_get(10)?,
+        per_server_price_id: row.try_get(11)?,
+        purchased_server_quantity: row.try_get(12)?,
+        quantity_synced_at: row.try_get(13)?,
+        quantity_sync_error: row.try_get(14)?,
+        cancel_at_period_end: row.try_get(15)?,
     }))
 }
 
@@ -273,8 +217,7 @@ pub async fn normalize_legacy_transaction_account_status(
     )
     .bind(user_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -292,8 +235,7 @@ pub async fn create_checkout_binding(
         .bind(price_id)
         .bind(checkout_id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -348,16 +290,10 @@ pub async fn list_linked_subscriptions(
         "SELECT user_id, polar_subscription_id FROM billing_accounts WHERE polar_subscription_id IS NOT NULL",
     )
     .fetch_all(&conn)
-    .await
-    .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+    .await?;
     let mut out = Vec::new();
     for row in &rows {
-        out.push((
-            row.try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        ));
+        out.push((row.try_get(0)?, row.try_get(1)?));
     }
     Ok(out)
 }
@@ -379,12 +315,8 @@ async fn one_string(
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(value)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
-        .map(|row| {
-            row.try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))
-        })
+        .await?
+        .map(|row| row.try_get(0).map_err(AppError::from))
         .transpose()
 }
 
@@ -402,8 +334,7 @@ pub async fn record_event(
         .bind(occurred_at)
         .bind(payload)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .rows_affected();
     Ok(inserted > 0)
 }
@@ -416,12 +347,11 @@ pub async fn event_outcome(
     sqlx::query("SELECT outcome FROM billing_events WHERE polar_event_id = ?1")
         .bind(event_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .map(|row| {
             row.try_get::<String, _>(0)
                 .map(|value| BillingEventOutcome::from_db(&value))
-                .map_err(|e| AppError::DatabaseError(e.to_string()))
+                .map_err(AppError::from)
         })
         .transpose()
 }
@@ -438,8 +368,7 @@ pub async fn mark_event_attempt(
         .bind(error)
         .bind(event_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -447,16 +376,10 @@ pub async fn pending_events(state: &SharedState) -> Result<Vec<(String, String)>
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT polar_event_id, payload_json FROM billing_events WHERE outcome IN ('pending_match', 'unmatched') ORDER BY received_at ASC")
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut events = Vec::new();
     for row in &rows {
-        events.push((
-            row.try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-        ));
+        events.push((row.try_get(0)?, row.try_get(1)?));
     }
     Ok(events)
 }
@@ -499,16 +422,14 @@ pub async fn upsert_external_record(
         .bind(candidate)
         .bind(items_json)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     sqlx::query("SELECT state FROM billing_external_records WHERE polar_customer_id = ?1")
         .bind(customer_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or_else(|| AppError::InternalError("External payment record was not saved".into()))?
         .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))
+        .map_err(AppError::from)
 }
 
 pub async fn list_external_records(
@@ -517,47 +438,22 @@ pub async fn list_external_records(
     let conn = crate::git::repositories::db::get_conn(state).await;
     let rows = sqlx::query("SELECT id, polar_subscription_id, polar_customer_id, customer_email, polar_product_id, polar_price_id, subscription_status, state, candidate_user_id, assigned_user_id, discovered_at, items_json FROM billing_external_records WHERE state != 'ignored' ORDER BY discovered_at DESC")
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut records = Vec::new();
     for row in &rows {
         records.push(BillingExternalRecord {
-            id: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            polar_subscription_id: row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            polar_customer_id: row
-                .try_get(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            customer_email: row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            polar_product_id: row
-                .try_get(4)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            polar_price_id: row
-                .try_get(5)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            subscription_status: row
-                .try_get(6)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            state: row
-                .try_get(7)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            candidate_user_id: row
-                .try_get(8)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            assigned_user_id: row
-                .try_get(9)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            discovered_at: row
-                .try_get(10)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            items_json: row
-                .try_get(11)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            id: row.try_get(0)?,
+            polar_subscription_id: row.try_get(1)?,
+            polar_customer_id: row.try_get(2)?,
+            customer_email: row.try_get(3)?,
+            polar_product_id: row.try_get(4)?,
+            polar_price_id: row.try_get(5)?,
+            subscription_status: row.try_get(6)?,
+            state: row.try_get(7)?,
+            candidate_user_id: row.try_get(8)?,
+            assigned_user_id: row.try_get(9)?,
+            discovered_at: row.try_get(10)?,
+            items_json: row.try_get(11)?,
         });
     }
     Ok(records)
@@ -575,8 +471,7 @@ pub async fn assign_external_record(
         .bind(admin_id)
         .bind(id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .rows_affected();
     if changed == 0 {
         return Err(AppError::ValidationError(
@@ -620,8 +515,7 @@ pub async fn upsert_account(
         .bind(per_server_price_id)
         .bind(purchased_server_quantity)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -637,8 +531,7 @@ pub async fn set_cancel_at_period_end(
         .bind(cancel_at_period_end)
         .bind(user_id)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -658,8 +551,7 @@ pub async fn set_purchased_server_quantity(
     .bind(synced_at)
     .bind(user_id)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     Ok(())
 }
 
@@ -688,8 +580,7 @@ pub async fn record_quantity_sync_attempt(
     .bind(status)
     .bind(error)
     .execute(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     if status == "failed" {
         sqlx::query(
             "UPDATE billing_accounts SET quantity_sync_error = ?1, updated_at = unixepoch() * 1000 WHERE user_id = ?2",
@@ -697,8 +588,7 @@ pub async fn record_quantity_sync_attempt(
         .bind(error)
         .bind(user_id)
         .execute(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+        .await?;
     }
     Ok(())
 }
@@ -725,27 +615,18 @@ pub async fn recent_quantity_sync_attempts(
     )
     .bind(limit)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let mut attempts = Vec::new();
     for row in &rows {
         attempts.push((
-            row.try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(4)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(5)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(6)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            row.try_get(7)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            row.try_get(0)?,
+            row.try_get(1)?,
+            row.try_get(2)?,
+            row.try_get(3)?,
+            row.try_get(4)?,
+            row.try_get(5)?,
+            row.try_get(6)?,
+            row.try_get(7)?,
         ));
     }
     Ok(attempts)
@@ -775,8 +656,7 @@ pub async fn upsert_invoice(
         .bind(issued_at)
         .bind(document_url)
         .execute(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     Ok(())
 }
 
@@ -801,32 +681,17 @@ pub async fn list_invoices(
     let rows = sqlx::query("SELECT polar_order_id, invoice_number, status, amount, currency_code, issued_at, document_url FROM billing_invoices WHERE user_id = ?1 ORDER BY issued_at DESC")
         .bind(user_id)
         .fetch_all(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .await?;
     let mut invoices = Vec::new();
     for row in &rows {
         invoices.push(BillingInvoiceRow {
-            order_id: row
-                .try_get(0)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            invoice_number: row
-                .try_get(1)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            status: row
-                .try_get(2)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            amount: row
-                .try_get(3)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            currency_code: row
-                .try_get(4)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            issued_at: row
-                .try_get(5)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
-            document_url: row
-                .try_get(6)
-                .map_err(|e| AppError::DatabaseError(e.to_string()))?,
+            order_id: row.try_get(0)?,
+            invoice_number: row.try_get(1)?,
+            status: row.try_get(2)?,
+            amount: row.try_get(3)?,
+            currency_code: row.try_get(4)?,
+            issued_at: row.try_get(5)?,
+            document_url: row.try_get(6)?,
         });
     }
     Ok(invoices)
@@ -843,8 +708,7 @@ pub async fn invoice_belongs_to_user(
             .bind(order_id)
             .bind(user_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|error| AppError::DatabaseError(error.to_string()))?
+            .await?
             .is_some(),
     )
 }
@@ -858,26 +722,20 @@ pub async fn usage_for_payer(
         sqlx::query("SELECT COUNT(*) FROM organizations WHERE created_by = ?1")
             .bind(payer_id)
             .fetch_optional(&conn)
-            .await
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?
+            .await?
             .ok_or_else(|| AppError::InternalError("organization count missing".into()))?
-            .try_get(0)
-            .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+            .try_get(0)?;
     let remote_servers: i64 = sqlx::query("SELECT COUNT(*) FROM servers s JOIN organizations o ON o.id=s.organization_id WHERE o.created_by=?1 AND s.kind='ssh'")
         .bind(payer_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or_else(|| AppError::InternalError("server count missing".into()))?
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .try_get(0)?;
     let users: i64 = sqlx::query("SELECT COUNT(DISTINCT om.user_id) FROM organization_members om JOIN organizations o ON o.id=om.organization_id WHERE o.created_by=?1")
         .bind(payer_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?
+        .await?
         .ok_or_else(|| AppError::InternalError("user count missing".into()))?
-        .try_get(0)
-        .map_err(|e| AppError::DatabaseError(e.to_string()))?;
+        .try_get(0)?;
     Ok((remote_servers, organizations, users))
 }

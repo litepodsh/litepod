@@ -39,8 +39,8 @@
 	class={deviceCode
 		? 'w-fit max-w-full gap-1 [--otp-cell-width:clamp(1rem,6vw,2rem)] uppercase'
 		: recovery
-		? 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.25rem,7vw,2.5rem)] uppercase'
-		: 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.5rem,9vw,3rem)] uppercase'}>
+			? 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.25rem,7vw,2.5rem)] uppercase'
+			: 'w-fit max-w-full gap-1.5 [--otp-cell-width:clamp(1.5rem,9vw,3rem)] uppercase'}>
 	{#snippet children({ cells })}
 		<InputOTP.Group class="min-w-0 gap-1" aria-hidden="true">
 			{#each cells.slice(0, groupSize) as cell}

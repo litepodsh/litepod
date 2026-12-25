@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
@@ -7,9 +9,11 @@
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import Maximize2Icon from '@lucide/svelte/icons/maximize-2';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
+	import XIcon from '@lucide/svelte/icons/x';
 	import { AnimatedTabs } from '#lib/components/custom/animated-tabs/index.js';
 	import SshNegotiation from '#lib/components/servers/ssh-negotiation.svelte';
 	import CopyButton from '#lib/components/custom/copy-button.svelte';
@@ -27,7 +31,16 @@
 	import ServerSecurityDialog from '#lib/components/servers/server-security-dialog.svelte';
 	import ServerSwapNotice from '#lib/components/servers/server-swap-notice.svelte';
 	import ServerTerminalDialog from '#lib/components/servers/server-terminal-dialog.svelte';
-	import ServerTerminalTab from '#lib/components/servers/server-terminal-tab.svelte';
+	import ServerTerminalSlot from '#lib/components/servers/server-terminal-slot.svelte';
+	import {
+		confirmCloseTerminal,
+		statusDotClass,
+	} from '#lib/components/servers/server-terminal-status.js';
+	import {
+		closeServerTerminal,
+		openServerTerminal,
+		sessionsForServer,
+	} from '#lib/state/server-terminals.svelte.js';
 	import ServerVulnerabilities from '#lib/components/servers/server-vulnerabilities.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -53,7 +66,7 @@
 	import { canOpenLocalConsole } from '#lib/utils/server-visibility.js';
 	import { nameCurrentCrumb } from '#lib/state/page-header.svelte.js';
 	import { setSelectedOrganizationId } from '#lib/utils/selected-organization.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	const organizationId = $derived(page.params.id!);
@@ -69,8 +82,13 @@
 	let busy = $state<'health' | 'repair' | null>(null);
 
 	let tab = $state('overview');
-	/** The embedded shell stays connected once opened, so switching tabs does not drop it. */
-	let terminalOpened = $state(false);
+	// Shells live in a global store: leaving this tab or page moves them to the
+	// floating dock instead of closing them.
+	const terminalSessions = $derived(sessionsForServer(serverId));
+	let activeTerminalId = $state('');
+	const currentTerminal = $derived(
+		terminalSessions.find((session) => session.id === activeTerminalId) ?? terminalSessions.at(-1),
+	);
 	let fullscreenOpen = $state(false);
 	let maintenanceOpen = $state(false);
 	let securityOpen = $state(false);
@@ -158,8 +176,22 @@
 
 	function openTab(value: string) {
 		tab = value;
-		if (value === 'terminal') terminalOpened = true;
+		if (value === 'terminal' && canConsole && !sessionsForServer(serverId).length) newTerminal();
 	}
+
+	function newTerminal() {
+		activeTerminalId = openServerTerminal({
+			organizationId,
+			serverId,
+			serverName: server?.name ?? serverId,
+		});
+	}
+
+	// The dock's "open on the server page" link lands here with ?tab=terminal.
+	$effect(() => {
+		if (page.url.searchParams.get('tab') === 'terminal' && canConsole)
+			untrack(() => openTab('terminal'));
+	});
 
 	async function load() {
 		try {
@@ -168,7 +200,7 @@
 			nameCurrentCrumb(server.name, page.url.pathname);
 		} catch (caught) {
 			server = null;
-			loadError = caught instanceof Error ? caught.message : t('organizations.servers.load_failed');
+			loadError = getErrorMessage(caught, t('organizations.servers.load_failed'));
 		}
 	}
 
@@ -211,9 +243,7 @@
 			}
 			await load();
 		} catch (caught) {
-			toast.error(
-				caught instanceof Error ? caught.message : t('organizations.servers.action_failed'),
-			);
+			toastError(caught, t('organizations.servers.action_failed'));
 		} finally {
 			busy = null;
 		}
@@ -530,18 +560,55 @@
 			</div>
 		{/if}
 
-		{#if terminalOpened && canConsole}
-			<div
-				class:hidden={visibleTab !== 'terminal'}
-				class="lp-raised flex flex-col overflow-hidden rounded-2xl border bg-card">
-				<div class="flex items-center justify-end border-b bg-muted/20 px-3 py-1.5">
+		{#if visibleTab === 'terminal' && canConsole}
+			<div class="lp-raised flex flex-col overflow-hidden rounded-2xl border bg-card">
+				<div class="flex items-center gap-1 border-b bg-muted/20 px-3 py-1.5">
+					<div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+						{#each terminalSessions as session (session.id)}
+							<div
+								class="flex shrink-0 items-center rounded-lg text-xs {session.id ===
+								currentTerminal?.id
+									? 'bg-background shadow-sm'
+									: 'text-muted-foreground hover:bg-background/60'}">
+								<button
+									type="button"
+									class="flex h-7 items-center gap-1.5 pl-2.5"
+									onclick={() => (activeTerminalId = session.id)}>
+									<span class={`size-2 rounded-full ${statusDotClass(session.status)}`}></span>
+									{t('organizations.servers.shell_number', { number: session.number })}
+								</button>
+								<button
+									type="button"
+									class="grid size-7 place-items-center rounded-md text-muted-foreground hover:text-foreground"
+									title={t('servers.dock.close')}
+									aria-label={t('servers.dock.close')}
+									onclick={() => confirmCloseTerminal(session) && closeServerTerminal(session.id)}
+									><XIcon class="size-3.5" /></button>
+							</div>
+						{/each}
+						<Button
+							size="icon-sm"
+							variant="ghost"
+							title={t('servers.dock.new_shell')}
+							aria-label={t('servers.dock.new_shell')}
+							onclick={newTerminal}><PlusIcon class="size-4" /></Button>
+					</div>
 					<Button size="sm" variant="ghost" onclick={() => (fullscreenOpen = true)}>
 						<Maximize2Icon class="size-4" />
 						{t('servers.detail.fullscreen')}
 					</Button>
 				</div>
 				<div class="relative h-[70dvh] min-h-80">
-					<ServerTerminalTab active={visibleTab === 'terminal'} {organizationId} {serverId} />
+					{#each terminalSessions as session (session.id)}
+						<ServerTerminalSlot id={session.id} active={session.id === currentTerminal?.id} claim />
+					{:else}
+						<div class="grid h-full place-items-center">
+							<Button variant="outline" onclick={newTerminal}>
+								<TerminalIcon class="size-4" />
+								{t('servers.dock.open_shell')}
+							</Button>
+						</div>
+					{/each}
 				</div>
 			</div>
 		{/if}

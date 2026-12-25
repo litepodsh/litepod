@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
 	import TotpInput from '#lib/components/custom/totp-input.svelte';
 	import { onMount, tick } from 'svelte';
@@ -51,7 +52,7 @@
 				? t('auth.verify_email.restored')
 				: t('auth.verify_email.email_verified');
 		} catch (err) {
-			message = err instanceof Error ? err.message : t('auth.verify_email.invalid_code');
+			message = getErrorMessage(err, t('auth.verify_email.invalid_code'));
 		} finally {
 			loading = false;
 			await tick();

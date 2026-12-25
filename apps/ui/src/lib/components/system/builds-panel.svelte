@@ -8,7 +8,7 @@
 		getBuildConfiguration,
 		updateBuildConfiguration,
 	} from '#lib/clients/build-configuration-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let loading = $state(true);
@@ -22,7 +22,7 @@
 			maxConcurrentBuilds = configuration.max_concurrent_builds;
 			activeBuilds = configuration.active_builds;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.settings.errors.save_builds'));
+			toastError(err, t('account.settings.errors.save_builds'));
 		} finally {
 			loading = false;
 		}
@@ -36,14 +36,14 @@
 			activeBuilds = saved.active_builds;
 			toast.success(t('account.settings.success.builds_saved'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.settings.errors.save_builds'));
+			toastError(err, t('account.settings.errors.save_builds'));
 		} finally {
 			saving = false;
 		}
 	}
 </script>
 
-<div class="flex max-w-[820px] flex-col gap-4">
+<div class="flex flex-col gap-4">
 	<SettingsSection
 		title={t('account.settings.tabs.builds')}
 		description={t('account.settings.builds_description')}>

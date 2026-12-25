@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { onMount } from 'svelte';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -23,7 +24,7 @@
 		type Invitation,
 	} from '#lib/clients/invitation-client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { copyText } from '#lib/utils/clipboard.js';
 
 	let {
@@ -82,7 +83,7 @@
 		try {
 			invitations = invitationsForOrganization(await listInvitations(), organizationId);
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.invitations.load_failed'));
+			toastError(err, t('account.invitations.load_failed'));
 		} finally {
 			loading = false;
 		}
@@ -117,7 +118,7 @@
 			await refresh();
 			toast.success(t('account.invitations.created_toast', { organization: organizationName }));
 		} catch (err) {
-			formError = err instanceof Error ? err.message : t('account.invitations.create_failed');
+			formError = getErrorMessage(err, t('account.invitations.create_failed'));
 		} finally {
 			saving = false;
 		}
@@ -130,7 +131,7 @@
 			await refresh();
 			toast.success(t('account.invitations.revoked'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.invitations.revoke_failed'));
+			toastError(err, t('account.invitations.revoke_failed'));
 		} finally {
 			actionId = null;
 		}
@@ -143,7 +144,7 @@
 			await copy(toInvitationUrl(created.token));
 			await refresh();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : t('account.invitations.regenerate_failed'));
+			toastError(err, t('account.invitations.regenerate_failed'));
 		} finally {
 			actionId = null;
 		}

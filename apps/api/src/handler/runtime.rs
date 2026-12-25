@@ -1,5 +1,5 @@
 use axum::{extract::State, response::IntoResponse};
-use chrono::{DateTime, Local};
+use jiff::{ZonedDateTime, fmt::temporal::DateTimePrinter};
 use podman_api::Podman;
 
 use crate::{
@@ -67,16 +67,18 @@ fn host_kernel_version() -> Option<String> {
 }
 
 pub fn runtime_response(
-    started_at: DateTime<Local>,
-    now: DateTime<Local>,
+    started_at: &ZonedDateTime,
+    now: &ZonedDateTime,
     podman_host: Option<PodmanHostInfo>,
 ) -> RuntimeResponse {
+    let printer = DateTimePrinter::new();
     RuntimeResponse {
         reverse_ssh: crate::servers::reverse_ssh::enabled(),
         reverse_ssh_port: crate::servers::reverse_ssh::port(),
-        server_time: now.to_rfc3339(),
-        started_at: started_at.to_rfc3339(),
-        utc_offset_seconds: now.offset().local_minus_utc(),
+        server_time: printer.timestamp_with_offset_to_string(&now.timestamp(), now.offset()),
+        started_at: printer
+            .timestamp_with_offset_to_string(&started_at.timestamp(), started_at.offset()),
+        utc_offset_seconds: now.offset().seconds(),
         host_os: std::env::consts::OS.to_string(),
         host_version: host_version(),
         host_kernel_version: host_kernel_version(),
@@ -115,34 +117,38 @@ async fn podman_host(state: &SharedState) -> Option<PodmanHostInfo> {
 )]
 pub async fn get_runtime_handler(State(state): State<SharedState>) -> impl IntoResponse {
     let podman = podman_host(&state).await;
-    ok(runtime_response(state.started_at, Local::now(), podman))
+    ok(runtime_response(
+        &state.started_at,
+        &ZonedDateTime::now(),
+        podman,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Local};
+    use jiff::ZonedDateTime;
 
     use super::{PodmanHostInfo, distribution_id, os_release_value, runtime_response};
 
     #[test]
     fn runtime_response_preserves_server_local_timestamps_and_offset() {
-        let now = Local::now();
-        let started_at = now - Duration::minutes(5);
-        let response = runtime_response(started_at, now, None);
+        let started_at = "2026-07-01T03:04:05-06:00[-06:00]".parse().unwrap();
+        let now = "2026-07-01T04:10:05.123-05:00[-05:00]".parse().unwrap();
+        let response = runtime_response(&started_at, &now, None);
 
-        assert_eq!(response.utc_offset_seconds, now.offset().local_minus_utc());
-        assert_eq!(response.server_time, now.to_rfc3339());
-        assert_eq!(response.started_at, started_at.to_rfc3339());
+        assert_eq!(response.utc_offset_seconds, -5 * 3600);
+        assert_eq!(response.server_time, "2026-07-01T04:10:05.123-05:00");
+        assert_eq!(response.started_at, "2026-07-01T03:04:05-06:00");
         assert_eq!(response.host_os, std::env::consts::OS);
         assert!(response.podman_host_os.is_none());
     }
 
     #[test]
     fn runtime_response_surfaces_the_podman_host_when_known() {
-        let now = Local::now();
+        let now = ZonedDateTime::now();
         let response = runtime_response(
-            now,
-            now,
+            &now,
+            &now,
             Some(PodmanHostInfo {
                 os: "linux".into(),
                 arch: "aarch64".into(),

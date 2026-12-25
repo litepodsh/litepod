@@ -347,7 +347,7 @@ impl Rollout {
                 let mut tx = state.db.begin().await.map_err(|e| e.to_string())?;
                 for (container_port, host_port) in &ports {
                     sqlx::query("INSERT INTO application_runtime_endpoints (application_id, server_id, host_port, container_port, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5) ON CONFLICT(application_id, server_id, container_port) DO UPDATE SET host_port = excluded.host_port, updated_at = excluded.updated_at")
-                        .bind(app).bind(&server_id).bind(i64::from(*host_port)).bind(i64::from(*container_port)).bind(chrono::Utc::now().timestamp_millis())
+                        .bind(app).bind(&server_id).bind(i64::from(*host_port)).bind(i64::from(*container_port)).bind(crate::utils::now_ms())
                         .execute(&mut *tx).await.map_err(|e| e.to_string())?;
                 }
                 tx.commit().await.map_err(|e| e.to_string())?;
@@ -356,7 +356,7 @@ impl Rollout {
                 super::caddy_application_routes(state, app, targets).await.map_err(|e| e.to_string())?;
             }
             sqlx::query("UPDATE application_deployments SET container_name = ?1, status = 'running', config_stale = 0, last_error = NULL, deployed_at = ?2, updated_at = ?2 WHERE application_id = ?3")
-                .bind(deployment_name).bind(chrono::Utc::now().timestamp_millis()).bind(app).execute(&state.db).await.map_err(|e| e.to_string())?;
+                .bind(deployment_name).bind(crate::utils::now_ms()).bind(app).execute(&state.db).await.map_err(|e| e.to_string())?;
             Ok::<(), String>(())
         }.await;
         if let Err(error) = result {
@@ -366,7 +366,7 @@ impl Rollout {
                     sqlx::query("DELETE FROM application_runtime_endpoints WHERE application_id = ?1").bind(app).execute(&mut *tx).await.map_err(|e| e.to_string())?;
                     for endpoint in &self.previous_endpoints {
                         sqlx::query("INSERT INTO application_runtime_endpoints (application_id, server_id, host_port, container_port, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)")
-                            .bind(app).bind(&endpoint.server_id).bind(i64::from(endpoint.host_port)).bind(i64::from(endpoint.container_port)).bind(chrono::Utc::now().timestamp_millis())
+                            .bind(app).bind(&endpoint.server_id).bind(i64::from(endpoint.host_port)).bind(i64::from(endpoint.container_port)).bind(crate::utils::now_ms())
                             .execute(&mut *tx).await.map_err(|e| e.to_string())?;
                     }
                     tx.commit().await.map_err(|e| e.to_string())?;
@@ -756,7 +756,7 @@ pub async fn record_failure(state: &SharedState, app: &str, error: &str) {
     .await
     .unwrap_or(false);
     let _ = sqlx::query("UPDATE application_deployments SET status = ?1, last_error = ?2, updated_at = ?3 WHERE application_id = ?4")
-        .bind(if alive { "running" } else { "failed" }).bind(error).bind(chrono::Utc::now().timestamp_millis()).bind(app).execute(&state.db).await;
+        .bind(if alive { "running" } else { "failed" }).bind(error).bind(crate::utils::now_ms()).bind(app).execute(&state.db).await;
 }
 
 /// Shared by Dockerfile and Railpack after their image has been built/loaded.

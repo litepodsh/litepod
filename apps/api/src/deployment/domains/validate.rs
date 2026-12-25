@@ -193,8 +193,7 @@ pub(super) async fn reject_conflicting_public_host(
     .bind(port)
     .bind(path)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     let conflict = rows.iter().any(|row| match row.try_get::<String, _>(0) {
         Ok(id) => exclude_domain_id != Some(id.as_str()),
         Err(_) => true,
@@ -257,12 +256,9 @@ pub(super) async fn validate_domain_for_application(
     let row = sqlx::query("SELECT ingress_mode FROM servers WHERE id = ?1")
         .bind(server_id)
         .fetch_optional(&conn)
-        .await
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
+        .await?
         .ok_or(AppError::ApplicationNotFound)?;
-    let ingress_mode: String = row
-        .try_get(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    let ingress_mode: String = row.try_get(0)?;
     let ingress_mode = ingress_mode.parse::<IngressMode>()?;
     validate_domain_for_ingress(ingress_mode, host)
 }
@@ -325,17 +321,13 @@ pub(super) async fn path_domain_https(
     .bind(server_id)
     .bind(exclude_domain_id)
     .fetch_optional(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?
+    .await?
     .ok_or_else(|| {
         AppError::ValidationError(format!(
             "Add {host} without a path first; path domains use its HTTPS settings"
         ))
     })?;
-    Ok(row
-        .try_get::<i64, _>(0)
-        .map_err(|error| AppError::DatabaseError(error.to_string()))?
-        != 0)
+    Ok(row.try_get::<i64, _>(0)? != 0)
 }
 
 /// A root cannot go away (delete, rename, move, gain a path) while path domains
@@ -355,8 +347,7 @@ pub(super) async fn reject_orphaning_paths(
     .bind(host)
     .bind(server_id)
     .fetch_all(&conn)
-    .await
-    .map_err(|error| AppError::DatabaseError(error.to_string()))?;
+    .await?;
     if paths.is_empty() {
         return Ok(());
     }

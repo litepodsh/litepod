@@ -4,7 +4,7 @@
 	 * A member without it is refused by the API until they set it up on their
 	 * account, so the panel says who that would hit before the switch is flipped.
 	 */
-	import { toast } from '#lib/utils/toast.js';
+	import { toastError } from '#lib/utils/toast.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import SoftSwitch from '#lib/components/custom/soft-switch.svelte';
 	import {
@@ -54,9 +54,7 @@
 			organization.require_two_factor = updated.require_two_factor;
 		} catch (error) {
 			organization.require_two_factor = previous;
-			toast.error(
-				error instanceof Error ? error.message : t('organizations.two_factor.update_failed'),
-			);
+			toastError(error, t('organizations.two_factor.update_failed'));
 		} finally {
 			saving = false;
 		}

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/utils/bytes.js';
+	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import RouteIcon from '@lucide/svelte/icons/route';
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
 	import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
@@ -22,7 +24,6 @@
 		type AnalyticsRange,
 		type PathAnalytics,
 	} from '#lib/clients/analytics-client.js';
-	import { formatBytes } from '#lib/clients/container-metrics-client.js';
 	import { toneDot, type StatusTone } from '#lib/utils/status-tone.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 
@@ -87,8 +88,7 @@
 				if (!cancelled) data = result;
 			},
 			(caught) => {
-				if (!cancelled)
-					error = caught instanceof Error ? caught.message : t('analytics.panel.load_failed');
+				if (!cancelled) error = getErrorMessage(caught, t('analytics.panel.load_failed'));
 			},
 		);
 		return () => (cancelled = true);
@@ -417,7 +417,7 @@
 										</span>
 										<span class="block h-0.5 overflow-hidden rounded-full bg-muted">
 											<i
-												class="block h-full rounded-full {row.tone
+												class="lp-chart-bar block h-full rounded-full {row.tone
 													? toneDot(row.tone)
 													: 'bg-primary'}"
 												style="width: {(row.value / top) * 100}%"></i>

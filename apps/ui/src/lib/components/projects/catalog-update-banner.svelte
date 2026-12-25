@@ -12,7 +12,7 @@
 		catalogUpdateIgnore,
 		type CatalogUpdate,
 	} from '#lib/clients/project-client.js';
-	import { toast } from '#lib/utils/toast.js';
+	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let {
@@ -78,7 +78,7 @@
 			toast.success(t('projects.catalog_update.applied'));
 			await onApplied?.();
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : t('projects.catalog_update.failed'));
+			toastError(caught, t('projects.catalog_update.failed'));
 		} finally {
 			busy = false;
 		}
@@ -102,7 +102,7 @@
 			update = { ...update, update_available: false, ignored: true };
 			open = false;
 		} catch (caught) {
-			toast.error(caught instanceof Error ? caught.message : t('projects.catalog_update.failed'));
+			toastError(caught, t('projects.catalog_update.failed'));
 		} finally {
 			busy = false;
 		}
