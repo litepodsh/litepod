@@ -76,6 +76,7 @@
 	import ResourceGauge from '#lib/components/containers/resource-gauge.svelte';
 	import {
 		containerSizeBytes,
+		hostMemoryUsed,
 		resourcePercent,
 		sortContainerUsage,
 		type UsageSort,
@@ -224,11 +225,7 @@
 		const host = info?.host;
 		const store = info?.store;
 		const memoryTotal = host?.memTotal as number | undefined;
-		const memoryAvailable = (host?.memAvailable ?? host?.memFree) as number | undefined;
-		const memoryUsed =
-			memoryTotal !== undefined && memoryAvailable !== undefined
-				? memoryTotal - memoryAvailable
-				: undefined;
+		const memoryUsed = hostMemoryUsed(host);
 		return [
 			{
 				key: 'cpu',

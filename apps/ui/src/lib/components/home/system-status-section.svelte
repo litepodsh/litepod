@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { formatFileSize } from '#lib/utils/bytes.js';
+	import { hostMemoryUsed } from '#lib/utils/podman-monitoring.js';
 	import { onMount, type Snippet } from 'svelte';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import NetworkIcon from '@lucide/svelte/icons/network';
@@ -98,9 +99,8 @@
 			});
 		}
 
-		if (host?.memTotal && (host.memAvailable ?? host.memFree) !== undefined) {
-			const memAvailable = host.memAvailable ?? host.memTotal - (host.memFree ?? 0);
-			const used = host.memTotal - memAvailable;
+		const used = hostMemoryUsed(host);
+		if (host?.memTotal && used !== undefined) {
 			tiles.push({
 				key: 'memory',
 				title: t('common.home.memory'),

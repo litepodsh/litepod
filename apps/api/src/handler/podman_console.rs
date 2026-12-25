@@ -21,6 +21,7 @@ use crate::{
     dtos::response::{AppError, ok},
     git::repositories::audit_log,
     handler::debug::redact_value,
+    metrics_history::{host_snapshot, latest::HostSnapshot},
     podman::containers::volume_workspace::{self, WorkspaceRoot},
     security::authz::extract::{RequireOrg, perm},
     servers::{repository, runtime::ServerRuntime},
@@ -172,13 +173,31 @@ fn audit(
 // Overview / health / disk usage
 // ---------------------------------------------------------------------------
 
+// Older Podman versions only report memFree, which excludes reclaimable cache.
+async fn fill_available_memory(
+    info: &mut Value,
+    snapshot: impl Future<Output = Option<HostSnapshot>>,
+) {
+    if let Some(host) = info.get_mut("host").and_then(Value::as_object_mut)
+        && host.get("memAvailable").is_none_or(Value::is_null)
+        && let Some(sample) = snapshot.await
+        && let (Some(total), Some(used)) = (sample.mem_total_bytes, sample.mem_used_bytes)
+        && total > 0
+        && (0..=total).contains(&used)
+    {
+        host.insert("memTotal".into(), json!(total));
+        host.insert("memAvailable".into(), json!(total - used));
+    }
+}
+
 pub async fn overview_handler(
     State(state): State<SharedState>,
     RequireOrg(org, _): RequireOrg<perm::ServerRead>,
     Path((_, server_id)): Path<ServerPath>,
 ) -> Result<impl IntoResponse, AppError> {
     let runtime = runtime_for(&state, &org.organization_id, &server_id).await?;
-    let info = podman_json(&runtime, &[a("info"), a("--format"), a("json")]).await?;
+    let mut info = podman_json(&runtime, &[a("info"), a("--format"), a("json")]).await?;
+    fill_available_memory(&mut info, host_snapshot(&state, &server_id)).await;
     let version = podman_json(&runtime, &[a("version"), a("--format"), a("json")])
         .await
         .unwrap_or(Value::Null);
@@ -187,6 +206,25 @@ pub async fn overview_handler(
         "info": info,
         "version": version,
     })))
+}
+
+#[tokio::test]
+async fn podman_overview_only_probes_for_missing_available_memory() {
+    let mut info = json!({"host": {"memTotal": 8192, "memFree": 512}});
+    fill_available_memory(&mut info, async {
+        Some(HostSnapshot {
+            mem_total_bytes: Some(8192),
+            mem_used_bytes: Some(2048),
+            ..Default::default()
+        })
+    })
+    .await;
+    assert_eq!(info["host"]["memAvailable"], 6144);
+    assert_eq!(info["host"]["memFree"], 512);
+
+    info["host"]["memAvailable"] = json!(0);
+    fill_available_memory(&mut info, async { panic!("Podman supplied a value") }).await;
+    assert_eq!(info["host"]["memAvailable"], 0);
 }
 
 pub async fn system_df_handler(
