@@ -569,11 +569,85 @@ pub async fn get(
     })
 }
 
-pub async fn save(
+/// A partial change to the preview settings: what is absent stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PreviewChange {
+    pub enabled: Option<bool>,
+    pub max_previews: Option<i64>,
+    pub auth_username: Option<String>,
+    pub auth_password: Option<String>,
+    /// The whole `.env` document of the scope, as in [`UpdatePreviewSettingsRequest`].
+    pub runtime_variables: Option<String>,
+    pub build_variables: Option<String>,
+}
+
+/// The full request `change` amounts to on top of the current settings, already
+/// checked, so it can be refused before anything is stored.
+pub async fn merged(
     state: &SharedState,
     application_id: &str,
-    request: UpdatePreviewSettingsRequest,
-) -> Result<PreviewSettingsDto, AppError> {
+    change: PreviewChange,
+) -> Result<UpdatePreviewSettingsRequest, AppError> {
+    let current = get(state, application_id).await?;
+    let variables = |new: Option<String>, stored: String| match new {
+        None => Ok(stored),
+        Some(content) => {
+            let known = super::parse_environment_content(&stored)?;
+            for (name, value) in super::parse_environment_content(&content)? {
+                if value == super::MASK && !known.iter().any(|(stored, _)| *stored == name) {
+                    return Err(AppError::ValidationError(format!(
+                        "`{name}` has no stored value to keep: send its value"
+                    )));
+                }
+            }
+            Ok(content)
+        }
+    };
+    let request = UpdatePreviewSettingsRequest {
+        enabled: change.enabled.unwrap_or(current.enabled),
+        max_previews: change.max_previews.unwrap_or(current.max_previews),
+        auth_username: change
+            .auth_username
+            .unwrap_or(current.auth_username.unwrap_or_default()),
+        auth_password: change.auth_password,
+        runtime_variables: variables(change.runtime_variables, current.runtime_variables)?,
+        build_variables: variables(change.build_variables, current.build_variables)?,
+    };
+    check(state, application_id, &request, current.has_password).await?;
+    if request.enabled && !receives_pull_requests(state, application_id).await? {
+        return Err(AppError::ValidationError(
+            "Previews need the repository to come from a GitHub, Gitea or Forgejo provider: no other source sends pull request events".into(),
+        ));
+    }
+    Ok(request)
+}
+
+/// Whether the application's Git provider delivers pull requests here.
+async fn receives_pull_requests(
+    state: &SharedState,
+    application_id: &str,
+) -> Result<bool, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let provider: Option<String> = sqlx::query_scalar(
+        "SELECT p.provider_type FROM applications a JOIN git_providers p ON p.id = a.git_provider_id WHERE a.id = ?1",
+    )
+    .bind(application_id)
+    .fetch_optional(&conn)
+    .await?;
+    Ok(matches!(
+        provider.as_deref(),
+        Some("github" | "gitea" | "forgejo")
+    ))
+}
+
+/// Everything that makes a request unusable, without writing anything.
+async fn check(
+    state: &SharedState,
+    application_id: &str,
+    request: &UpdatePreviewSettingsRequest,
+    has_password: bool,
+) -> Result<(), AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let (deploy_type, preview_of): (String, Option<String>) =
         sqlx::query_as("SELECT deploy_type, preview_of FROM applications WHERE id = ?1")
@@ -591,23 +665,15 @@ pub async fn save(
             "The preview limit must be between 1 and 20".into(),
         ));
     }
-    let _guard = PREVIEW_LOCK.lock().await;
-    let current = settings(state, application_id).await?;
     let username = request.auth_username.trim();
-    let hash = match request.auth_password.as_deref().filter(|p| !p.is_empty()) {
-        Some(password) => {
-            super::basic_auth::validate_password(password)?;
-            Some(
-                bcrypt::hash(password, super::basic_auth::BCRYPT_COST)
-                    .map_err(|e| AppError::InternalError(format!("bcrypt hash failed: {e}")))?,
-            )
-        }
-        None => current.auth_password_hash,
-    };
+    let password = request.auth_password.as_deref().filter(|p| !p.is_empty());
+    if let Some(password) = password {
+        super::basic_auth::validate_password(password)?;
+    }
     if !username.is_empty() {
         super::basic_auth::validate_username(username)?;
     }
-    if request.enabled && (username.is_empty() || hash.is_none()) {
+    if request.enabled && (username.is_empty() || (password.is_none() && !has_password)) {
         return Err(AppError::ValidationError(
             "Set a username and password first: previews are always behind basic auth".into(),
         ));
@@ -615,6 +681,32 @@ pub async fn save(
     // Validate both documents before writing either.
     super::parse_environment_content(&request.runtime_variables)?;
     super::parse_environment_content(&request.build_variables)?;
+    Ok(())
+}
+
+pub async fn save(
+    state: &SharedState,
+    application_id: &str,
+    request: UpdatePreviewSettingsRequest,
+) -> Result<PreviewSettingsDto, AppError> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let _guard = PREVIEW_LOCK.lock().await;
+    let current = settings(state, application_id).await?;
+    check(
+        state,
+        application_id,
+        &request,
+        current.auth_password_hash.is_some(),
+    )
+    .await?;
+    let username = request.auth_username.trim();
+    let hash = match request.auth_password.as_deref().filter(|p| !p.is_empty()) {
+        Some(password) => Some(
+            bcrypt::hash(password, super::basic_auth::BCRYPT_COST)
+                .map_err(|e| AppError::InternalError(format!("bcrypt hash failed: {e}")))?,
+        ),
+        None => current.auth_password_hash,
+    };
     if !request.enabled {
         teardown_all(state, application_id).await?;
     }

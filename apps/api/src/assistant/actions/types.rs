@@ -43,6 +43,8 @@ pub const DELETE_DOMAIN: &str = "delete_domain";
 
 pub const SET_MAINTENANCE: &str = "set_maintenance";
 
+pub const SET_PREVIEWS: &str = "set_previews";
+
 pub const DEPLOY_STATIC_SITE: &str = "deploy_static_site";
 
 pub const CREATE_FROM_TEMPLATE: &str = "create_from_template";
@@ -184,6 +186,13 @@ pub struct SetMaintenance {
     /// The one line the user reads before deciding.
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+/// Validated arguments for [`SET_PREVIEWS`]: a `PreviewChange` as JSON,
+/// encrypted whole because it can carry a password and variable values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetPreviews {
+    pub sealed: String,
 }
 
 /// Validated arguments for [`SET_COMPOSE_FILE`]. Always the whole document: a
@@ -388,6 +397,13 @@ pub struct SourceApp {
     pub git_branch: Option<String>,
     #[serde(default)]
     pub git_provider_id: Option<String>,
+    /// Redeploy on every push to the branch; needs `git_provider_id`, and is on
+    /// by default with one that sends push events.
+    #[serde(default)]
+    pub auto_deploy: Option<bool>,
+    /// Comma-separated path prefixes a push has to touch to deploy.
+    #[serde(default)]
+    pub watch_paths: Option<String>,
     #[serde(default)]
     pub host: Option<String>,
     #[serde(default)]
@@ -519,6 +535,7 @@ impl ActionTarget {
                 let tab = match tool {
                     ADD_DOMAIN | UPDATE_DOMAIN | DELETE_DOMAIN => "domains",
                     SET_MAINTENANCE => "advanced",
+                    SET_PREVIEWS => "general",
                     LINK_DATABASE => "networks",
                     _ => "environment",
                 };

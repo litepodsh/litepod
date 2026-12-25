@@ -447,14 +447,7 @@ pub async fn save(
         let repository_url = request.git_url.as_deref().unwrap_or_default();
         crate::security::ssrf::parse_url_for_host(repository_url, &provider_host)
             .map_err(AppError::ValidationError)?;
-        // GitHub App providers (kind=github_app) always have a webhook. Other providers need
-        // a known provider_type with a push-webhook signature scheme (gitea/forgejo/gitlab).
-        let has_webhook = kind == "github_app"
-            || matches!(
-                provider_type.as_str(),
-                "gitea" | "forgejo" | "gitlab" | "github"
-            );
-        if auto_deploy && !has_webhook {
+        if auto_deploy && !has_push_webhook(&kind, &provider_type) {
             return Err(AppError::ValidationError(
                 "Auto-deploy needs a git provider with push-webhook support — configure one to receive push events"
                     .into(),
@@ -599,6 +592,30 @@ pub async fn save(
     .execute(&conn)
     .await?;
     get(state, application_id).await
+}
+
+/// GitHub App providers (kind=github_app) always have a webhook. Other providers need
+/// a known provider_type with a push-webhook signature scheme (gitea/forgejo/gitlab).
+fn has_push_webhook(kind: &str, provider_type: &str) -> bool {
+    kind == "github_app" || matches!(provider_type, "gitea" | "forgejo" | "gitlab" | "github")
+}
+
+/// Whether a repository on this provider can redeploy on push. False without a
+/// provider, or with one that does not exist.
+pub async fn can_auto_deploy(
+    state: &SharedState,
+    git_provider_id: Option<&str>,
+) -> Result<bool, AppError> {
+    let Some(provider_id) = git_provider_id else {
+        return Ok(false);
+    };
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let provider: Option<(String, String)> =
+        sqlx::query_as("SELECT kind, provider_type FROM git_providers WHERE id = ?1")
+            .bind(provider_id)
+            .fetch_optional(&conn)
+            .await?;
+    Ok(provider.is_some_and(|(kind, provider_type)| has_push_webhook(&kind, &provider_type)))
 }
 
 #[cfg(test)]

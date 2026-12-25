@@ -150,6 +150,14 @@ const RESOURCE_HELP: &[(&str, &str)] = &[
         only what was published is kept)",
     ),
     (
+        "previews",
+        "`previews` (the preview deployments of a Git application, one per open pull request: whether they are `enabled`, \
+        `max_previews`, the basic auth `auth_username` and whether it `has_password`, the `runtime_variables` and \
+        `build_variables` set for previews with their values masked, and the open `previews` with their pull request \
+        `number`, `branch`, `url`, `status` and `id` - an application id, for `get deployment_logs` and the like; needs \
+        `application`. Change it with `set_previews`)",
+    ),
+    (
         "domains",
         "`domains` (the hosts an application is served on, with their ids; pass `application` for one, \
         omit it for every domain in the organization)",
@@ -308,6 +316,18 @@ const ACTION_HELP: &[(&str, &str)] = &[
         public-edge server)",
     ),
     (
+        "set_previews",
+        "`set_previews` (preview deployments of a Git application: each pull request into its branch gets its own temporary \
+        deployment at `pr-<number>.<its domain>`, redeployed on new commits and removed when the pull request closes. Needs \
+        `application` and what changes, the rest stays: `enabled`, `max_previews` (1-20, 3 by default), `auth_username` and \
+        `auth_password` - previews are always behind basic auth, so turning them on the first time needs both: ASK the user - \
+        `runtime_variables` and `build_variables`. Read `get previews` first. `enabled: false` removes every open preview, so \
+        say so before the call. Only for a repository from a GitHub, Gitea or Forgejo provider; pull requests from forks get \
+        none. Tell the user that a wildcard DNS record for the domain (`*.app.example.com`) must point at the server, and that \
+        the webhook must send pull request events: a GitHub app created before previews existed has to accept the new \
+        permission in GitHub, and a Gitea or Forgejo webhook needs them turned on)",
+    ),
+    (
         "update_instance",
         "`update_instance` (sysadmins only, only over an MCP connection: installs the Litepod update \
         `get instance_update` found; needs `version`, its `latest_version`. Read `get instance_update` first, tell \
@@ -401,7 +421,9 @@ const ACTION_HELP: &[(&str, &str)] = &[
         whose account can see it (`get repositories` lists what that provider sees) - never put credentials in \
         the URL. ASK the user, never guess: the `container_port` the app listens on and which folder of the \
         repository holds the project (`railpack_project_path`, `.` for the root). It builds with Railpack, or \
-        with `build_method: docker` and a `dockerfile_path`. Optionally `build_server` (with `delivery` and \
+        with `build_method: docker` and a `dockerfile_path`. With a `git_provider_id` that sends push \
+        events it redeploys on every push to the branch: tell the user, and send `auto_deploy: false` when they do \
+        not want it, or `watch_paths` to do it only when the push touches those folders. Optionally `build_server` (with `delivery` and \
         `image_repository`, as in `set_build_server`) to build it on a build server instead of where it runs. \
         Once confirmed it clones, builds and deploys; read `get deployments` and `get applications` until its \
         `status` is `running` and tell the user)",
@@ -567,8 +589,8 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                         "compose_public_service": { "type": "string", "description": "The compose service that serves the web traffic, for `build_method: compose`." },
                         "build_method": { "type": "string", "enum": ["railpack", "docker", "compose"], "description": "How a git deploy is built. `railpack` when the user does not say." },
                         "container_port": { "type": "integer", "description": "The port the built container listens on." },
-                        "auto_deploy": { "type": "boolean", "description": "Redeploy on every push to the branch." },
-                        "watch_paths": { "type": "string", "description": "Comma-separated path prefixes; a push only deploys if it touched one." },
+                        "auto_deploy": { "type": "boolean", "description": "`set_source` or `deploy_repository`: redeploy on every push to the branch. Needs a `git_provider_id` that sends push events, and is on by default when a repository is first set with one." },
+                        "watch_paths": { "type": "string", "description": "`set_source` or `deploy_repository`: comma-separated path prefixes from the repository root, without a leading `./`, e.g. `apps/web,packages/shared`; with `auto_deploy`, a push only deploys if it touched one. Blank deploys on any push." },
                         "environment": { "type": "string", "description": "Environment name or id. Defaults to the project's production environment." },
                         "server": { "type": "string", "description": "Server name or id from `get servers`. Optional: without it the application goes to the server `get servers` marks `default`." },
                         "server_group": { "type": "string", "description": "Instead of `server`: a server group name or id from `get servers`, to run one replica on each of its servers. For `create_application`, `deploy_compose`, `deploy_static_site`, `deploy_zip` and `deploy_repository`, without `host`; templates go on one server." },
@@ -582,7 +604,12 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                         "host": { "type": "string", "description": "Hostname to serve the application on." },
                         "port": { "type": "integer", "description": "The port this host fronts." },
                         "https": { "type": "boolean" },
-                        "enabled": { "type": "boolean", "description": "`set_maintenance` only: `true` turns maintenance mode on, `false` off." },
+                        "enabled": { "type": "boolean", "description": "`set_maintenance` or `set_previews`: `true` turns it on, `false` off." },
+                        "max_previews": { "type": "integer", "minimum": 1, "maximum": 20, "description": "`set_previews` only: open pull requests past this many get no preview." },
+                        "auth_username": { "type": "string", "description": "`set_previews` only: the basic auth user of every preview." },
+                        "auth_password": { "type": "string", "description": "`set_previews` only: the basic auth password of every preview. Omit it to keep the stored one." },
+                        "runtime_variables": { "type": "string", "description": "`set_previews` only: `.env` text layered over the application's runtime variables in previews. It replaces the whole list: keep a stored value by sending its `NAME=••••••` line back as `get previews` shows it. Blank clears it." },
+                        "build_variables": { "type": "string", "description": "`set_previews` only: like `runtime_variables`, for the build." },
                         "page_html": { "type": "string", "description": "`set_maintenance` only: the complete HTML page visitors see (one document, styles and images inline, up to 512 KiB). Blank goes back to the default page." },
                         "is_primary": { "type": "boolean", "description": "Make this the application's main URL." },
                         "protocol": { "type": "string", "enum": ["http", "grpc"], "description": "`add_domain` / `update_domain`: what the application speaks behind this host. `grpc` for a gRPC server (HTTP/2 cleartext); it needs `https: true` and the user's gRPC clients connect to the host on port 443. `http` when omitted." },
@@ -1370,6 +1397,22 @@ async fn get(
             }
         }
 
+        "previews" => {
+            let resolved = match resolve(state, organization_id, arguments).await {
+                Ok(resolved) => resolved,
+                Err(outcome) => return *outcome,
+            };
+            match deployment::previews::get(state, &resolved.target.application_id).await {
+                Err(error) => ToolOutcome::failure(error.to_string()),
+                Ok(settings) => {
+                    let mut result = json!(settings);
+                    result["application"] = json!(resolved.target.application_name);
+                    result["origin"] = json!(resolved.origin);
+                    ToolOutcome::data(result)
+                }
+            }
+        }
+
         "source_archive" => {
             let resolved = match resolve(state, organization_id, arguments).await {
                 Ok(resolved) => resolved,
@@ -1926,6 +1969,34 @@ async fn exec(
                 Ok(action) => ToolOutcome::proposed(
                     action,
                     "Maintenance mode has not changed. The user has to confirm this in the panel.",
+                ),
+                Err(error) => ToolOutcome::failure(error.to_string()),
+            }
+        }
+
+        "set_previews" => {
+            match actions::propose_previews(
+                state,
+                conversation_id,
+                actor,
+                &resolved.target,
+                deployment::previews::PreviewChange {
+                    enabled: arguments.get("enabled").and_then(|value| value.as_bool()),
+                    max_previews: arguments
+                        .get("max_previews")
+                        .and_then(|value| value.as_i64()),
+                    auth_username: string_of(arguments, "auth_username"),
+                    auth_password: string_of(arguments, "auth_password"),
+                    runtime_variables: string_of(arguments, "runtime_variables"),
+                    build_variables: string_of(arguments, "build_variables"),
+                },
+                reason,
+            )
+            .await
+            {
+                Ok(action) => ToolOutcome::proposed(
+                    action,
+                    "Not changed. The user has to confirm this in the panel.",
                 ),
                 Err(error) => ToolOutcome::failure(error.to_string()),
             }
@@ -2656,6 +2727,10 @@ async fn source_app(
             git_url: string_of(arguments, "git_url"),
             git_branch: string_of(arguments, "git_branch"),
             git_provider_id: string_of(arguments, "git_provider_id"),
+            auto_deploy: arguments
+                .get("auto_deploy")
+                .and_then(|value| value.as_bool()),
+            watch_paths: string_of(arguments, "watch_paths"),
             host: string_of(arguments, "host"),
             https: arguments.get("https").and_then(|value| value.as_bool()),
             upload_token_hash: String::new(),

@@ -40,7 +40,7 @@
 	const disabled = $derived(loading || saving || !telemetry || telemetry.env_locked);
 </script>
 
-<div class="flex max-w-[820px] flex-col gap-4">
+<div class="flex flex-col gap-4">
 	<SettingsSection
 		title={t('account.telemetry.title')}
 		description={t('account.telemetry.description')}>

@@ -174,9 +174,11 @@
 	$effect(() => {
 		containerPort = String(source.container_port ?? 3000);
 	});
-	let autoDeploy = $state(untrack(() => source.auto_deploy));
+	// On by default until a repository is saved; from then on the saved choice wins.
+	const savedAutoDeploy = $derived(source.auto_deploy || !source.git_url);
+	let autoDeploy = $state(untrack(() => savedAutoDeploy));
 	$effect(() => {
-		autoDeploy = source.auto_deploy;
+		autoDeploy = savedAutoDeploy;
 	});
 	let watchPaths = $state(untrack(() => source.watch_paths ?? ''));
 	$effect(() => {

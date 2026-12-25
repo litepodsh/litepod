@@ -266,6 +266,23 @@ pub async fn propose_source(
         ));
     }
 
+    // The first repository redeploys on push unless the user said otherwise.
+    // Later changes keep whatever is saved.
+    if arguments.auto_deploy.is_none()
+        && arguments.git_url.is_some()
+        && current.git_url.is_none()
+        && deployment::source::can_auto_deploy(
+            state,
+            arguments
+                .git_provider_id
+                .as_deref()
+                .or(current.git_provider_id.as_deref()),
+        )
+        .await?
+    {
+        arguments.auto_deploy = Some(true);
+    }
+
     let mut changes = Vec::new();
     let mut note = |label: &str, before: Option<&str>, after: Option<&str>| {
         if let Some(after) = after
@@ -500,6 +517,83 @@ pub async fn propose_lifecycle(
         added: None,
         ..action
     })
+}
+
+/// Stores a change to the preview deployments without applying it. The card
+/// names what changes, never the password or a variable's value.
+pub async fn propose_previews(
+    state: &SharedState,
+    conversation_id: &str,
+    actor: &AuthUser,
+    target: &ActionTarget,
+    change: deployment::previews::PreviewChange,
+    reason: Option<String>,
+) -> Result<ActionDto, AppError> {
+    if change == Default::default() {
+        return Err(AppError::ValidationError(
+            "Nothing to change: send `enabled`, `max_previews`, `auth_username`, `auth_password`, `runtime_variables` or `build_variables`".into(),
+        ));
+    }
+    let open = deployment::previews::get(state, &target.application_id)
+        .await?
+        .previews
+        .len();
+    let request =
+        deployment::previews::merged(state, &target.application_id, change.clone()).await?;
+
+    let name = &target.application_name;
+    let mut effect = if request.enabled {
+        format!(
+            "Each pull request into the branch of {name} gets its own temporary deployment behind basic auth, up to {} at a time.",
+            request.max_previews
+        )
+    } else if open > 0 {
+        format!("{name} stops creating previews, and its {open} open previews are removed.")
+    } else {
+        format!("{name} creates no previews for pull requests.")
+    };
+    let changed: Vec<&str> = [
+        ("username", change.auth_username.is_some()),
+        ("password", change.auth_password.is_some()),
+        ("runtime variables", change.runtime_variables.is_some()),
+        ("build variables", change.build_variables.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(label, sent)| sent.then_some(label))
+    .collect();
+    if !changed.is_empty() {
+        effect = format!("{effect} Replaces the preview {}.", changed.join(", "));
+    }
+    let summary = match reason {
+        Some(reason) => format!("{effect} {reason}"),
+        None => effect,
+    };
+    let title = match change.enabled {
+        Some(true) => format!("Turn on preview deployments for {name}"),
+        Some(false) => format!("Turn off preview deployments for {name}"),
+        None => format!("Update the preview deployments of {name}"),
+    };
+
+    let change = serde_json::to_string(&change)
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    let sealed = crate::utils::security::encrypt_data(
+        &change,
+        &crate::utils::security::get_encryption_key(),
+    )
+    .map_err(AppError::InternalError)?;
+    let stored = serde_json::to_string(&SetPreviews { sealed })
+        .map_err(|error| AppError::InternalError(error.to_string()))?;
+    store_action(
+        state,
+        conversation_id,
+        actor,
+        target,
+        SET_PREVIEWS,
+        &stored,
+        title,
+        summary,
+    )
+    .await
 }
 
 /// Stores a maintenance-mode change without applying it. A page that would be
@@ -1938,6 +2032,22 @@ pub async fn propose_source_app(
             .to_owned();
         (Some(clean), Some(branch))
     };
+    // On unless the user said otherwise, wherever pushes can reach Litepod. A
+    // ZIP has none to follow.
+    let can_auto_deploy = !zip
+        && deployment::source::can_auto_deploy(state, arguments.git_provider_id.as_deref()).await?;
+    if !zip && arguments.auto_deploy == Some(true) && !can_auto_deploy {
+        return Err(AppError::ValidationError(
+            "`auto_deploy` needs a `git_provider_id` from `get git_providers` that sends push events (GitHub, GitLab, Gitea or Forgejo): a public `git_url` alone sends none".into(),
+        ));
+    }
+    let auto_deploy = can_auto_deploy && arguments.auto_deploy.unwrap_or(true);
+    let watch_paths = arguments
+        .watch_paths
+        .as_deref()
+        .map(str::trim)
+        .filter(|paths| !zip && !paths.is_empty())
+        .map(str::to_owned);
 
     let host = arguments
         .host
@@ -2016,6 +2126,12 @@ pub async fn propose_source_app(
         if let Some(builder) = &builder {
             steps.push(format!("on the build server {}", builder.name));
         }
+        if auto_deploy {
+            steps.push(match &watch_paths {
+                Some(paths) => format!("redeploys it on every push that touches {paths}"),
+                None => "redeploys it on every push".to_owned(),
+            });
+        }
         if let Some(host) = &host {
             let scheme = if https == Some(true) { "https" } else { "http" };
             steps.push(format!("serves it on {scheme}://{host}"));
@@ -2033,6 +2149,8 @@ pub async fn propose_source_app(
         dockerfile_path,
         git_url,
         git_branch,
+        auto_deploy: Some(auto_deploy),
+        watch_paths,
         host: host.clone(),
         https,
         upload_token_hash: if zip {

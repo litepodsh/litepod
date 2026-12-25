@@ -443,9 +443,17 @@ fn starts_with_tag(after: &str, tag: &str) -> bool {
     matches!(after.as_bytes().get(tag.len()), Some(b'>') | Some(b' '))
 }
 
-/// Arguments a step row must not show: a secret's value, and a whole compose
-/// file that would bury the row. Both belong on the action card instead.
-const HIDDEN_ARGUMENTS: &[&str] = &["value", "compose", "reason"];
+/// Arguments a step row must not show: a secret's value, alone or in an `.env`
+/// document, and a whole compose file that would bury the row.
+const HIDDEN_ARGUMENTS: &[&str] = &[
+    "value",
+    "compose",
+    "reason",
+    "env",
+    "auth_password",
+    "runtime_variables",
+    "build_variables",
+];
 
 /// A tool call's arguments as one line. A step row sits on screen next to the
 /// page, so it names what was touched and nothing more.
@@ -820,6 +828,10 @@ mod tests {
             !line.contains("sk-live-1"),
             "the step row leaked a value: {line}"
         );
+        let line = summarize(
+            r#"{"application":"web","auth_password":"sk-live-2","runtime_variables":"K=sk-live-3","build_variables":"K=sk-live-4","env":"K=sk-live-5"}"#,
+        );
+        assert_eq!(line, "application: web");
     }
 
     #[test]

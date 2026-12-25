@@ -43,7 +43,7 @@
 	}
 </script>
 
-<div class="flex max-w-[820px] flex-col gap-4">
+<div class="flex flex-col gap-4">
 	<SettingsSection
 		title={t('account.settings.tabs.builds')}
 		description={t('account.settings.builds_description')}>

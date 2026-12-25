@@ -64,7 +64,7 @@
 {/snippet}
 
 <form
-	class="flex max-w-[820px] flex-col gap-4"
+	class="flex flex-col gap-4"
 	onsubmit={(event) => {
 		event.preventDefault();
 		save();

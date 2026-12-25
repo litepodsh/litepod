@@ -191,7 +191,7 @@
 	</div>
 {/snippet}
 
-<div class="flex max-w-[820px] flex-col gap-4">
+<div class="flex flex-col gap-4">
 	<SettingsSection
 		title={t('account.settings.server_domain')}
 		description={t('account.settings.server_domain_description')}>

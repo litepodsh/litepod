@@ -421,7 +421,7 @@
 	</span>
 {/snippet}
 
-<div class="flex min-w-0 max-w-[820px] flex-col gap-4">
+<div class="flex min-w-0 flex-col gap-4">
 	<CapsuleTabs
 		class="self-start"
 		label={t('projects.application.advanced')}

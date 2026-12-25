@@ -29,7 +29,7 @@ fn required(tool: &str, arguments: &Value, new_project: bool) -> (Vec<Permission
         }
         REDEPLOY_APPLICATION | START_APPLICATION | STOP_APPLICATION | RESTART_APPLICATION
         | ROLLBACK_APPLICATION => (vec![AppDeploy], false),
-        SET_COMPOSE_FILE | UPDATE_APPLICATION | SET_SOURCE | SET_MAINTENANCE => {
+        SET_COMPOSE_FILE | UPDATE_APPLICATION | SET_SOURCE | SET_MAINTENANCE | SET_PREVIEWS => {
             (vec![AppUpdate], false)
         }
         SET_BUILD_SERVER => (vec![AppUpdate], false),
@@ -153,6 +153,7 @@ mod tests {
             UPDATE_DOMAIN,
             DELETE_DOMAIN,
             SET_MAINTENANCE,
+            SET_PREVIEWS,
             DEPLOY_STATIC_SITE,
             CREATE_FROM_TEMPLATE,
             DEPLOY_COMPOSE,

@@ -215,7 +215,7 @@
 	}
 </script>
 
-<Card.Root class="max-w-[820px] overflow-hidden">
+<Card.Root class="overflow-hidden">
 	<Card.Header>
 		<div class="flex items-center gap-2">
 			<ConstructionIcon class="size-4 text-muted-foreground" />
