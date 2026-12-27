@@ -57,7 +57,9 @@ Connect your own agent (Claude, Cursor, …) to `/api/v1/organizations/{organiza
   - **`repositories`** — lists and searches the repositories the organization's Git providers can see (private ones included), or the branches of one repository with `git_url`.
   - **`url`** — reads one public HTTPS page as text (a README, a `compose.yml`); a github.com repository or file address returns the README or the raw file. Responses are size-capped and marked as untrusted data, and internal addresses are refused.
   - **`web_search`** — searches the web through the provider the organization set up in the assistant settings: a SearXNG instance it runs, or a Brave Search API key. Off until an owner adds one; the key is encrypted and never shown again (it can only be turned off or deleted). Results are marked as untrusted data. Over MCP it only appears once an owner has set it up and turned it on: your agent's own web search is the default.
-  - **`wait_deployment`** — blocks up to 55 seconds until an application has no deploy queued or running, then returns its final status, error and domains with their route health.
+  - **`wait`** — pauses for 1 to 60 seconds without reading logs. For example, call `get` with `{"resource":"wait","timeout_seconds":30}`.
+  - **`wait_deployment`** — call `get` with `{"resource":"wait_deployment","application":"api"}`. Returns the status, error and domains as soon as no deployment is queued or running. Repeat if `finished: false`. Set `timeout_seconds` (1 to 60) to override the default.
+  - **`deployments`** — shows the last 10 runs with their durations in milliseconds and the `recommended_wait_seconds` used by default for `wait_deployment`. This is the median duration of successful deployments for that application, rounded up and bounded between 30 and 55 seconds. Without usable history it defaults to 45 seconds.
 - **`exec`** changes. Every action runs immediately and returns its result: start and stop, set or delete environment variables, redeploy, restart, roll back to an earlier deploy, edit the compose file or source, add, update or delete domains, configure preview deployments, update an application's settings, create, rename or delete projects and applications (empty or Compose).
   - **Icons** — `create_project`, `create_application`, `update_project` and `update_application` take a Lucide icon name (`icon`), a public HTTPS image Litepod downloads and keeps (`icon_url`, internal addresses refused), the image in the call (`icon_base64`), or a one-time `upload_url` (`icon_upload`). Square, 512x512 PNG, WebP or SVG recommended, up to 2 MiB. With none, a new project or application gets a random icon from the list.
   - **`deploy_static_site`** — one call for a whole static site: project (existing or new), application, upload, deploy and an optional HTTPS domain. The agent gets a one-time `upload_url` and sends the site (up to 10 MB) with `curl -T site.zip <upload_url>`.
@@ -68,7 +70,7 @@ Connect your own agent (Claude, Cursor, …) to `/api/v1/organizations/{organiza
 
   - **`deploy_compose`** — one call for a Compose application from a file the agent writes: project (existing or new), the compose file, an optional `.env`, and the deploy.
 
-  After starting a deploy, the agent calls `wait_deployment` until the deploy finishes and reports back.
+  After starting a deploy, the agent uses `get wait_deployment` to track its progress without polling logs.
 
 ## Screenshots
 

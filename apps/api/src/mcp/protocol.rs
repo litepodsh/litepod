@@ -51,6 +51,9 @@ pub const INSTRUCTIONS: &str = "Litepod deploys and runs applications for this o
     `get servers` they can publish to, with name, address and OS, and ask which one. \
     `get applications` shows where each application runs: one server or a server group. \
     Use `exec` to change something: every action happens immediately and returns its result. \
+    After starting a deploy use `get` with `resource: wait_deployment` and `application`. Omit `timeout_seconds` \
+    for an automatic wait based on deployment history. Repeat only if `finished` is false. Do not poll logs or status. \
+    For a fixed pause use `get` with `resource: wait` and `timeout_seconds` (1 to 60). \
     For `deploy_static_site`, send the site inline with `files` or `zip_base64` so it deploys in the same call.";
 
 #[derive(Debug, Deserialize)]

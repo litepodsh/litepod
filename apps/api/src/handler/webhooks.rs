@@ -816,7 +816,7 @@ pub async fn assistant_upload_handler(
         "action_id": applied.id,
         "title": applied.title,
         "status": applied.status,
-        "next": "Applied. For a deploy, read `get deployments` and `get applications` until its `status` is `running`.",
+        "next": "Applied. For a deploy, call `get wait_deployment` with the application until finished.",
     })))
 }
 

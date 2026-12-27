@@ -13,7 +13,7 @@
 //! `exec` writes nothing. It validates and stores an action for a person to
 //! confirm; see `actions`.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use serde::Serialize;
 use serde_json::json;
@@ -110,13 +110,19 @@ const RESOURCE_HELP: &[(&str, &str)] = &[
     ),
     (
         "deployments",
-        "`deployments` (the last runs, newest first; needs `application`)",
+        "`deployments` (the last 10 runs, newest first, with `duration_ms` and a `recommended_wait_seconds` \
+        based on successful runs; needs `application`)",
+    ),
+    (
+        "wait",
+        "`wait` (pause for a fixed `timeout_seconds`, e.g. 30 or 60, without fetching logs or status. \
+        For a deploy use `wait_deployment` so you can return early)",
     ),
     (
         "wait_deployment",
-        "`wait_deployment` (blocks up to `timeout_seconds`, 45 by default and 55 at most, until the application \
-        has no deploy queued or running; needs `application`. Use it after `redeploy`, `start`, `create_from_template`, \
-        `deploy_compose` or `deploy_static_site` instead of polling `applications`. It returns `finished`, the final \
+        "`wait_deployment` (after starting a deploy, wait until `application` has no deploy queued or running. \
+        Omit `timeout_seconds` to use recent successful deploy times automatically, or specify 1 to 60 seconds. \
+        Do not poll logs, applications or deployment history. It returns `finished`, the final \
         `status`, the `error` and the application's domains with their `route_health`. When `finished` is false the deploy \
         is still going: call it again. When `status` is `failed`, tell the user and point them to the deployment in the \
         Litepod portal; read `deployment_logs` with `level: error` only if they want the cause)",
@@ -366,8 +372,7 @@ const ACTION_HELP: &[(&str, &str)] = &[
         internal database like `postgres` or a catalog id from `get templates` - and `project`, an \
         existing one or a new one created with it; optionally `name`, `values` (the variables the \
         user wrote, as an object), and `host` and `https` for a catalog template's domain. Read \
-        `get template` first and ask the user for what it needs. Once confirmed it deploys; read \
-        `get applications` until its `status` is `running` and tell the user)",
+        `get template` first and ask the user for what it needs. After confirmation use `get wait_deployment`)",
     ),
     (
         "deploy_compose",
@@ -381,8 +386,8 @@ const ACTION_HELP: &[(&str, &str)] = &[
         top-level `volumes:` (host paths, binds and anonymous volumes are refused), and every setting as `${VAR}` in the compose with its \
         value in `env`. In `env`, `{{password_32}}`, `{{openssl_rand_32}}`, `{{base64_32}}` or `{{uuid_v4}}` \
         generate a secret on confirm, and `{{url}}` / `{{domain}}` become the app's public address on every deploy \
-        (`{{url:SERVICE:PORT}}` for another service). Once confirmed it deploys; read `get applications` until \
-        its `status` is `running`. Change it later with `set_compose_file` and `set_environment_variable`)",
+        (`{{url:SERVICE:PORT}}` for another service). After confirmation use `get wait_deployment`. \
+        Change it later with `set_compose_file` and `set_environment_variable`)",
     ),
     (
         "deploy_static_site",
@@ -393,8 +398,7 @@ const ACTION_HELP: &[(&str, &str)] = &[
         `upload_url`: send the site there with `curl -T site.zip <upload_url>` (a ZIP with \
         index.html at its root, or one HTML file, up to 10 MB); its reply says whether it is applied. When the \
         upload URL cannot be reached, send the site in the call instead: `files` (path to text content, \
-        with an `index.html`) or `zip_base64`. Once confirmed it deploys; read `get applications` until \
-        its `status` is `running` and tell the user)",
+        with an `index.html`) or `zip_base64`. After confirmation use `get wait_deployment`)",
     ),
     (
         "deploy_zip",
@@ -409,8 +413,7 @@ const ACTION_HELP: &[(&str, &str)] = &[
         reached, send it in the call instead: `files` (path to text content) or `zip_base64`. A `name` that \
         was never deployed, or is already built from a ZIP, gets this project; any other existing `name` is \
         refused. Optionally `build_server` (with `delivery` and `image_repository`, as in `set_build_server`) to build it on a \
-        build server. Once confirmed it builds and deploys; read `get deployments` and `get applications` until \
-        its `status` is `running` and tell the user)",
+        build server. After confirmation use `get wait_deployment`)",
     ),
     (
         "deploy_repository",
@@ -425,8 +428,7 @@ const ACTION_HELP: &[(&str, &str)] = &[
         events it redeploys on every push to the branch: tell the user, and send `auto_deploy: false` when they do \
         not want it, or `watch_paths` to do it only when the push touches those folders. Optionally `build_server` (with `delivery` and \
         `image_repository`, as in `set_build_server`) to build it on a build server instead of where it runs. \
-        Once confirmed it clones, builds and deploys; read `get deployments` and `get applications` until its \
-        `status` is `running` and tell the user)",
+        After confirmation use `get wait_deployment`)",
     ),
 ];
 
@@ -517,7 +519,7 @@ pub fn definitions_for(direct: &[&str], web_search: bool) -> Vec<ToolDefinition>
                         "category": { "type": "string", "description": "Category filter for `templates`, e.g. `monitoring`. One of the categories `get templates` lists." },
                         "scope": { "type": "string", "enum": ["runtime", "build"] },
                         "sort": { "type": "string", "enum": ["memory", "cpu"], "description": "`usage` only: what to rank by, biggest first. `memory` when omitted." },
-                        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 55, "description": "How long `wait_deployment` may block before it answers `finished: false`." }
+                        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 60, "description": "Required pause for `wait`. Optional maximum for `wait_deployment` (defaults to the recommended wait)." }
                     },
                     "required": ["resource"],
                     "additionalProperties": false
@@ -1272,12 +1274,26 @@ async fn get(
             }
         }
 
-        "wait_deployment" => {
+        "wait" | "wait_deployment" => {
+            let timeout = if resource == "wait" || arguments.get("timeout_seconds").is_some() {
+                let Some(seconds @ 1..=60) = arguments["timeout_seconds"].as_u64() else {
+                    return ToolOutcome::failure(
+                        "`timeout_seconds` must be an integer from 1 to 60",
+                    );
+                };
+                if resource == "wait" {
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    return ToolOutcome::data(json!({ "waited_seconds": seconds }));
+                }
+                Some(seconds)
+            } else {
+                None
+            };
             let resolved = match resolve(state, organization_id, arguments).await {
                 Ok(resolved) => resolved,
                 Err(outcome) => return *outcome,
             };
-            wait_deployment(state, &resolved, arguments).await
+            wait_deployment(state, &resolved, timeout).await
         }
 
         "deployments" => {
@@ -1290,6 +1306,7 @@ async fn get(
                 Ok(runs) => ToolOutcome::data(json!({
                     "application": resolved.target.application_name,
                     "origin": resolved.origin,
+                    "recommended_wait_seconds": recommended_wait_seconds(&runs),
                     "runs": runs
                         .into_iter()
                         .map(|run| json!({
@@ -1577,7 +1594,7 @@ async fn get(
         }
 
         other => ToolOutcome::failure(format!(
-            "`{other}` is not a resource. Use organizations, projects, applications, environment, deployments, deployment_logs, containers, container_logs, source, domains, servers, usage, git_providers, compose, templates, template or instance_update."
+            "`{other}` is not a resource. Use organizations, projects, applications, environment, deployments, wait, wait_deployment, deployment_logs, containers, container_logs, source, domains, servers, usage, git_providers, compose, templates, template or instance_update."
         )),
     }
 }
@@ -3232,21 +3249,44 @@ async fn applications_in(
     }
 }
 
-/// Blocks until the application has no deploy queued, building or deploying, or
-/// until the timeout, so an agent does not have to poll `applications`. The
-/// timeout stays under common MCP client limits; `finished: false` means ask again.
+fn recommended_wait_seconds(runs: &[crate::dtos::deployment::DeploymentRunDto]) -> u64 {
+    let mut durations: Vec<_> = runs
+        .iter()
+        .filter(|run| run.status == "succeeded")
+        .filter(|run| {
+            !matches!(
+                run.triggered_by.as_deref(),
+                Some("manual_stop" | "manual_remove")
+            )
+        })
+        .filter_map(|run| run.duration_ms)
+        .filter(|ms| *ms > 0)
+        .collect();
+    if durations.is_empty() {
+        return 45;
+    }
+    durations.sort_unstable();
+    let n = durations.len();
+    let middle_sum_ms = durations[(n - 1) / 2] as u64 + durations[n / 2] as u64;
+    // Short deploys return early. Leave headroom for clients with a 60s deadline.
+    middle_sum_ms.div_ceil(2_000).clamp(30, 55)
+}
+
+/// Blocks until the application has no deploy queued, building or deploying, or the timeout expires.
 async fn wait_deployment(
     state: &SharedState,
     resolved: &Resolved,
-    arguments: &serde_json::Value,
+    timeout: Option<u64>,
 ) -> ToolOutcome {
-    let seconds = arguments
-        .get("timeout_seconds")
-        .and_then(|value| value.as_u64())
-        .unwrap_or(45)
-        .clamp(1, 55);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     let application_id = &resolved.target.application_id;
+    let seconds = match timeout {
+        Some(seconds) => seconds,
+        None => match deployment::history::list(state, application_id).await {
+            Ok(runs) => recommended_wait_seconds(&runs),
+            Err(error) => return ToolOutcome::failure(error.to_string()),
+        },
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
     let conn = crate::git::repositories::db::get_conn(state).await;
     let finished = loop {
         let active: i64 = match sqlx::query_scalar(
@@ -3262,10 +3302,11 @@ async fn wait_deployment(
         if active == 0 {
             break true;
         }
-        if std::time::Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
             break false;
         }
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        tokio::time::sleep(remaining.min(Duration::from_secs(2))).await;
     };
 
     let row: Option<(String, Option<String>)> = match sqlx::query_as(
@@ -3292,7 +3333,7 @@ async fn wait_deployment(
         })
         .collect();
     let next = if !finished {
-        "Still deploying: call `wait_deployment` again."
+        "Still deploying. Call `get wait_deployment` again without polling logs."
     } else if status == "failed" {
         "The deploy failed. Tell the user to open the deployment in the Litepod portal."
     } else {
@@ -3300,6 +3341,7 @@ async fn wait_deployment(
     };
     ToolOutcome::data(json!({
         "application": resolved.target.application_name,
+        "timeout_seconds": seconds,
         "finished": finished,
         "status": status,
         "error": error,
