@@ -13,6 +13,17 @@ shell = "Allow a shell in containers where you have execution permission. This c
 title = "Connect Litepod CLI"
 warning = "Only use a code you just requested in your own terminal. If someone sent you the code, deny the request."
 
+[disabled]
+contact_administrator = "Contact your administrator to have it enabled again."
+description = "An administrator disabled this account, so you can't sign in."
+message = "Message for the administrator (optional)"
+message_placeholder = "Tell us why the account should be enabled again."
+request = "Request reactivation"
+request_failed = "Could not send the request. Try again."
+requested = "Your reactivation request was sent. You can sign in again once an administrator approves it."
+sending = "Sending…"
+title = "Your account is disabled"
+
 [forgot_password]
 back_to_sign_in = "Back to sign in"
 check_email = "Check your email"
@@ -107,6 +118,7 @@ create_administrator = "Create administrator"
 create_first_administrator = "Create the first administrator"
 create_your_account_organization = "Create your account and organization"
 email = "Email"
+email_not_allowed = "This email provider is not allowed. Use a different address."
 go_to_login = "Go to login"
 hide_confirmation = "Hide password confirmation"
 invalid_email = "Invalid email address"

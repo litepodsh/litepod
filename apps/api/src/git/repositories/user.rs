@@ -121,6 +121,13 @@ pub fn is_active(row: &UserRow) -> bool {
     row.status_id == ACTIVE_STATUS_ID
 }
 
+const DISABLED_STATUS_ID: i64 = 4;
+
+/// Locked out by a SysAdmin, as opposed to pending or self-deactivated.
+pub fn is_disabled(row: &UserRow) -> bool {
+    row.status_id == DISABLED_STATUS_ID
+}
+
 pub async fn get_user_by_email(state: &SharedState, email: &str) -> Option<UserRow> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query(
@@ -327,15 +334,22 @@ pub async fn set_disabled(
 ) -> Result<bool, String> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let mut tx = conn.begin().await.map_err(|e| e.to_string())?;
-    let (from, to) = if disabled { (1, 4) } else { (4, 1) };
-    let changed = sqlx::query("UPDATE users SET status_id = ?1 WHERE id = ?2 AND status_id = ?3")
-        .bind(to)
-        .bind(user_id)
-        .bind(from)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?
-        .rows_affected()
+    let (from, to) = if disabled {
+        (ACTIVE_STATUS_ID, DISABLED_STATUS_ID)
+    } else {
+        (DISABLED_STATUS_ID, ACTIVE_STATUS_ID)
+    };
+    let changed = sqlx::query(
+        "UPDATE users SET status_id = ?1, reactivation_requested_at = NULL, reactivation_message = NULL
+          WHERE id = ?2 AND status_id = ?3",
+    )
+    .bind(to)
+    .bind(user_id)
+    .bind(from)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?
+    .rows_affected()
         > 0;
     if changed && disabled {
         sqlx::query("DELETE FROM sessions WHERE user_id = ?1")
@@ -346,6 +360,57 @@ pub async fn set_disabled(
     }
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(changed)
+}
+
+/// Stores a disabled user's request to be re-enabled. `false` when the account
+/// is not disabled or already asked during this lockout.
+pub async fn request_reactivation(
+    state: &SharedState,
+    user_id: &str,
+    message: Option<&str>,
+) -> Result<bool, String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let updated = sqlx::query(
+        "UPDATE users SET reactivation_requested_at = datetime('now'), reactivation_message = ?1
+          WHERE id = ?2 AND status_id = ?3 AND reactivation_requested_at IS NULL",
+    )
+    .bind(message)
+    .bind(user_id)
+    .bind(DISABLED_STATUS_ID)
+    .execute(&conn)
+    .await
+    .map_err(|e| e.to_string())?
+    .rows_affected();
+    Ok(updated > 0)
+}
+
+pub async fn reactivation_requested(state: &SharedState, user_id: &str) -> Result<bool, String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = ?1 AND reactivation_requested_at IS NOT NULL)",
+    )
+    .bind(user_id)
+    .fetch_one(&conn)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Open reactivation requests by user id: when it was sent and its message.
+pub async fn list_reactivation_requests(
+    state: &SharedState,
+) -> Result<std::collections::HashMap<String, (String, Option<String>)>, String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, reactivation_requested_at, reactivation_message FROM users
+          WHERE reactivation_requested_at IS NOT NULL",
+    )
+    .fetch_all(&conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, at, message)| (id, (at, message)))
+        .collect())
 }
 
 /// Grants the SysAdmin role only while the instance has none.
@@ -366,6 +431,22 @@ pub async fn make_sysadmin(state: &SharedState, user_id: &str) -> Result<bool, S
     .map_err(|e| e.to_string())?
     .rows_affected();
     Ok(inserted > 0)
+}
+
+/// Where to write to the instance's SysAdmin.
+pub async fn sysadmin_email(state: &SharedState) -> Result<Option<String>, String> {
+    let conn = crate::git::repositories::db::get_conn(state).await;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT u.id, u.email FROM users u
+           JOIN user_global_roles g ON g.user_id = u.id AND g.role_id = 0",
+    )
+    .fetch_all(&conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .find(|(id, _)| sysadmin_with_role(state, id, true))
+        .map(|(_, email)| email))
 }
 
 pub async fn count_sysadmins(state: &SharedState) -> Result<i64, String> {

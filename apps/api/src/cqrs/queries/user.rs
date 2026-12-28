@@ -30,6 +30,7 @@ pub async fn list_users(state: &SharedState) -> Result<Vec<UserWithOrgsDto>, App
     let mut usage = user::list_usage(state).await?;
     let mut running = user::list_running_work(state).await?;
     let mut open_connections = oauth::count_open_sessions(state).await?;
+    let mut reactivation_requests = user::list_reactivation_requests(state).await?;
 
     let mut users = Vec::new();
     for row in rows {
@@ -60,7 +61,9 @@ pub async fn list_users(state: &SharedState) -> Result<Vec<UserWithOrgsDto>, App
             })
             .collect();
         let is_sysadmin = user::is_sysadmin(state, &row.id).await;
-        let disabled = row.status_id == 4;
+        let disabled = user::is_disabled(&row);
+        let (reactivation_requested_at, reactivation_message) =
+            reactivation_requests.remove(&row.id).unzip();
         let activity = running
             .remove(&row.id)
             .map(|(action, target)| (action, Some(target)))
@@ -79,6 +82,8 @@ pub async fn list_users(state: &SharedState) -> Result<Vec<UserWithOrgsDto>, App
             name: row.name,
             created_at: row.created_at,
             disabled,
+            reactivation_requested_at,
+            reactivation_message: reactivation_message.flatten(),
             is_sysadmin,
             online,
             recent_action,

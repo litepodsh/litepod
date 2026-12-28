@@ -23,7 +23,7 @@
 		type RegistrationStatusResponse,
 	} from '#lib/clients/auth-client.js';
 	import { acceptInvitation, inspectInvitation } from '#lib/clients/invitation-client.js';
-	import { TURNSTILE_SITE_KEY } from '#lib/clients/base-client.js';
+	import { ApiError, TURNSTILE_SITE_KEY } from '#lib/clients/base-client.js';
 	import { registrationSubmitMode } from '#lib/utils/cloud-registration.js';
 	import { loadTurnstileScript, readTurnstileToken, resetTurnstile } from '#lib/utils/turnstile.js';
 	import { toast } from '#lib/utils/toast.js';
@@ -149,7 +149,10 @@
 				goto('/home');
 			}
 		} catch (err) {
-			error = getErrorMessage(err, t('auth.register.something_went_wrong'));
+			error =
+				err instanceof ApiError && err.code === 'email_not_allowed'
+					? t('auth.register.email_not_allowed')
+					: getErrorMessage(err, t('auth.register.something_went_wrong'));
 			if (
 				/invitation (has been revoked|has expired|has already been accepted|not found)/i.test(error)
 			) {

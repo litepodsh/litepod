@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount, tick, untrack } from 'svelte';
 	import AuthPanel from '#lib/components/auth/auth-panel.svelte';
+	import AccountDisabled from '#lib/components/auth/account-disabled.svelte';
 	import AuthFooter from '#lib/components/auth/auth-footer.svelte';
 	import PasswordInput from '#lib/components/auth/password-input.svelte';
 	import TotpInput from '#lib/components/custom/totp-input.svelte';
@@ -25,6 +26,8 @@
 		completePasskeyLogin,
 		signInWithPasskey,
 		isTotpChallenge,
+		disabledAccount,
+		type DisabledAccount,
 		checkSetup,
 		getRegistrationStatus,
 	} from '#lib/clients/auth-client.js';
@@ -68,6 +71,8 @@
 	let totpCode = $state('');
 	let totpInput = $state<HTMLInputElement | null>(null);
 	let recoveryMode = $state(false);
+	// Set when the sign-in was correct but the account is disabled; replaces the form.
+	let disabled = $state<DisabledAccount | null>(null);
 	// Plain (non-reactive): a complete code auto-submits only once per challenge; retries go through the button.
 	let totpAutoSubmitted = false;
 	// The account has a passkey and this browser can use one: offer it beside the code.
@@ -122,6 +127,16 @@
 		}
 	}
 
+	/** Swaps the form for the disabled-account screen when that is why sign-in failed. */
+	function showDisabled(err: unknown): boolean {
+		disabled = disabledAccount(err);
+		if (!disabled) return false;
+		totpChallenge = null;
+		totpCode = '';
+		password = '';
+		return true;
+	}
+
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		if (loading) return;
@@ -164,7 +179,11 @@
 			}
 			afterLogin();
 		} catch (err) {
-			error = getErrorMessage(err, t('auth.login.invalid_credentials'));
+			if (showDisabled(err)) return;
+			error =
+				err instanceof ApiError && err.status === 401
+					? t('auth.login.invalid_credentials')
+					: getErrorMessage(err, t('auth.login.invalid_credentials'));
 			if (err instanceof ApiError && err.captchaRequired) {
 				if (!captchaRequired) loadTurnstileScript();
 				captchaRequired = true;
@@ -188,6 +207,7 @@
 			await completeTotpLogin(totpChallenge, totpCode.toUpperCase());
 			afterLogin();
 		} catch (err) {
+			if (showDisabled(err)) return;
 			// Keep the code in the field so the user can fix it and press submit.
 			error = getErrorMessage(err, t('auth.login.invalid_code'));
 			// A spent or expired challenge cannot be retried — send the user back
@@ -215,6 +235,7 @@
 			await completePasskeyLogin(totpChallenge);
 			afterLogin();
 		} catch (err) {
+			if (showDisabled(err)) return;
 			// The challenge is still good for a code unless it expired (401).
 			if (err instanceof ApiError && err.status === 401) {
 				totpChallenge = null;
@@ -239,6 +260,7 @@
 			await signInWithPasskey();
 			afterLogin();
 		} catch (err) {
+			if (showDisabled(err)) return;
 			// Closing the browser's prompt is a choice, not an error.
 			if (!(err instanceof DOMException && err.name === 'NotAllowedError')) {
 				error = err instanceof ApiError ? err.message : t('auth.login.passkey_signin_failed');
@@ -345,10 +367,19 @@
 <AuthPanel
 	{...restProps}
 	class={className}
-	heading={totpChallenge
-		? t('auth.login.two_factor_authentication')
-		: t('auth.login.log_in_to', { name: branding.name ?? 'Litepod' })}>
-	{#if totpChallenge}
+	heading={disabled
+		? t('auth.disabled.title')
+		: totpChallenge
+			? t('auth.login.two_factor_authentication')
+			: t('auth.login.log_in_to', { name: branding.name ?? 'Litepod' })}>
+	{#if disabled}
+		<AccountDisabled
+			account={disabled}
+			onBack={(reason = '') => {
+				disabled = null;
+				error = reason;
+			}} />
+	{:else if totpChallenge}
 		<p
 			id="totp-description"
 			class="mt-3 max-w-sm text-base leading-relaxed text-balance text-muted-foreground">

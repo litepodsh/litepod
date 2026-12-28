@@ -61,6 +61,7 @@ const METRICS_ALLOWED_PATHS: &[&str] = &["/api/v1/{*path}", "/deploy/{*path}", "
     auth::login_passkey_handler,
     auth::passkey_signin_options_handler,
     auth::passkey_signin_handler,
+    auth::reactivation_request_handler,
     auth::password_reset_request_handler,
     auth::password_reset_confirm_handler,
     auth::logout_handler,
@@ -319,6 +320,11 @@ pub fn create_router(state: SharedState) -> Router {
             post(auth::passkey_signin_options_handler),
         )
         .route("/api/v1/auth/passkey", post(auth::passkey_signin_handler))
+        // A disabled account has no session; its refused sign-in issues the token.
+        .route(
+            "/api/v1/auth/reactivation-request",
+            post(auth::reactivation_request_handler),
+        )
         .route(
             "/api/v1/auth/password-reset/request",
             post(auth::password_reset_request_handler),

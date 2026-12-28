@@ -29,6 +29,9 @@ pub struct UserWithOrgsDto {
     pub created_at: String,
     /// Locked out by a SysAdmin; only a SysAdmin lifts it.
     pub disabled: bool,
+    /// When a disabled user asked to be re-enabled, and what they wrote.
+    pub reactivation_requested_at: Option<String>,
+    pub reactivation_message: Option<String>,
     pub is_sysadmin: bool,
     /// Did something in Litepod within the last few minutes, or has a deployment or scheduled
     /// task running.

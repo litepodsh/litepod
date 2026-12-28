@@ -15,8 +15,9 @@ use crate::dtos::auth::{
     CompletePasskeyLoginRequest, CompleteTotpLoginRequest, ConfirmEmailVerificationRequest,
     ConfirmEmailVerificationResponse, EmailVerificationPendingResponse, LoginErrorResponse,
     LoginRequest, PasskeyLoginOptionsRequest, PasskeySigninOptionsResponse,
-    PasswordResetConfirmRequest, PasswordResetRequest, RegisterRequest, RegistrationStatusResponse,
-    ResendEmailVerificationRequest, SetupCheckResponse, SetupRequest, TotpChallengeResponse,
+    PasswordResetConfirmRequest, PasswordResetRequest, ReactivationRequest, RegisterRequest,
+    RegistrationStatusResponse, ResendEmailVerificationRequest, SetupCheckResponse, SetupRequest,
+    TotpChallengeResponse,
 };
 use crate::dtos::invitation::AcceptInvitationRequest;
 use crate::dtos::response::{AppError, accepted, created, ok};
@@ -259,6 +260,7 @@ pub async fn register_handler(
     }
     if state.is_cloud {
         crate::users::legal::require_accepted(true, req.accept_terms)?;
+        crate::users::blocked_email::refuse_blocked(true, &req.email)?;
         let remote_ip = crate::security::middleware::rate_limit::client_ip_from_parts(
             &headers,
             Some(connect_info),
@@ -377,6 +379,7 @@ pub async fn invited_register_handler(
     responses(
         (status = 200, description = "Login successful"),
         (status = 401, description = "Invalid credentials"),
+        (status = 403, description = "Captcha needed, SSO required, or the account is disabled"),
     ),
     tag = "auth"
 )]
@@ -704,6 +707,24 @@ async fn second_factor_login(
         add_session_cookie(state, jar, token).await,
         ok(resp).into_response(),
     )
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/reactivation-request",
+    request_body = ReactivationRequest,
+    responses(
+        (status = 202, description = "Request sent to the instance administrator"),
+        (status = 422, description = "Token expired or already used, or the message is too long"),
+    ),
+    tag = "auth"
+)]
+pub async fn reactivation_request_handler(
+    State(state): State<SharedState>,
+    Json(req): Json<ReactivationRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    crate::users::reactivation::request(&state, &req.request_token, req.message.as_deref()).await?;
+    Ok(accepted(serde_json::json!({})))
 }
 
 #[utoipa::path(

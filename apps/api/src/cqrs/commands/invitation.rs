@@ -116,6 +116,7 @@ pub async fn create_invitation(
 ) -> Result<CreatedInvitationDto, AppError> {
     validate_create(req)?;
     let email = req.email.trim().to_ascii_lowercase();
+    crate::users::blocked_email::refuse_blocked(state.is_cloud, &email)?;
     let username = req.username.trim();
     if user::get_user_by_email(state, &email).await.is_some() {
         return Err(AppError::ValidationError("Email is already in use".into()));

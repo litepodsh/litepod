@@ -33,7 +33,7 @@
 		activity: (user) => Number(user.online),
 		last_login: (user) => parseTimestamp(user.last_login_at),
 		usage: (user) => user.remote_servers + user.applications,
-		status: (user) => Number(user.disabled),
+		status: (user) => Number(user.disabled) + Number(Boolean(user.reactivation_requested_at)),
 	} satisfies Record<string, (user: UserWithOrgs) => string | number | null>;
 
 	const sort = createAdminTableSort(sortValues, 'joined');
@@ -103,7 +103,15 @@
 		}),
 	);
 
-	const filtered = $derived(query.trim() ? fuse.search(query).map((r) => r.item) : users);
+	const requestCount = $derived(users.filter((user) => user.reactivation_requested_at).length);
+	let onlyRequests = $state(false);
+	const matches = $derived(query.trim() ? fuse.search(query).map((r) => r.item) : users);
+	// Falls back to everyone once the last request is resolved.
+	const filtered = $derived(
+		onlyRequests && requestCount > 0
+			? matches.filter((user) => user.reactivation_requested_at)
+			: matches,
+	);
 	const sorted = $derived(sort.rows(filtered));
 
 	function roleVariant(roleId: number) {
@@ -113,7 +121,11 @@
 	}
 
 	function applyDisabled(userId: string, disabled: boolean) {
-		users = users.map((user) => (user.id === userId ? { ...user, disabled } : user));
+		users = users.map((user) =>
+			user.id === userId
+				? { ...user, disabled, reactivation_requested_at: null, reactivation_message: null }
+				: user,
+		);
 	}
 </script>
 
@@ -150,6 +162,25 @@
 			placeholder={t('operations.users.search')}
 			class="pl-9" />
 	</div>
+
+	{#if requestCount > 0}
+		<div
+			class="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm"
+			role="status">
+			<p class="font-medium">
+				{t('operations.users.reactivation_count', { count: requestCount })}
+			</p>
+			<Button
+				size="sm"
+				variant="outline"
+				aria-pressed={onlyRequests}
+				onclick={() => (onlyRequests = !onlyRequests)}>
+				{onlyRequests
+					? t('operations.users.reactivation_show_all')
+					: t('operations.users.reactivation_show')}
+			</Button>
+		</div>
+	{/if}
 
 	{#if loading}
 		<div class="space-y-2">
@@ -284,6 +315,11 @@
 										? t('operations.users.status_disabled')
 										: t('operations.users.status_active')}
 								</Badge>
+								{#if user.reactivation_requested_at}
+									<p class="mt-1 text-xs font-medium whitespace-nowrap">
+										{t('operations.users.reactivation_requested')}
+									</p>
+								{/if}
 							</td>
 							<td class="p-3 text-right">
 								{#if !user.is_sysadmin}

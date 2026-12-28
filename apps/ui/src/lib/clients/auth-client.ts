@@ -1,4 +1,4 @@
-import { api } from './base-client';
+import { ApiError, api } from './base-client';
 import { invalidateOrganizationsCache } from './organization-client';
 import { getPasskey } from '../utils/passkey';
 
@@ -139,6 +139,27 @@ export async function login(
 	return resp.data!;
 }
 
+/** Why a correct sign-in was refused: a SysAdmin disabled the account. */
+export type DisabledAccount = {
+	/** Good for one reactivation request. Null when this instance takes none, or one is open. */
+	request_token: string | null;
+	/** The user already asked to be let back in. */
+	requested: boolean;
+};
+
+export function disabledAccount(error: unknown): DisabledAccount | null {
+	return error instanceof ApiError && error.code === 'account_disabled'
+		? (error.data as DisabledAccount)
+		: null;
+}
+
+export async function requestReactivation(requestToken: string, message: string): Promise<void> {
+	await api<void>('/api/v1/auth/reactivation-request', {
+		method: 'POST',
+		body: JSON.stringify({ request_token: requestToken, message }),
+	});
+}
+
 /** Second half of a 2FA login. `code` is an authenticator code or a recovery code. */
 export async function completeTotpLogin(
 	challengeToken: string,
@@ -222,6 +243,9 @@ export type UserWithOrgs = {
 	created_at: string;
 	/** Locked out by a SysAdmin. */
 	disabled: boolean;
+	/** When a disabled user asked to be re-enabled (UTC), and what they wrote. */
+	reactivation_requested_at: string | null;
+	reactivation_message: string | null;
 	is_sysadmin: boolean;
 	/** Did something in Litepod within the last few minutes, or has a deployment or scheduled task running. */
 	online: boolean;

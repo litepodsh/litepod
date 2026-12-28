@@ -1,6 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import { listAdminUsers, type UserWithOrgs } from '#lib/clients/admin-users-client.js';
+import {
+	listAdminUsers,
+	setAdminUserDisabled,
+	type UserWithOrgs,
+} from '#lib/clients/admin-users-client.js';
 import UsersPage from './+page.svelte';
 
 vi.mock('#lib/clients/admin-users-client.js', () => ({
@@ -15,6 +19,8 @@ function user(name: string, overrides: Partial<UserWithOrgs> = {}): UserWithOrgs
 		email: `${name.toLowerCase()}@example.com`,
 		created_at: '2026-11-01 09:00:00',
 		disabled: false,
+		reactivation_requested_at: null,
+		reactivation_message: null,
 		is_sysadmin: false,
 		online: false,
 		recent_action: null,
@@ -124,4 +130,29 @@ it('copies each field separately and keeps the name linked to its profile', asyn
 	await fireEvent.click(screen.getByRole('button', { name: 'Copy Alma' }));
 	await fireEvent.click(screen.getByRole('button', { name: 'Copy alma@example.com' }));
 	expect(writeText.mock.calls).toEqual([['Alma'], ['alma@example.com']]);
+});
+
+it('points out who asked to be reactivated and shows their message before enabling', async () => {
+	vi.mocked(listAdminUsers).mockResolvedValue([
+		user('Alma'),
+		user('Bruno', {
+			disabled: true,
+			reactivation_requested_at: '2026-12-26 10:00:00',
+			reactivation_message: 'It was a mistake',
+		}),
+	]);
+	render(UsersPage);
+	await screen.findByText('Reactivation requests: 1');
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Show requests' }));
+	expect(visibleNames()).toEqual(['Bruno']);
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Enable user' }));
+	const dialog = await screen.findByRole('alertdialog');
+	expect(within(dialog).getByText('It was a mistake')).toBeTruthy();
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Enable user' }));
+
+	await waitFor(() => expect(visibleNames()).toEqual(['Alma', 'Bruno']));
+	expect(setAdminUserDisabled).toHaveBeenCalledExactlyOnceWith('bruno', false);
+	expect(screen.queryByText('Reactivation requests: 1')).toBeNull();
 });

@@ -64,6 +64,14 @@ pub struct LoginErrorResponse {
     pub captcha_required: bool,
 }
 
+/// A disabled user asking to be re-enabled, with the token their refused sign-in
+/// returned.
+#[derive(Deserialize, ToSchema)]
+pub struct ReactivationRequest {
+    pub request_token: String,
+    pub message: Option<String>,
+}
+
 /// Returned by `login_handler` when the password was right but the account has
 /// TOTP enabled. Carries no session cookie: the caller must present a code to
 /// `POST /api/v1/auth/login/totp` before anything is issued.
