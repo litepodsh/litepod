@@ -79,6 +79,39 @@ pub(crate) async fn catalog(
     Ok(Some(ComposeCatalog { services }))
 }
 
+/// The service a domain on `port` belongs to when nobody named one, as over MCP:
+/// the one exposing the port, then the one it already routes to, then the public
+/// one. `None` when the application or the host takes no service.
+pub(crate) async fn service_for_domain(
+    state: &SharedState,
+    app: &str,
+    domain_id: Option<&str>,
+    host: &str,
+    port: i64,
+) -> Result<Option<String>, AppError> {
+    let source = super::super::source::get(state, app).await?;
+    if !source.is_git_compose() || domains::is_local(host) {
+        return Ok(None);
+    }
+    let exposing = catalog(state, app, &source).await?.and_then(|catalog| {
+        let port = u16::try_from(port).ok()?;
+        catalog
+            .services
+            .into_iter()
+            .find(|service| service.suggested_internal_ports.contains(&port))
+    });
+    if let Some(service) = exposing {
+        return Ok(Some(service.name));
+    }
+    let current = match domain_id {
+        Some(id) => proxy_routes::get(state, app, id).await?,
+        None => None,
+    };
+    Ok(current
+        .map(|route| route.service)
+        .or(source.compose_public_service))
+}
+
 fn service_map(content: &str) -> Result<serde_yaml::Mapping, String> {
     let mut document: serde_yaml::Value =
         serde_yaml::from_str(content).map_err(|e| format!("Invalid Compose file: {e}"))?;
@@ -88,6 +121,17 @@ fn service_map(content: &str) -> Result<serde_yaml::Mapping, String> {
         .and_then(serde_yaml::Value::as_mapping_mut)
         .map(std::mem::take)
         .ok_or_else(|| "Invalid Compose file: expected a services mapping".into())
+}
+
+/// Redeclaring a `default` network the file already has would fail the merge
+/// when its value is null, and is not needed.
+fn declares_default_network(content: &str) -> bool {
+    serde_yaml::from_str::<serde_yaml::Value>(content).is_ok_and(|document| {
+        document
+            .get("networks")
+            .and_then(serde_yaml::Value::as_mapping)
+            .is_some_and(|networks| networks.contains_key("default"))
+    })
 }
 
 pub(crate) fn container_for_service(
@@ -117,12 +161,16 @@ impl GitRoutes {
         public: &RouteTarget,
         domains: impl IntoIterator<Item = &'a str>,
         routes: &[ComposeProxyRouteDto],
-        services: &serde_yaml::Mapping,
+        content: &str,
         network: Option<&str>,
         publish: bool,
     ) -> Result<Self, String> {
+        let services = &service_map(content)?;
         let public_container = format!("{runtime}-public");
         let mut ingress = IngressOverride::new(network);
+        if !declares_default_network(content) {
+            ingress.declare_default_network();
+        }
         let mut targets = Vec::new();
         let mut remote_ports = std::collections::HashMap::new();
         let mut attach = |service: &str, port: u16| -> Result<String, String> {
@@ -619,7 +667,7 @@ pub async fn run(
             .filter(|domain| !domain.is_local)
             .map(|domain| domain.id.as_str()),
         &saved,
-        &services,
+        &content,
         (!runtime.is_remote()).then_some(&state.podman_network),
         runtime.is_remote() || state.dev_mode,
     )?;
@@ -840,7 +888,7 @@ mod tests {
                 &public,
                 ["web-1", "api-1", "api-2"],
                 &routes,
-                &service_map(content)?,
+                content,
                 network,
                 true,
             )
@@ -871,6 +919,11 @@ mod tests {
         );
         let yaml: serde_yaml::Value = serde_yaml::from_str(&local.yaml).unwrap();
         assert_eq!(yaml["networks"]["litepod_proxy"]["name"], "proxy");
+        // podman-compose 1.3 rejects a service network missing at the top level.
+        assert!(yaml["networks"]["default"].is_mapping());
+        let declared = build(&format!("{content}networks:\n  default:\n"), Some("proxy")).unwrap();
+        let yaml_declared: serde_yaml::Value = serde_yaml::from_str(&declared.yaml).unwrap();
+        assert!(yaml_declared["networks"].get("default").is_none());
         assert!(yaml["services"].get("db").is_none());
         assert!(yaml["services"]["backend"]["networks"]["default"].is_mapping());
         assert!(yaml["services"]["backend"]["ports"].is_sequence());
@@ -894,14 +947,13 @@ mod tests {
             service: "web".into(),
             port: 8080,
         };
-        let services = service_map(content).unwrap();
         assert!(
             GitRoutes::build(
                 "candidate",
                 &same_port,
                 ["api-1"],
                 &routes,
-                &services,
+                content,
                 None,
                 true
             )
@@ -913,7 +965,7 @@ mod tests {
                 &same_port,
                 ["api-1"],
                 &routes,
-                &services,
+                content,
                 Some("proxy"),
                 false
             )

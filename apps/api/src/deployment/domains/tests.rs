@@ -2663,9 +2663,30 @@ async fn git_compose_domain_routes_follow_the_active_release() {
             .await
             .is_err()
     );
+    // Over MCP nobody names the service: the port picks it, not the public one.
+    let service = async |domain_id, host, port| {
+        crate::deployment::git::compose::service_for_domain(&state, app, domain_id, host, port)
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        service(None, "api.example.com", 8080).await.as_deref(),
+        Some("backend")
+    );
+    assert_eq!(
+        service(None, "api.example.com", 9999).await.as_deref(),
+        Some("web")
+    );
+    assert_eq!(service(None, "localhost", 8080).await, None);
     let api = create_routed(&state, app, request(), Some("backend"))
         .await
         .unwrap();
+    assert_eq!(
+        service(Some(&api.id), "api.example.com", 9999)
+            .await
+            .as_deref(),
+        Some("backend")
+    );
     assert_eq!(list(&state, app).await.unwrap().len(), 2);
     assert_eq!(read_stale(&state).await, 1);
     mark_running(&state, "app-release-abc-public").await;

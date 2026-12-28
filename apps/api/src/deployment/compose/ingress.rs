@@ -30,6 +30,14 @@ impl IngressOverride {
         }
     }
 
+    /// A service that names `default` needs it declared at the top level too:
+    /// podman-compose 1.3 only creates it by itself when no other network is.
+    pub fn declare_default_network(&mut self) {
+        if let Some(networks) = &mut self.networks {
+            networks["default"] = json!({});
+        }
+    }
+
     pub fn service(
         &mut self,
         name: &str,
