@@ -615,3 +615,38 @@ fn first_service_name_returns_none_for_an_empty_compose() {
     assert_eq!(first_service_name("services: {}\n"), None);
     assert_eq!(first_service_name(""), None);
 }
+
+/// Apps the assistant or MCP creates store only `catalog_ports`. Without a route
+/// their default domain falls through to the panel.
+#[tokio::test]
+async fn default_domain_is_routed_when_only_catalog_ports_are_stored() {
+    let (state, path) = crate::testing::test_state().await;
+    let (_, _, app) = crate::testing::seed_application(&state, "organization-a").await;
+    sqlx::query("INSERT INTO application_domains (id, application_id, host, port, is_primary, created_at, updated_at) VALUES ('d1', ?1, 'demo.example.com', 80, 1, 0, 0)")
+        .bind(&app)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let ports = [crate::deployment::compose::domain_markers::CatalogPort {
+        container: 3000,
+        service: Some("ui".into()),
+        primary: true,
+    }];
+    crate::git::repositories::project::set_catalog_ports(&state.db, &app, &ports, false, false)
+        .await
+        .unwrap();
+
+    super::pipeline::wire_catalog_route(&state, &app, "run", RUSTRAK_COMPOSE)
+        .await
+        .unwrap();
+
+    let routes = crate::deployment::compose::proxy_routes::list(&state, &app)
+        .await
+        .unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(
+        (routes[0].service.as_str(), routes[0].container_port),
+        ("ui", 3000)
+    );
+    let _ = std::fs::remove_file(path);
+}
