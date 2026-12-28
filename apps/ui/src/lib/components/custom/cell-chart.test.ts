@@ -4,7 +4,7 @@ import CellChart from './cell-chart.svelte';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('keeps the dots one pixel wide and the top cell solid on resize', () => {
+it('keeps the dither pixels one CSS pixel wide and the top cell solid on resize', () => {
 	let resize: () => void;
 	vi.stubGlobal(
 		'ResizeObserver',
@@ -24,13 +24,38 @@ it('keeps the dots one pixel wide and the top cell solid on resize', () => {
 		ariaLabel: 'cpu',
 	});
 	const svg = container.querySelector('svg')!;
-	const pattern = svg.querySelector('pattern')!;
+	const patterns = [...svg.querySelectorAll('pattern')];
 	const cells = svg.querySelectorAll('g:first-of-type .cell');
-	expect(cells[0].getAttribute('fill')).toBe(`url(#${pattern.id})`);
+	expect(patterns.some((p) => cells[0].getAttribute('fill') === `url(#${p.id})`)).toBe(true);
 	expect(cells[1].getAttribute('fill')).toBe('currentColor');
 	Object.assign(svg, { getCTM: () => ({ a: 2, d: 0.5 }) });
 	resize!();
-	expect(pattern.getAttribute('patternTransform')).toBe('scale(0.5 2)');
+	for (const pattern of patterns) {
+		expect(pattern.getAttribute('patternTransform')).toBe('scale(0.5 2)');
+	}
+});
+
+it('increases pixel coverage toward each solid peak, including the last column', () => {
+	const { container } = render(CellChart, {
+		values: [1, 5, 10],
+		cols: 3,
+		rows: 10,
+		max: 10,
+		ariaLabel: 'disk',
+	});
+	for (const column of container.querySelectorAll('g')) {
+		const cells = [...column.querySelectorAll('.cell.on')];
+		expect(cells.pop()!.getAttribute('fill')).toBe('currentColor');
+		let previous = 0;
+		for (const cell of cells) {
+			const id = cell.getAttribute('fill')!.slice(5, -1);
+			const path = container.querySelector(`pattern[id="${id}"] path`)!;
+			const pixels = path.getAttribute('d')!.match(/M/g)!.length;
+			expect(pixels).toBeGreaterThan(previous);
+			expect(pixels).toBeLessThan(16);
+			previous = pixels;
+		}
+	}
 });
 
 it('draws cols x rows cells and fills by value', () => {

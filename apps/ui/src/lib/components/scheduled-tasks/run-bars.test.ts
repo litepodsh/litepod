@@ -37,6 +37,11 @@ it('draws one column per run, failed ones in red, height by duration', () => {
 	expect(short).toBe(1);
 	expect(long).toBe(5);
 	expect(failed).toBe(7);
+	for (const column of [columns[17], columns[19]]) {
+		const cells = column.querySelectorAll('rect');
+		expect(cells[0].getAttribute('fill')).not.toBe(cells[1].getAttribute('fill'));
+		expect(cells[cells.length - 1].getAttribute('fill')).toBe('currentColor');
+	}
 });
 
 it('keeps only the last 20 runs', () => {

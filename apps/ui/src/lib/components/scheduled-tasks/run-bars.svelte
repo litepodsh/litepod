@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { formatDurationMs } from '#lib/utils/duration.js';
 	import type { ScheduledTaskExecution } from '#lib/clients/scheduled-tasks-client.js';
-	import ChartDither from '#lib/components/custom/chart-dither.svelte';
+	import ChartDither, { cellFill } from '#lib/components/custom/chart-dither.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { runDurationMs, runOutcome } from './task-utils.js';
 
@@ -36,7 +36,10 @@
 	viewBox="0 0 {limit * STEP} {H}"
 	role="img"
 	aria-label={t('organizations.task_ui.col_runs')}>
-	<defs><ChartDither id={pattern} /></defs>
+	<ChartDither id={pattern} />
+	{#if runs.some((run) => runOutcome(run) === 'err')}
+		<ChartDither id="{pattern}-err" color="var(--destructive)" />
+	{/if}
 	{#each runs as execution, index (execution.id)}
 		{@const outcome = runOutcome(execution)}
 		{@const count = cells(execution)}
@@ -56,7 +59,7 @@
 					width={S}
 					height={S}
 					rx="0.6"
-					fill={k < count - 1 ? `url(#${pattern})` : 'currentColor'} />
+					fill={cellFill(outcome === 'err' ? `${pattern}-err` : pattern, k, count)} />
 			{/each}
 		</g>
 	{/each}
@@ -70,7 +73,7 @@
 		opacity: 0.85;
 	}
 	.run.err rect {
-		fill: var(--destructive);
+		color: var(--destructive);
 		opacity: 1;
 	}
 	.run.live rect {

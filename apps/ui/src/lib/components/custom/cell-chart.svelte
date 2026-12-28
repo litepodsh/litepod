@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { cn } from '#lib/utils.js';
-	import ChartDither from './chart-dither.svelte';
+	import ChartDither, { cellFill } from './chart-dither.svelte';
 
 	const pattern = $props.id();
 	let {
@@ -95,7 +95,7 @@
 		hot = null;
 		onhover?.(null);
 	}}>
-	<defs><ChartDither id={pattern} /></defs>
+	<ChartDither id={pattern} />
 	{#each data as v, i (i)}
 		{@const n = v > 0 ? Math.min(rows, Math.max(1, Math.round((v / top) * rows))) : 0}
 		{@const cap = capRows?.[i] ?? rows}
@@ -104,7 +104,7 @@
 			{#if !onhover}<title>{label(i)}{format(v)}</title>{/if}
 			{#each { length: rows }, k (k)}
 				<rect
-					fill={k < n - 1 ? `url(#${pattern})` : 'currentColor'}
+					fill={cellFill(pattern, k, n)}
 					class={cn('cell', k < n && 'on', k >= cap && k >= n && 'off', picked && 'picked')}
 					x={i * P}
 					y={h - S - k * P}
@@ -122,7 +122,7 @@
 		transition: opacity 0.2s var(--lp-ease);
 	}
 	.cell.on {
-		opacity: 0.78;
+		opacity: 1;
 	}
 	/* Beyond the capacity of that moment: there was nothing to fill. */
 	.cell.off {
@@ -135,16 +135,14 @@
 	.cell.picked {
 		opacity: 0.35;
 	}
-	.cell.picked.on,
-	g:last-of-type .cell.on {
+	.cell.picked.on {
 		fill: currentColor;
 		opacity: 1;
 	}
 	.hovering .cell.on {
-		opacity: 0.32;
+		opacity: 0.45;
 	}
 	.hot .cell.on {
-		fill: currentColor;
 		opacity: 1;
 	}
 	.hot .cell {
