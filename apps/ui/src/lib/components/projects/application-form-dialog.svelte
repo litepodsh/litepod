@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DeploymentNameInput, { applicationNameError } from './deployment-name-input.svelte';
 	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -49,6 +50,7 @@
 	let {
 		open = $bindable(false),
 		application = null,
+		applications = [],
 		servers = [],
 		organizationId = null,
 		onSubmit,
@@ -58,6 +60,7 @@
 	}: {
 		open?: boolean;
 		application?: ApplicationDto | null;
+		applications?: Pick<ApplicationDto, 'id' | 'name'>[];
 		servers?: ServerSummaryDto[];
 		organizationId?: string | null;
 		onSubmit: (input: {
@@ -74,6 +77,10 @@
 	} = $props();
 
 	let name = $state('');
+	const takenNames = $derived(
+		new Set(applications.filter((app) => app.id !== application?.id).map((app) => app.name)),
+	);
+	const nameError = $derived(applicationNameError(name, takenNames));
 	let description = $state('');
 	let iconUrl = $state('');
 	// Typing a URL updates `<img src>` on every keystroke, which fires a
@@ -404,6 +411,7 @@
 	}
 
 	async function submit() {
+		if (nameError) return;
 		const trimmedName = name.trim();
 		if (!trimmedName) {
 			toast.error(t('projects.application_form.name_required'));
@@ -776,7 +784,8 @@
 					void submit();
 				}}>
 				<div class="grid gap-2">
-					<Label for="application-name">{t('projects.projects.name')}</Label><Input
+					<Label for="application-name">{t('projects.projects.name')}</Label><DeploymentNameInput
+						error={nameError}
 						id="application-name"
 						bind:value={name}
 						maxlength={100}
@@ -875,6 +884,7 @@
 					><Button
 						type="submit"
 						disabled={saving ||
+							!!nameError ||
 							(!application &&
 								(targetMode === 'server' ? !serverId || servers.length === 0 : !groupId))}
 						>{saving

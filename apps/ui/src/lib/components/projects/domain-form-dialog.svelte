@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isReservedServiceName } from '#lib/utils/compose-reserved-services.js';
 	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import CertificateFields from '#lib/components/custom/certificate-fields.svelte';
 	import type { CertificateProvider } from '#lib/clients/server-settings-client.js';
@@ -18,6 +19,7 @@
 		DomainDnsValidationResult,
 		DomainDto,
 		DomainInput,
+		ComposeServiceOption,
 		PortConstraintsDto,
 		ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
@@ -56,7 +58,7 @@
 		onRandomSslipHost?: () => Promise<string>;
 		/** Resolves the typed host against the server(s) it should point to. */
 		onCheckDns?: (host: string, serverId: string | null) => Promise<DomainDnsValidationResult>;
-		composeServices?: { name: string; suggested_internal_ports: number[]; image?: string }[];
+		composeServices?: ComposeServiceOption[];
 		composeRoute?: { service: string; container_port: number } | null;
 		/** Public address of the serving server, shown as the DNS record value for a new host. */
 		serverAddress?: string | null;
@@ -97,6 +99,10 @@
 		composeServices.map((item) => ({
 			value: item.name,
 			label: item.name,
+			...(isReservedServiceName(item.name) && {
+				disabled: true,
+				badge: t('projects.application_compose.reserved_service_badge'),
+			}),
 			icon: /postgres|mysql|maria|mongo|redis|valkey|db/i.test(`${item.name} ${item.image ?? ''}`)
 				? 'database'
 				: 'box',
@@ -126,6 +132,8 @@
 
 	const normalizedHost = $derived(host.trim().toLowerCase());
 	const isLocal = $derived(['localhost', '127.0.0.1', '::1'].includes(normalizedHost));
+	const selectService = $derived(!isLocal && composeServices.length > 0);
+	const reservedService = $derived(selectService && !!service && isReservedServiceName(service));
 	// A path domain borrows HTTPS and the certificate from its host's root domain.
 	const hasPath = $derived(!isLocal && path.trim() !== '' && path.trim() !== '/');
 	// Mirrors the API's normalization, for the title and the preview only.
@@ -247,9 +255,9 @@
 			isLocal
 				? t('projects.application_domains.local')
 				: `${https ? 'HTTPS' : 'HTTP'} · ${publicPort}`,
-			service && parsePort(containerPort) !== null
+			selectService && service && parsePort(containerPort) !== null
 				? `${service}:${parsePort(containerPort)}`
-				: !composeServices.length && parsePort(port) !== null
+				: !selectService && parsePort(port) !== null
 					? `:${parsePort(port)}`
 					: '',
 			pinServers.find((server) => server.id === serverId)?.name ?? '',
@@ -287,6 +295,7 @@
 	});
 
 	async function submit() {
+		if (reservedService) return;
 		const trimmedHost = normalizedHost;
 		if (!trimmedHost) {
 			toast.error(t('projects.domain_form.host_required'));
@@ -294,7 +303,7 @@
 		}
 
 		const selectedPort = parsePort(containerPort);
-		if (composeServices.length && (!service || selectedPort === null)) {
+		if (selectService && (!service || selectedPort === null)) {
 			toast.error(t('projects.domain_form.caddy_target_required'));
 			return;
 		}
@@ -302,12 +311,12 @@
 		// A Compose route's container port IS the port Caddy dials - the domain
 		// row's own `port` column just mirrors it so it stays populated for the
 		// (host, port) uniqueness check; nothing routing-related reads it.
-		const effectivePort = composeServices.length ? selectedPort : parsePort(port);
+		const effectivePort = selectService ? selectedPort : parsePort(port);
 		if (effectivePort === null) {
 			toast.error(t('projects.domain_form.port_required'));
 			return;
 		}
-		if (!composeServices.length && portError) {
+		if (!selectService && portError) {
 			toast.error(portError);
 			return;
 		}
@@ -330,8 +339,8 @@
 			certificate_provider: https ? certificateProvider : 'automatic',
 			...(https && certificateProvider === 'custom' ? { certificate_id: certificateId } : {}),
 			...(pinServers.length ? { server_id: serverId } : {}),
-			service: service ?? undefined,
-			container_port: selectedPort ?? undefined,
+			service: selectService ? (service ?? undefined) : undefined,
+			container_port: selectService ? (selectedPort ?? undefined) : undefined,
 		};
 		saving = true;
 		try {
@@ -592,7 +601,7 @@
 					</div>
 				</section>
 
-				{#if composeServices.length}
+				{#if selectService}
 					<section class="lp-groove-t grid gap-3 pt-4">
 						<div class="grid gap-2">
 							<Label>{t('projects.domain_form.caddy_target_service')}</Label><SearchableDropdown
@@ -608,9 +617,15 @@
 									if (found?.suggested_internal_ports[0])
 										containerPort = found.suggested_internal_ports[0];
 								}} />
-							<p class="text-xs text-muted-foreground">
-								{t('projects.domain_form.caddy_route_hint')}
-							</p>
+							{#if reservedService && service}
+								<p class="text-xs text-destructive" role="alert">
+									{t('projects.application_compose.reserved_service_marker', { name: service })}
+								</p>
+							{:else}
+								<p class="text-xs text-muted-foreground">
+									{t('projects.domain_form.caddy_route_hint')}
+								</p>
+							{/if}
 						</div>
 						<div class="grid gap-2">
 							<Label for="domain-container-port">{t('projects.domain_form.internal_port')}</Label
@@ -754,7 +769,7 @@
 				<div class="flex gap-2 max-sm:w-full max-sm:*:flex-1">
 					<Button type="button" variant="outline" onclick={() => (open = false)}
 						>{t('projects.projects.cancel')}</Button>
-					<Button type="submit" disabled={saving}
+					<Button type="submit" disabled={saving || reservedService}
 						>{saving
 							? t('projects.projects.saving')
 							: domain

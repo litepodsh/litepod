@@ -1,6 +1,8 @@
 <script lang="ts">
+	import DeploymentNameInput, { applicationNameError } from './deployment-name-input.svelte';
 	import { randomString } from '#lib/utils/env-secret-markers.js';
 	import {
+		type TemplateFormProps,
 		optionalNumber,
 		validateTemplateName,
 		validatePublicPort,
@@ -19,7 +21,6 @@
 		type SqlServerTemplateCreated,
 		type SqlServerTemplateInput,
 		type SqlServerTemplatePreview,
-		type ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
 	import { maskConnectionStringPassword } from '#lib/utils/connection-string.js';
 	import { toast, toastError } from '#lib/utils/toast.js';
@@ -33,23 +34,16 @@
 		organizationId,
 		projectId,
 		environmentId,
+		takenNames,
 		servers = [],
 		serverId,
 		onCreated,
 		onBack,
 		onCancel,
-	}: {
-		organizationId: string;
-		projectId: string;
-		environmentId: string;
-		servers?: ServerSummaryDto[];
-		serverId: string;
-		onCreated: (created: SqlServerTemplateCreated) => Promise<void>;
-		onBack: () => void;
-		onCancel: () => void;
-	} = $props();
+	}: TemplateFormProps<SqlServerTemplateCreated> = $props();
 	let step = $state<'configure' | 'review'>('configure');
 	let applicationName = $state(suggestedResourceName('sqlserver'));
+	const nameError = $derived(applicationNameError(applicationName, takenNames));
 	let description = $state('');
 	let dockerImage = $state(DEFAULT_IMAGE);
 	let password = $state('');
@@ -122,7 +116,7 @@
 		};
 	}
 	function validateConfiguration() {
-		if (!validateTemplateName(applicationName)) return false;
+		if (nameError || !validateTemplateName(applicationName)) return false;
 		const policyError = passwordPolicyError(password);
 		if (policyError) {
 			toast.error(policyError);
@@ -189,7 +183,8 @@
 		<div class="grid min-h-0 flex-1 gap-5 overflow-y-auto pr-1">
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="grid gap-2">
-					<Label for="sqlserver-name">{t('projects.projects.name')}</Label><Input
+					<Label for="sqlserver-name">{t('projects.projects.name')}</Label><DeploymentNameInput
+						error={nameError}
 						id="sqlserver-name"
 						bind:value={applicationName}
 						placeholder="sqlserver-main"
@@ -300,7 +295,7 @@
 				>{t('projects.template_common.back')}</Button
 			><Button type="button" variant="outline" onclick={onCancel}
 				>{t('projects.projects.cancel')}</Button
-			><Button type="submit" disabled={previewing}
+			><Button type="submit" disabled={previewing || !!nameError}
 				>{previewing
 					? t('projects.template_common.preparing')
 					: t('projects.template_common.review_configuration')}</Button

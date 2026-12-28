@@ -1402,6 +1402,7 @@
 	environment={editingEnvironment}
 	onSubmit={handleSaveEnvironment} />
 <ApplicationFormDialog
+	applications={environment?.applications}
 	bind:open={applicationDialogOpen}
 	application={editingApplication}
 	servers={readyServers}
@@ -1412,6 +1413,7 @@
 	onCreateFromTemplate={handleCreateCatalogTemplate} />
 {#if organizationId && environment}
 	<DatabaseTemplateDialog
+		applications={environment.applications}
 		bind:open={databaseTemplateDialogOpen}
 		{organizationId}
 		{projectId}

@@ -15,6 +15,7 @@ it('opens the matching form and returns to the catalog for all seven databases',
 		organizationId: 'org',
 		projectId: 'project',
 		environmentId: 'env',
+		applications: [{ id: 'app1', name: 'inventory' }],
 		onCreated: vi.fn(),
 	});
 	for (const name of [
@@ -28,6 +29,16 @@ it('opens the matching form and returns to the catalog for all seven databases',
 	]) {
 		await fireEvent.click(await screen.findByText(name));
 		expect(await screen.findByText('Create ' + name.replace('MSSQL', 'SQL Server'))).toBeTruthy();
+		const input = screen.getByLabelText('Name');
+		const review = screen.getByRole('button', {
+			name: 'Review configuration',
+		}) as HTMLButtonElement;
+		for (const value of ['API', 'inventory']) {
+			await fireEvent.input(input, { target: { value } });
+			expect(review.disabled).toBe(true);
+		}
+		await fireEvent.input(input, { target: { value: 'inventory-db' } });
+		expect(review.disabled).toBe(false);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
 	}
 });

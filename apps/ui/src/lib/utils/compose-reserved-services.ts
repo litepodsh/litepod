@@ -12,14 +12,14 @@
  * utilities: it has to keep working while the user is halfway through typing.
  */
 
-export type ReservedService = {
+export type ServiceLocation = {
 	name: string;
 	line: number;
 	column: number;
 	length: number;
 };
 
-/** Keep in sync with `RESERVED_SERVICE_NAMES` in `api/src/deployment/compose/mod.rs`. */
+/** Keep in sync with `RESERVED_SERVICE_NAMES` in `api/src/deployment/compose/validation.rs`. */
 export const RESERVED_SERVICE_NAMES = [
 	'api',
 	'app',
@@ -29,20 +29,37 @@ export const RESERVED_SERVICE_NAMES = [
 	'libsql',
 ] as const;
 
-const SERVICE_RE = /^(\s+)([\w.-]+)\s*:/;
+export function isReservedServiceName(value: string): boolean {
+	const name = value.trim().toLowerCase();
+	return RESERVED_SERVICE_NAMES.some((reserved) => reserved === name);
+}
 
-export function findReservedServices(content: string): ReservedService[] {
+// Match reject_reserved_name in api/src/cqrs/commands/project.rs.
+export function isReservedApplicationName(value: string): boolean {
+	const slug = value
+		.toLowerCase()
+		.replace(/[^\p{Alphabetic}\p{Number}]/gu, '-')
+		.replace(/^-+|-+$/g, '');
+	return isReservedServiceName(slug) || slug === 'litepod' || slug.startsWith('litepod-');
+}
+
+const SERVICE_RE = /^(\s+)(['"]?)([\w.-]+)\2\s*:/;
+
+/** Every service declared under `services:`, once each, in file order. */
+export function findServices(content: string): ServiceLocation[] {
 	const lines = (content || '').split('\n');
-	const found: ReservedService[] = [];
+	const found: ServiceLocation[] = [];
 	const seen = new Set<string>();
 	let inServices = false;
+	let indent: number | undefined;
 
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index];
 		const trimmed = line.trim();
 
 		if (trimmed.startsWith('#')) continue;
-		if (trimmed.startsWith('services:')) {
+		if (/^services\s*:/.test(line)) {
+			indent = undefined;
 			inServices = true;
 			continue;
 		}
@@ -54,20 +71,28 @@ export function findReservedServices(content: string): ReservedService[] {
 		}
 
 		const match = SERVICE_RE.exec(line);
-		// Only the two-space service keys, not the deeper keys of a service body.
-		if (!match || match[1].length !== 2) continue;
+		if (!match) continue;
+		indent ??= match[1].length;
+		if (match[1].length !== indent || seen.has(match[3])) continue;
 
-		const name = match[2].toLowerCase();
-		if (!RESERVED_SERVICE_NAMES.includes(name as (typeof RESERVED_SERVICE_NAMES)[number])) continue;
-		if (seen.has(name)) continue;
-		seen.add(name);
+		seen.add(match[3]);
 		found.push({
-			name: match[2],
+			name: match[3],
 			line: index + 1,
-			column: match[1].length + 1,
-			length: match[2].length,
+			column: indent + match[2].length + 1,
+			length: match[3].length,
 		});
 	}
 
 	return found;
+}
+
+export function findReservedServices(content: string): ServiceLocation[] {
+	const seen = new Set<string>();
+	return findServices(content).filter(({ name }) => {
+		const key = name.toLowerCase();
+		if (!isReservedServiceName(key) || seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
 }

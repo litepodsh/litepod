@@ -225,6 +225,15 @@ pub fn reserved_service_conflicts<'a>(names: impl IntoIterator<Item = &'a str>) 
     conflicts
 }
 
+pub fn validate_service_name(name: &str) -> Result<(), String> {
+    let conflicts = reserved_service_conflicts([name]);
+    if conflicts.is_empty() {
+        Ok(())
+    } else {
+        Err(reserved_service_message(&conflicts))
+    }
+}
+
 /// Reserved service names declared by a Compose document. An unparseable file
 /// yields none - the deploy and validation paths report the syntax error on
 /// their own.

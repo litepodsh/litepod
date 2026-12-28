@@ -86,6 +86,7 @@
 		organizationId,
 		projectId,
 		environmentId,
+		applications = [],
 		servers = [],
 		onCreated,
 	}: {
@@ -93,10 +94,12 @@
 		organizationId: string;
 		projectId: string;
 		environmentId: string;
+		applications?: Pick<ApplicationDto, 'id' | 'name'>[];
 		servers?: ServerSummaryDto[];
 		onCreated: (created: Created, message: string) => Promise<void>;
 	} = $props();
 
+	const takenNames = $derived(new Set(applications.map((app) => app.name)));
 	let selected = $state<number | null>(null);
 	let serverId = $state('');
 
@@ -160,6 +163,7 @@
 		{:else}
 			{@const template = templates[selected]}
 			<template.Form
+				{takenNames}
 				{organizationId}
 				{projectId}
 				{environmentId}

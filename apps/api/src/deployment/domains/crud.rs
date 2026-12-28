@@ -10,6 +10,7 @@ use crate::{
     state::state::SharedState,
 };
 
+use super::super::compose::proxy_routes;
 use super::caddy_sync::*;
 use super::validate::*;
 
@@ -377,21 +378,21 @@ pub async fn create(
     application_id: &str,
     request: CreateDomainRequest,
 ) -> Result<DomainDto, AppError> {
-    create_with_origin(state, application_id, request, false).await
+    create_routed(state, application_id, request, None).await
 }
 
-pub(super) async fn create_with_origin(
+pub(crate) async fn create_routed(
     state: &SharedState,
     application_id: &str,
     request: CreateDomainRequest,
-    is_generated: bool,
+    service: Option<&str>,
 ) -> Result<DomainDto, AppError> {
     let _guard = DOMAIN_WRITE_LOCK.lock().await;
     let _certificates = crate::deployment::certificates::INVENTORY_LOCK.lock().await;
-    create_with_origin_locked(state, application_id, request, is_generated).await
+    create_with_origin_locked(state, application_id, request, false, service).await
 }
 
-/// [`create_with_origin`] without acquiring [`DOMAIN_WRITE_LOCK`]. Callers that
+/// [`create_routed`] without acquiring [`DOMAIN_WRITE_LOCK`]. Callers that
 /// must keep a port allocation and its insert atomic (see [`generate_with`])
 /// hold the lock across both and call this instead, so re-locking does not
 /// deadlock.
@@ -400,6 +401,7 @@ async fn create_with_origin_locked(
     application_id: &str,
     request: CreateDomainRequest,
     is_generated: bool,
+    service: Option<&str>,
 ) -> Result<DomainDto, AppError> {
     let host = request.host.trim().to_ascii_lowercase();
     let path = normalize_path(request.path.as_deref())?;
@@ -441,6 +443,16 @@ async fn create_with_origin_locked(
         https,
     )
     .await?;
+    let id = Uuid::now_v7().to_string();
+    let route = proxy_routes::GitRouteChange::prepare(
+        state,
+        application_id,
+        &id,
+        &host,
+        request.port,
+        service,
+    )
+    .await?;
     let mut tx = conn.begin().await.map_err(map_write_error)?;
     if is_primary {
         sqlx::query("UPDATE application_domains SET is_primary=0 WHERE application_id=?")
@@ -449,7 +461,6 @@ async fn create_with_origin_locked(
             .await
             .map_err(map_write_error)?;
     }
-    let id = Uuid::now_v7().to_string();
     let timestamp = now_ms();
     sqlx::query(
         "INSERT INTO application_domains (id, application_id, host, port, https, is_primary, created_at, updated_at, is_generated, server_id, path, https_redirect, protocol) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
@@ -470,6 +481,9 @@ async fn create_with_origin_locked(
     .execute(&mut *tx)
     .await
     .map_err(|error| map_domain_write_error(error, &host, request.port))?;
+    if let Some(route) = &route {
+        route.save(&mut tx, application_id, &id).await?;
+    }
     crate::deployment::certificates::save_on(&mut tx, &route_id(&id), &certificate).await?;
     tx.commit().await.map_err(map_write_error)?;
     let created = get(state, application_id, &id).await?;
@@ -495,6 +509,9 @@ async fn create_with_origin_locked(
         tx.commit().await.map_err(map_write_error)?;
         return Err(error);
     }
+    if route.is_some_and(|r| r.redeploy) {
+        mark_stale(state, application_id, true).await?;
+    }
     Ok(created)
 }
 
@@ -503,6 +520,16 @@ pub async fn update(
     application_id: &str,
     domain_id: &str,
     request: UpdateDomainRequest,
+) -> Result<DomainDto, AppError> {
+    update_routed(state, application_id, domain_id, request, None).await
+}
+
+pub(crate) async fn update_routed(
+    state: &SharedState,
+    application_id: &str,
+    domain_id: &str,
+    request: UpdateDomainRequest,
+    service: Option<&str>,
 ) -> Result<DomainDto, AppError> {
     let _guard = DOMAIN_WRITE_LOCK.lock().await;
     let _certificates = crate::deployment::certificates::INVENTORY_LOCK.lock().await;
@@ -576,6 +603,15 @@ pub async fn update(
     )
     .await?;
     let is_primary = request.is_primary.unwrap_or(current.is_primary);
+    let route = proxy_routes::GitRouteChange::prepare(
+        state,
+        application_id,
+        domain_id,
+        &host,
+        port,
+        service,
+    )
+    .await?;
     let mut tx = conn.begin().await.map_err(map_write_error)?;
     if is_primary && !current.is_primary {
         sqlx::query("UPDATE application_domains SET is_primary=0 WHERE application_id=?")
@@ -605,12 +641,18 @@ pub async fn update(
     if path.is_none() {
         set_path_domains_https(&mut tx, &host, https).await?;
     }
+    if let Some(route) = &route {
+        route.save(&mut tx, application_id, domain_id).await?;
+    }
     crate::deployment::certificates::save_on(&mut tx, &route_id(domain_id), &certificate).await?;
     tx.commit().await.map_err(map_write_error)?;
     let updated = get(state, application_id, domain_id).await?;
     if let Err(error) = reconcile_after_write(state, application_id, &updated, Some(&current)).await
     {
         let mut tx = conn.begin().await.map_err(map_write_error)?;
+        if let Some(route) = &route {
+            route.restore(&mut tx, application_id, domain_id).await?;
+        }
         crate::deployment::certificates::save_on(
             &mut tx,
             &route_id(domain_id),
@@ -644,6 +686,9 @@ pub async fn update(
     {
         mark_stale_if_marker_route(state, application_id, domain_id).await?;
     }
+    if route.is_some_and(|r| r.redeploy) {
+        mark_stale(state, application_id, true).await?;
+    }
     Ok(updated)
 }
 
@@ -670,11 +715,7 @@ async fn marker_route_of(
     application_id: &str,
     domain_id: &str,
 ) -> Result<bool, AppError> {
-    let Some(route) = crate::deployment::compose::proxy_routes::list(state, application_id)
-        .await?
-        .into_iter()
-        .find(|route| route.domain_id == domain_id)
-    else {
+    let Some(route) = proxy_routes::get(state, application_id, domain_id).await? else {
         return Ok(false);
     };
     crate::deployment::compose::marker_routes::references_route(
@@ -884,6 +925,7 @@ pub async fn generate_with(
             server_id: crate::servers::replica::current(),
         },
         true,
+        None,
     )
     .await
 }

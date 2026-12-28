@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DeploymentNameInput, { serviceNameError } from './deployment-name-input.svelte';
 	import { allowedHere } from '#lib/state/permissions.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -339,14 +340,18 @@
 		if (repository.default_branch && !keepSavedBranch) branch = repository.default_branch;
 		void loadBranches();
 	});
+	const serviceError = $derived(
+		deployType === 'git' && buildMethod === 'compose' ? serviceNameError(composePublicService) : '',
+	);
 	let gitReady = $derived(
-		!!(
-			(gitSource === 'zip' ? source.source_upload : repoUrl.trim() && branch) &&
-			Number(containerPort) > 0 &&
-			(buildMethod === 'railpack' ||
-				(buildMethod === 'docker' && dockerfilePath.trim()) ||
-				(buildMethod === 'compose' && composeFilePath.trim() && composePublicService.trim()))
-		),
+		!serviceError &&
+			!!(
+				(gitSource === 'zip' ? source.source_upload : repoUrl.trim() && branch) &&
+				Number(containerPort) > 0 &&
+				(buildMethod === 'railpack' ||
+					(buildMethod === 'docker' && dockerfilePath.trim()) ||
+					(buildMethod === 'compose' && composeFilePath.trim() && composePublicService.trim()))
+			),
 	);
 	let canDeploy = $derived(
 		deployType === 'static'
@@ -467,6 +472,7 @@
 	}
 
 	async function save() {
+		if (serviceError) return;
 		const port = Number(containerPort);
 		if (
 			(deployType === 'git' || deployType === 'image') &&
@@ -981,7 +987,7 @@
 						disabled={busy || branches.length === 0} />
 				</div>
 				<div>
-					<Button variant="outline" disabled={busy} onclick={save}
+					<Button variant="outline" disabled={busy || !!serviceError} onclick={save}
 						>{t('projects.application_general.save_source')}</Button>
 				</div>
 			</div>
@@ -1136,7 +1142,8 @@
 					</div>
 					<div class="grid gap-2">
 						<Label for="compose-service">{t('projects.application_general.public_service')}</Label
-						><Input
+						><DeploymentNameInput
+							error={serviceError}
 							id="compose-service"
 							bind:value={composePublicService}
 							placeholder="web"
@@ -1232,7 +1239,7 @@
 					{/if}
 				</div>
 				<div>
-					<Button variant="outline" disabled={busy} onclick={save}
+					<Button variant="outline" disabled={busy || !!serviceError} onclick={save}
 						>{t('projects.application_general.save_build')}</Button>
 				</div>
 			</div>

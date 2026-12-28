@@ -299,14 +299,16 @@ fn validate(request: &UpdateSourceRequest, archive: bool) -> Result<(), AppError
             {
                 missing.push("Compose file path");
             }
-            if request
+            let service = request
                 .compose_public_service
                 .as_deref()
                 .unwrap_or("")
-                .trim()
-                .is_empty()
-            {
+                .trim();
+            if service.is_empty() {
                 missing.push("public service");
+            } else {
+                super::compose::validate_service_name(service)
+                    .map_err(AppError::ValidationError)?;
             }
             missing_port(request.container_port, &mut missing)?;
         }
@@ -1056,6 +1058,24 @@ mod tests {
             Err(AppError::ValidationError(_))
         ));
         cleanup(path);
+    }
+
+    #[test]
+    fn compose_source_rejects_reserved_public_services() {
+        let mut request = git_request();
+        request.build_method = "compose".into();
+        request.compose_file_path = Some("compose.yml".into());
+        for name in [" API ", "Caddy"] {
+            request.compose_public_service = Some(name.into());
+            assert!(
+                validate(&request, false)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("reserved")
+            );
+        }
+        request.compose_public_service = Some("api-ventas".into());
+        validate(&request, false).unwrap();
     }
 
     #[tokio::test]

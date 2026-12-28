@@ -57,6 +57,7 @@ const publicEdgeServer: Server = {
 
 afterEach(() => {
 	cleanup();
+	vi.unstubAllGlobals();
 });
 
 function renderDomain(
@@ -240,4 +241,66 @@ describe('ApplicationDomainsTab routes', () => {
 		);
 		expect(screen.getAllByRole('button', { name: 'Add route' })).toHaveLength(2);
 	});
+});
+
+it('saves a Git Compose hostname and service together and keeps the default for legacy domains', async () => {
+	vi.stubGlobal('matchMedia', () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	}));
+	Element.prototype.scrollIntoView ??= () => {};
+	const onCreate = vi.fn().mockResolvedValue(undefined);
+	const onUpdate = vi.fn().mockResolvedValue(undefined);
+	const onSaveComposeRoute = vi.fn();
+	render(ApplicationDomainsTab, {
+		domains: [publicEdgeDomain, { ...publicEdgeDomain, id: 'api', host: 'api.example.com' }],
+		server: publicEdgeServer,
+		gitDefault: { service: 'web', container_port: 3000 },
+		composeServices: [
+			{ name: 'web', suggested_internal_ports: [3000] },
+			{ name: 'backend', suggested_internal_ports: [8080] },
+		],
+		composeRoutes: [{ domain_id: 'api', service: 'backend', container_port: 8080 }],
+		onUpdate,
+		onSaveComposeRoute,
+		onCreate,
+		onDelete: vi.fn(),
+		onGenerate: vi.fn(),
+		onRefresh: vi.fn(),
+		onDeploy: vi.fn(),
+		onValidateDns: vi.fn(),
+	});
+	expect(screen.getByText('web:3000')).toBeTruthy();
+	expect(screen.getByText('backend:8080')).toBeTruthy();
+	await fireEvent.click(screen.getByRole('button', { name: 'Edit api.example.com' }));
+	const host = await screen.findByRole('textbox', { name: 'Host' });
+	await fireEvent.submit(host.closest('form')!);
+	await waitFor(() =>
+		expect(onUpdate).toHaveBeenCalledWith(
+			'api',
+			expect.objectContaining({
+				git_compose_service: 'backend',
+				port: 8080,
+				https: true,
+			}),
+		),
+	);
+	await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Host' })).toBeNull());
+	await fireEvent.click(screen.getByRole('button', { name: 'Add domain' }));
+	const newHost = await screen.findByRole('textbox', { name: 'Host' });
+	await fireEvent.input(newHost, { target: { value: 'second.example.com' } });
+	await fireEvent.click(screen.getByRole('combobox', { name: 'Search Compose services' }));
+	await fireEvent.click(await screen.findByRole('option', { name: /backend/ }));
+	await fireEvent.submit(newHost.closest('form')!);
+	await waitFor(() =>
+		expect(onCreate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				host: 'second.example.com',
+				git_compose_service: 'backend',
+				port: 8080,
+			}),
+		),
+	);
+	expect(onSaveComposeRoute).not.toHaveBeenCalled();
 });

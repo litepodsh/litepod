@@ -47,6 +47,7 @@ it('picks the Caddy target from a searchable dropdown and fills its declared por
 	render(DomainFormDialog, {
 		open: true,
 		composeServices: [
+			{ name: 'API', suggested_internal_ports: [8080] },
 			{ name: 'web', suggested_internal_ports: [3000] },
 			{ name: 'postgres', suggested_internal_ports: [5432] },
 		],
@@ -54,6 +55,9 @@ it('picks the Caddy target from a searchable dropdown and fills its declared por
 	});
 	await fireEvent.click(screen.getByRole('combobox', { name: 'Search Compose services' }));
 	const search = await screen.findByPlaceholderText('Search services…');
+	expect(screen.getByRole('option', { name: /API.*Reserved/ }).getAttribute('aria-disabled')).toBe(
+		'true',
+	);
 	await fireEvent.input(search, { target: { value: 'postg' } });
 	await waitFor(() => expect(screen.queryByRole('option', { name: /web/ })).toBeNull());
 	await fireEvent.click(screen.getByRole('option', { name: /postgres/ }));

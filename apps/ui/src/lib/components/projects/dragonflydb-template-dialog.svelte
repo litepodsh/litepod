@@ -1,6 +1,8 @@
 <script lang="ts">
+	import DeploymentNameInput, { applicationNameError } from './deployment-name-input.svelte';
 	import { randomTemplatePassword } from '#lib/utils/env-secret-markers.js';
 	import {
+		type TemplateFormProps,
 		optionalNumber,
 		validateTemplateName,
 		validatePublicPort,
@@ -19,7 +21,6 @@
 		type DragonflyDbTemplateCreated,
 		type DragonflyDbTemplateInput,
 		type DragonflyDbTemplatePreview,
-		type ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
 	import { maskConnectionStringPassword } from '#lib/utils/connection-string.js';
 	import { toast, toastError } from '#lib/utils/toast.js';
@@ -30,23 +31,16 @@
 		organizationId,
 		projectId,
 		environmentId,
+		takenNames,
 		servers = [],
 		serverId,
 		onCreated,
 		onBack,
 		onCancel,
-	}: {
-		organizationId: string;
-		projectId: string;
-		environmentId: string;
-		servers?: ServerSummaryDto[];
-		serverId: string;
-		onCreated: (created: DragonflyDbTemplateCreated) => Promise<void>;
-		onBack: () => void;
-		onCancel: () => void;
-	} = $props();
+	}: TemplateFormProps<DragonflyDbTemplateCreated> = $props();
 	let step = $state<'configure' | 'review'>('configure');
 	let applicationName = $state(suggestedResourceName('dragonflydb'));
+	const nameError = $derived(applicationNameError(applicationName, takenNames));
 	let description = $state('');
 	let dockerImage = $state('docker.dragonflydb.io/dragonflydb/dragonfly');
 	let password = $state('');
@@ -96,7 +90,7 @@
 		};
 	}
 	function validateConfiguration() {
-		if (!validateTemplateName(applicationName)) return false;
+		if (nameError || !validateTemplateName(applicationName)) return false;
 		if (!validatePublicPort(publicAccess, hostPort)) return false;
 		const memory = optionalNumber(maxMemoryMib);
 		if (cacheMode && (memory === undefined || !Number.isInteger(memory) || memory < 1)) {
@@ -157,7 +151,8 @@
 		<div class="grid min-h-0 flex-1 gap-5 overflow-y-auto pr-1">
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="grid gap-2">
-					<Label for="dragonfly-name">{t('projects.projects.name')}</Label><Input
+					<Label for="dragonfly-name">{t('projects.projects.name')}</Label><DeploymentNameInput
+						error={nameError}
 						id="dragonfly-name"
 						bind:value={applicationName}
 						placeholder="dragonfly-main"
@@ -287,7 +282,7 @@
 				>{t('projects.template_common.back')}</Button
 			><Button type="button" variant="outline" onclick={onCancel}
 				>{t('projects.projects.cancel')}</Button
-			><Button type="submit" disabled={previewing}
+			><Button type="submit" disabled={previewing || !!nameError}
 				>{previewing
 					? t('projects.template_common.preparing')
 					: t('projects.template_common.review_configuration')}</Button

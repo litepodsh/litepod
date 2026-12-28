@@ -73,6 +73,15 @@ pub async fn compose_content_get_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppRead>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
+    let source = crate::deployment::source::get(&state, &app.application_id).await?;
+    if source.is_git_compose() {
+        return Ok(ok(ComposeContentResponse {
+            content: String::new(),
+            port_mappings: Vec::new(),
+            catalog: crate::deployment::git::compose::catalog(&state, &app.application_id, &source)
+                .await?,
+        }));
+    }
     let store = ComposeFileStore::new(&state.data_dir, &app.application_id);
     let content = store
         .read_content()
@@ -407,6 +416,39 @@ pub async fn compose_proxy_routes_upsert_handler(
     RequireApp(app, _): RequireApp<perm::AppUpdate>,
     Json(request): Json<ComposeProxyRouteRequest>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
+    if crate::deployment::source::get(&state, &app.application_id)
+        .await?
+        .is_git_compose()
+    {
+        use crate::security::authz::{Permission, Target};
+        if !app.permissions.allows(
+            Permission::AppDomainsManage,
+            Target::Environment {
+                project_id: &app.project_id,
+                environment_id: &app.environment_id,
+            },
+        ) {
+            return Err(AppError::InsufficientPermissions);
+        }
+        crate::deployment::domains::update_routed(
+            &state,
+            &app.application_id,
+            &request.domain_id,
+            crate::dtos::deployment::UpdateDomainRequest {
+                port: Some(i64::from(request.container_port)),
+                ..Default::default()
+            },
+            Some(&request.service),
+        )
+        .await?;
+        return Ok(ok(compose::proxy_routes::get(
+            &state,
+            &app.application_id,
+            &request.domain_id,
+        )
+        .await?
+        .ok_or(AppError::ResourceNotFound)?));
+    }
     let application_id = app.application_id;
     let content = ComposeFileStore::new(&state.data_dir, &application_id)
         .read_content()

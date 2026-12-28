@@ -1,4 +1,5 @@
-use std::{collections::BTreeMap, ffi::OsString};
+use super::super::compose::ingress::IngressOverride;
+use std::ffi::OsString;
 
 pub(super) fn generate_standalone_override(
     runtime_name: &str,
@@ -6,102 +7,17 @@ pub(super) fn generate_standalone_override(
     services: &[ComposeService],
     proxy_services: &[String],
 ) -> String {
-    let mut yaml = serde_yaml::Mapping::new();
-    let mut services_map = serde_yaml::Mapping::new();
-
-    let mut seen: BTreeMap<String, bool> = BTreeMap::new();
+    let mut ingress = IngressOverride::new(Some(network));
     for service in services {
-        seen.insert(service.name.clone(), service.host_network);
+        let name = format!("{runtime_name}-{}", service.name);
+        let routed = !service.host_network && proxy_services.contains(&service.name);
+        ingress.service(&service.name, name.clone(), routed.then_some(name.as_str()));
     }
-    let proxy_services = proxy_services
-        .iter()
-        .map(String::as_str)
-        .collect::<std::collections::BTreeSet<_>>();
-
-    for (service_name, host_network) in &seen {
-        let mut service_map = serde_yaml::Mapping::new();
-        service_map.insert(
-            serde_yaml::Value::String("container_name".into()),
-            serde_yaml::Value::String(format!("{runtime_name}-{service_name}")),
-        );
-        // Only a routed (Caddy-facing) service joins the network every app on
-        // this host shares. A service kept off it (a database, a cache, ...)
-        // falls back to Compose's own private per-app network, so a service
-        // named e.g. "db" here can never resolve to a same-named service in
-        // another app - that collision is exactly what put the wrong
-        // Postgres behind a customer's Forgejo deploy.
-        //
-        // A service in the host's network namespace (`network_mode: host`, used
-        // by LAN-discovery apps like Home Assistant) cannot join any network at
-        // all: Compose rejects `networks` next to `network_mode`. Caddy reaches
-        // it through the host gateway instead, see `host_network_dial_host`.
-        if proxy_services.contains(service_name.as_str()) && !*host_network {
-            let mut networks_map = serde_yaml::Mapping::new();
-            let mut network_config = serde_yaml::Mapping::new();
-            let mut aliases = serde_yaml::Sequence::new();
-            // Caddy routes use a per-application hostname so two Compose apps can
-            // both have a service named e.g. "web" on the shared proxy network.
-            aliases.push(serde_yaml::Value::String(format!(
-                "{runtime_name}-{service_name}"
-            )));
-            network_config.insert(
-                serde_yaml::Value::String("aliases".into()),
-                serde_yaml::Value::Sequence(aliases),
-            );
-            networks_map.insert(
-                serde_yaml::Value::String("litepod_proxy".into()),
-                serde_yaml::Value::Mapping(network_config),
-            );
-            service_map.insert(
-                serde_yaml::Value::String("networks".into()),
-                serde_yaml::Value::Mapping(networks_map),
-            );
-        }
-        services_map.insert(
-            serde_yaml::Value::String(service_name.clone()),
-            serde_yaml::Value::Mapping(service_map),
-        );
-    }
-
-    yaml.insert(
-        serde_yaml::Value::String("services".into()),
-        serde_yaml::Value::Mapping(services_map),
-    );
-
-    let mut networks_top = serde_yaml::Mapping::new();
-    let mut litepod_proxy = serde_yaml::Mapping::new();
-    litepod_proxy.insert(
-        serde_yaml::Value::String("external".into()),
-        serde_yaml::Value::Bool(true),
-    );
-    litepod_proxy.insert(
-        serde_yaml::Value::String("name".into()),
-        serde_yaml::Value::String(network.to_string()),
-    );
-    networks_top.insert(
-        serde_yaml::Value::String("litepod_proxy".into()),
-        serde_yaml::Value::Mapping(litepod_proxy),
-    );
-    yaml.insert(
-        serde_yaml::Value::String("networks".into()),
-        serde_yaml::Value::Mapping(networks_top),
-    );
-
-    serde_yaml::to_string(&yaml).unwrap_or_default()
+    ingress.render().unwrap_or_default()
 }
 
-/// Sanitizes the file sent to a remote server. The base Compose file's own
-/// `litepod_proxy` declaration (name/aliases meant for the local network) is
-/// stripped here; `generate_remote_standalone_override` re-adds the network
-/// with the remote host's own network name.
-///
-/// A `ports:` block the user wrote directly is left untouched - same as a
-/// local deploy, whatever the user's Compose file publishes is what actually
-/// gets published on the remote host (Dokploy/Coolify behave the same way).
-/// The only thing layered on top is the single loopback endpoint
-/// `generate_remote_standalone_override` adds for the service wired to an
-/// HTTP(S) domain; Compose concatenates `ports:` lists across `-f` files, so
-/// that loopback binding and the user's own public bindings both apply.
+/// Remote Caddy dials loopback, so strip local proxy aliases and keep the user's
+/// own published ports. Compose appends our loopback bindings to those ports.
 pub(crate) fn prepare_remote_compose(content: &str) -> Result<String, String> {
     let mut document: serde_yaml::Value =
         serde_yaml::from_str(content).map_err(|error| format!("Invalid Compose file: {error}"))?;
@@ -145,26 +61,7 @@ pub(crate) fn prepare_remote_compose(content: &str) -> Result<String, String> {
         .map_err(|error| format!("Could not render remote Compose file: {error}"))
 }
 
-/// A remote app never needs the shared `litepod_proxy` network: no ingress
-/// mode ever dials a remote container by network alias. PublicEdge installs
-/// a native Caddy on the remote host itself that proxies to
-/// `127.0.0.1:{endpoint_port}`; PrivateRelay SSH-forwards that same loopback
-/// port to `litepod-api`, which central Caddy then dials - the remote app
-/// container's network membership is never touched either way. So every
-/// service here gets Compose's own private per-app network and nothing
-/// else, same as `git::compose::remote_override_yaml`'s already-proven
-/// pattern: a service named e.g. "db" can never collide with another app's
-/// identically-named service, because there's no shared network left to
-/// collide on. Any number of services can be additionally published here -
-/// one loopback binding per distinct persisted proxy-route target, so a
-/// remote app can expose as many services as it has distinct container
-/// ports, each behind its own public domain. This is on top of, not instead
-/// of, whatever
-/// the user's own Compose file already publishes (`prepare_remote_compose`
-/// leaves that untouched) and whatever `port-overrides.yml` adds
-/// (applied alongside this one in `compose_cmd`, e.g. for internal DB
-/// templates); Compose concatenates `ports:` across `-f` files, so all three
-/// sources coexist on the running container.
+/// Remote Caddy and SSH relays dial loopback ports, never shared network aliases.
 pub(super) fn generate_remote_standalone_override(
     runtime_name: &str,
     services: &[ComposeService],
@@ -177,47 +74,23 @@ pub(super) fn generate_remote_standalone_override(
             ));
         }
     }
-    let mut yaml = serde_yaml::Mapping::new();
-    let mut services_map = serde_yaml::Mapping::new();
+    let mut ingress = IngressOverride::new(None);
     for service in services {
-        let mut service_map = serde_yaml::Mapping::new();
-        service_map.insert(
-            serde_yaml::Value::String("container_name".into()),
-            serde_yaml::Value::String(format!("{runtime_name}-{}", service.name)),
+        let config = ingress.service(
+            &service.name,
+            format!("{runtime_name}-{}", service.name),
+            None,
         );
-        // A host-networked service already owns the host port it binds; adding
-        // a `ports` mapping next to `network_mode: host` is rejected by Compose.
-        let ports = if service.host_network {
-            serde_yaml::Sequence::new()
-        } else {
-            endpoints
+        if !service.host_network {
+            for &(_, host, port) in endpoints
                 .iter()
-                .filter(|(selected, _, _)| service.name == *selected)
-                .map(|(_, host_port, container_port)| {
-                    let host = if *host_port == 0 {
-                        String::new()
-                    } else {
-                        host_port.to_string()
-                    };
-                    serde_yaml::Value::String(format!("127.0.0.1:{host}:{container_port}/tcp"))
-                })
-                .collect::<serde_yaml::Sequence>()
-        };
-        if !ports.is_empty() {
-            service_map.insert("ports".into(), serde_yaml::Value::Sequence(ports));
+                .filter(|(name, _, _)| *name == service.name)
+            {
+                config.publish(host, port);
+            }
         }
-        services_map.insert(
-            serde_yaml::Value::String(service.name.clone()),
-            serde_yaml::Value::Mapping(service_map),
-        );
     }
-    yaml.insert(
-        serde_yaml::Value::String("services".into()),
-        serde_yaml::Value::Mapping(services_map),
-    );
-
-    serde_yaml::to_string(&yaml)
-        .map_err(|error| format!("Could not render remote ingress override: {error}"))
+    ingress.render()
 }
 
 /// Compose has no per-project resource budget, so every service in the file
@@ -586,7 +459,7 @@ pub(crate) fn service_exposes_port(compose_content: &str, service: &str, port: u
         .is_some_and(|config| service_container_ports(&config).contains(&port))
 }
 
-pub(super) fn service_container_ports(config: &serde_yaml::Value) -> Vec<u16> {
+pub(crate) fn service_container_ports(config: &serde_yaml::Value) -> Vec<u16> {
     let mut ports = Vec::new();
     if let Some(entries) = config.get("ports").and_then(serde_yaml::Value::as_sequence) {
         for entry in entries {

@@ -463,7 +463,7 @@ pub struct CreateDomainRequest {
     pub server_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct UpdateDomainRequest {
     #[serde(flatten)]
     pub certificate: crate::deployment::certificates::CertificateRequest,

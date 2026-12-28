@@ -42,6 +42,7 @@ export type ArtifactDto = {
 };
 export type DomainProtocol = 'http' | 'grpc';
 export type DomainInput = CertificateInput & {
+	git_compose_service?: string;
 	host: string;
 	/** `/api` style prefix; empty is the host's root. */
 	path?: string | null;
@@ -173,11 +174,16 @@ export async function randomSslipHost(
 	return response.data!.host;
 }
 
+export type ComposeServiceOption = {
+	name: string;
+	suggested_internal_ports: number[];
+	image?: string;
+};
 export type ComposeContent = {
 	content: string;
 	port_mappings: PortMapping[];
 	catalog?: {
-		services: { name: string; suggested_internal_ports: number[] }[];
+		services: ComposeServiceOption[];
 	} | null;
 };
 

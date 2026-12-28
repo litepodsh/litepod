@@ -1,7 +1,11 @@
 <script lang="ts">
 	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { allowedHere } from '#lib/state/permissions.svelte.js';
-	import type { DomainInput } from '#lib/clients/project-client.js';
+	import type {
+		DomainInput,
+		ComposeProxyRoute,
+		ComposeServiceOption,
+	} from '#lib/clients/project-client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
@@ -46,6 +50,7 @@
 		onRandomSslipHost,
 		composeServices = [],
 		composeRoutes = [],
+		gitDefault = null,
 		domainMarkers = null,
 		onSaveComposeRoute,
 	}: {
@@ -72,8 +77,9 @@
 		onRefresh: () => void | Promise<void>;
 		onDeploy: () => Promise<void>;
 		onRandomSslipHost?: () => Promise<string>;
-		composeServices?: { name: string; suggested_internal_ports: number[] }[];
-		composeRoutes?: { domain_id: string; service: string; container_port: number }[];
+		composeServices?: ComposeServiceOption[];
+		composeRoutes?: Pick<ComposeProxyRoute, 'domain_id' | 'service' | 'container_port'>[];
+		gitDefault?: Pick<ComposeProxyRoute, 'service' | 'container_port'> | null;
 		/** `{{url}}`-style env markers and the routes they read. */
 		domainMarkers?: DomainMarkersDto | null;
 		onSaveComposeRoute?: (
@@ -134,6 +140,11 @@
 				candidate.service === route.service && candidate.container_port === route.container_port,
 		);
 		return siblings.length > 1 ? [] : markerVariables(domainId);
+	}
+
+	function routeFor(domain: DomainDto | null) {
+		if (domain?.is_local) return null;
+		return composeRoutes.find((route) => route.domain_id === domain?.id) ?? gitDefault;
 	}
 
 	function add(host = '') {
@@ -229,10 +240,12 @@
 			container_port?: number;
 		},
 	) {
-		const saved = editing ? await onUpdate(editing.id, input) : await onCreate(input);
+		const { service, container_port, ...domain } = input;
+		const request = gitDefault && service ? { ...domain, git_compose_service: service } : domain;
+		const saved = editing ? await onUpdate(editing.id, request) : await onCreate(request);
 		const domainId = editing?.id ?? saved?.id;
-		if (input.service && input.container_port && domainId && onSaveComposeRoute)
-			await onSaveComposeRoute(domainId, input.service, input.container_port);
+		if (!gitDefault && service && container_port && domainId && onSaveComposeRoute)
+			await onSaveComposeRoute(domainId, service, container_port);
 	}
 </script>
 
@@ -307,7 +320,7 @@
 				<span></span>
 			</div>
 			{#each ordered as domain, index (domain.id)}
-				{@const composeRoute = composeRoutes.find((candidate) => candidate.domain_id === domain.id)}
+				{@const composeRoute = routeFor(domain)}
 				{@const dnsCheck = dnsChecks[domain.id]}
 				<!-- The pencil's ::after covers the row, so the whole row edits;
 				     links and the DNS button sit above it with `relative z-10`. -->
@@ -452,13 +465,11 @@
 	{pinServers}
 	{onRandomSslipHost}
 	onCheckDns={onValidateHostDns}
-	{composeServices}
+	composeServices={gitDefault && !allowedHere('app.update') ? [] : composeServices}
 	serverAddress={server?.public_address ?? null}
 	existingHosts={domains.filter((domain) => !domain.path).map((domain) => domain.host)}
 	{initialHost}
-	composeRoute={editing
-		? (composeRoutes.find((route) => route.domain_id === editing?.id) ?? null)
-		: null}
+	composeRoute={routeFor(editing)}
 	deleteWarning={editing && orphanedByDelete(editing.id).length > 0
 		? t('projects.application_domains.delete_marker_warning', {
 				vars: orphanedByDelete(editing.id).join(', '),

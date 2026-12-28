@@ -1,5 +1,18 @@
+import type { ServerSummaryDto } from '#lib/clients/project-client.js';
 import { t } from '#lib/i18n/index.svelte.js';
 import { toast } from '#lib/utils/toast.js';
+
+export type TemplateFormProps<Created> = {
+	organizationId: string;
+	projectId: string;
+	environmentId: string;
+	takenNames: ReadonlySet<string>;
+	servers?: ServerSummaryDto[];
+	serverId: string;
+	onCreated: (created: Created) => Promise<void>;
+	onBack: () => void;
+	onCancel: () => void;
+};
 
 type NumberInput = number | '';
 

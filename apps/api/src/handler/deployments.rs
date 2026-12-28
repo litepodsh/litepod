@@ -724,15 +724,41 @@ fn authorize_certificate_assignment(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+pub struct DomainWrite<T> {
+    #[serde(flatten)]
+    domain: T,
+    git_compose_service: Option<String>,
+}
+
+impl<T> DomainWrite<T> {
+    fn authorized(self, app: &AppScope) -> Result<(T, Option<String>), AppError> {
+        if self.git_compose_service.is_some()
+            && !app.permissions.allows(
+                Permission::AppUpdate,
+                Target::Environment {
+                    project_id: &app.project_id,
+                    environment_id: &app.environment_id,
+                },
+            )
+        {
+            return Err(AppError::InsufficientPermissions);
+        }
+        Ok((self.domain, self.git_compose_service))
+    }
+}
+
 pub async fn create_domain_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppDomainsManage>,
-    Json(request): Json<CreateDomainRequest>,
+    Json(request): Json<DomainWrite<CreateDomainRequest>>,
 ) -> Result<impl IntoResponse, AppError> {
+    let (request, service) = request.authorized(&app)?;
     authorize_certificate_assignment(app.user.is_sysadmin, &request.certificate, None)?;
     let application_id = app.application_id;
     Ok(created(
-        deployment::domains::create(&state, &application_id, request).await?,
+        deployment::domains::create_routed(&state, &application_id, request, service.as_deref())
+            .await?,
     ))
 }
 
@@ -751,8 +777,9 @@ pub async fn update_domain_handler(
     RequireApp(app, _): RequireApp<perm::AppDomainsManage>,
     // The extractor covers the leading segments.
     Path((_, _, _, _, domain_id)): Path<DomainPath>,
-    Json(request): Json<UpdateDomainRequest>,
+    Json(request): Json<DomainWrite<UpdateDomainRequest>>,
 ) -> Result<impl IntoResponse, AppError> {
+    let (request, service) = request.authorized(&app)?;
     let current = deployment::domains::get(&state, &app.application_id, &domain_id).await?;
     authorize_certificate_assignment(
         app.user.is_sysadmin,
@@ -760,11 +787,12 @@ pub async fn update_domain_handler(
         current.certificate_id.as_deref(),
     )?;
     let application_id = app.application_id;
-    Ok(ok(deployment::domains::update(
+    Ok(ok(deployment::domains::update_routed(
         &state,
         &application_id,
         &domain_id,
         request,
+        service.as_deref(),
     )
     .await?))
 }
@@ -2198,6 +2226,25 @@ pub async fn get_stats_handler(
 mod tests {
     use super::{AppError, StreamAccessCache, logs_argv, missing_podman_resource, parse_log_line};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn git_compose_domain_write_preserves_certificate_fields() {
+        let request: super::DomainWrite<super::CreateDomainRequest> =
+            serde_json::from_value(serde_json::json!({
+                "host":"api.example.com", "port":8080, "git_compose_service":"backend",
+                "certificate_provider":"letsencrypt", "https":true
+            }))
+            .unwrap();
+        assert_eq!(request.git_compose_service.as_deref(), Some("backend"));
+        assert_eq!(
+            request.domain.certificate.certificate_provider.as_deref(),
+            Some("letsencrypt")
+        );
+        let legacy: super::DomainWrite<super::UpdateDomainRequest> =
+            serde_json::from_str(r#"{"port":3000}"#).unwrap();
+        assert!(legacy.git_compose_service.is_none());
+        assert_eq!(legacy.domain.port, Some(3000));
+    }
 
     #[test]
     fn recognizes_every_wording_podman_uses_for_a_resource_it_cannot_find() {

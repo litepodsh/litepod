@@ -272,16 +272,25 @@ pub(crate) async fn caddy_target(
     let Some(name) = container_name(state, application_id).await? else {
         return Ok(None);
     };
-    if !is_compose_stack(state, application_id).await? {
+    let source = super::super::source::get(state, application_id).await?;
+    if source.deploy_type != "compose" && !source.is_git_compose() {
         return Ok(Some((name, domain.port)));
     }
-    // A Compose deployment stores the *project* name, which is not a container.
-    // The domain's proxy route names the one service Caddy should reach.
-    let Some(route) = super::super::compose::proxy_routes::list(state, application_id)
-        .await?
-        .into_iter()
-        .find(|route| route.domain_id == domain.id)
-    else {
+    let route = super::super::compose::proxy_routes::get(state, application_id, &domain.id).await?;
+    if source.is_git_compose() {
+        let Some(route) = route else {
+            return Ok(Some((name, source.container_port.unwrap_or(domain.port))));
+        };
+        let public = source
+            .compose_public_service
+            .as_deref()
+            .ok_or_else(|| AppError::ValidationError("Compose public service is missing".into()))?;
+        let container =
+            super::super::git::compose::container_for_service(&name, public, &route.service);
+        return Ok(Some((container, i64::from(route.container_port))));
+    }
+    // Standalone Compose stores the project name and needs an explicit route.
+    let Some(route) = route else {
         return Ok(None);
     };
     let runtime_name = super::super::rollout::active_runtime_name(state, application_id)
@@ -315,13 +324,6 @@ async fn compose_service_is_host_network(
 
 /// Whether the application deploys as a Compose stack (catalog or pasted).
 pub async fn is_compose_application(
-    state: &SharedState,
-    application_id: &str,
-) -> Result<bool, AppError> {
-    is_compose_stack(state, application_id).await
-}
-
-pub(super) async fn is_compose_stack(
     state: &SharedState,
     application_id: &str,
 ) -> Result<bool, AppError> {
