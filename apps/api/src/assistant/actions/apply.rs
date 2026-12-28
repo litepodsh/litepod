@@ -270,6 +270,18 @@ pub(super) async fn apply_compose_file(
         .map_err(|error| AppError::InternalError(error.to_string()))?;
 
     let store = ComposeFileStore::new(&state.data_dir, &stored.application_id);
+    // The assistant only replaces the file; the Ports section stays as saved.
+    let mappings = store
+        .read_port_mappings()
+        .await
+        .map_err(AppError::InternalError)?;
+    crate::servers::port_conflicts::reject_new(
+        state,
+        &stored.application_id,
+        &arguments.compose,
+        &mappings,
+    )
+    .await?;
     store
         .write_content(&arguments.compose)
         .await

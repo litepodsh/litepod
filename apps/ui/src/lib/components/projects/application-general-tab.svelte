@@ -1004,8 +1004,7 @@
 					onContentChange={onComposeContentChange}
 					running={composeIsRunning}
 					{onCreateRuntimeVariables}
-					{templateDocsUrl}
-					showPortMappings={false} />
+					{templateDocsUrl} />
 			</div>
 		{:else if deployType === 'image'}
 			<div class="mt-5 grid gap-4">

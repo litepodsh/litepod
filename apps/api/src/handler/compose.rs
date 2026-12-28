@@ -114,6 +114,13 @@ pub async fn compose_content_put_handler(
             .map_err(AppError::ValidationError)?;
     }
     let store = ComposeFileStore::new(&state.data_dir, &application_id);
+    crate::servers::port_conflicts::reject_new(
+        &state,
+        &application_id,
+        &request.content,
+        &request.port_mappings,
+    )
+    .await?;
     store
         .write_content(&request.content)
         .await

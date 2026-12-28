@@ -1,6 +1,5 @@
-// Port-allocation helpers for the standalone Compose catalog path. The wiring
-// is staged but not yet wired into the request handler.
-#![allow(dead_code)]
+//! What a Compose file declares: its services and the host ports they publish,
+//! plus the comparison that finds two claims on the same host port.
 
 use std::collections::HashSet;
 
@@ -255,31 +254,35 @@ fn ips_overlap(left: Option<&str>, right: Option<&str>) -> bool {
     }
 }
 
-pub fn conflicts(
-    exposures: &[DirectExposure],
-    reserved: &HashSet<i64>,
-    occupied: &[OccupiedPort],
-) -> Vec<String> {
+impl DirectExposure {
+    pub fn overlaps(&self, host_ip: Option<&str>, published: &PortSpan, protocol: &str) -> bool {
+        self.protocol == protocol
+            && self.published.overlaps(published)
+            && ips_overlap(self.host_ip.as_deref(), host_ip)
+    }
+
+    pub fn label(&self) -> String {
+        format!(
+            "{} {}",
+            self.protocol.to_uppercase(),
+            self.published.display()
+        )
+    }
+}
+
+/// One message per exposure that asks for a host port somebody else holds.
+pub fn conflicts(exposures: &[DirectExposure], occupied: &[OccupiedPort]) -> Vec<String> {
     let mut errors = Vec::new();
     for exposure in exposures {
-        if (exposure.published.start..=exposure.published.end)
-            .any(|port| reserved.contains(&(port as i64)))
-        {
-            errors.push(format!(
-                "{} {} uses a litepod-reserved port",
-                exposure.protocol.to_uppercase(),
-                exposure.published.display()
-            ));
-        }
         for existing in occupied {
-            if exposure.protocol == existing.protocol
-                && exposure.published.overlaps(&existing.published)
-                && ips_overlap(exposure.host_ip.as_deref(), existing.host_ip.as_deref())
-            {
+            if exposure.overlaps(
+                existing.host_ip.as_deref(),
+                &existing.published,
+                &existing.protocol,
+            ) {
                 errors.push(format!(
-                    "{} {} is already used by {}",
-                    exposure.protocol.to_uppercase(),
-                    exposure.published.display(),
+                    "{} is already used by {}",
+                    exposure.label(),
                     existing.owner
                 ));
             }
@@ -357,12 +360,9 @@ mod tests {
     #[test]
     fn detects_protocol_aware_conflicts() {
         let exposure = parse_short_port("web", "33010:33010/tcp", false).unwrap();
-        let mut reserved = HashSet::new();
-        reserved.insert(80);
         assert!(
             conflicts(
                 &[exposure.clone()],
-                &reserved,
                 &[OccupiedPort {
                     owner: "other".into(),
                     host_ip: None,
@@ -379,7 +379,6 @@ mod tests {
         assert!(
             conflicts(
                 &[exposure],
-                &reserved,
                 &[OccupiedPort {
                     owner: "other".into(),
                     host_ip: None,
