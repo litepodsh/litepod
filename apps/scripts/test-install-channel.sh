@@ -50,10 +50,10 @@ can_change_channel stable next false
 can_change_channel next stable false
 assert_fails can_change_channel next stable true
 assert_fails parse_channel --unknown
-assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe] [--domain DOMAIN]' \
-	"$(bash -s -- --help < "${script_dir}/install.sh")"
-assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe] [--domain DOMAIN]' \
-	"$(bash "${script_dir}/install.sh" --help)"
+help_text="$(bash "${script_dir}/install.sh" --help)"
+assert_eq "${help_text}" "$(bash -s -- --help < "${script_dir}/install.sh")"
+assert_eq 'Usage: bash install.sh [--next | --stable] [--wipe] [--domain DOMAIN]' "${help_text%%$'\n'*}"
+[[ "$help_text" == *LITEPOD_PUBLIC_IP=*LITEPOD_HTTPS_DOMAIN=*LITEPOD_HOST_USER* ]]
 should_run_installer_main '' bash
 should_run_installer_main scripts/install.sh scripts/install.sh
 assert_fails should_run_installer_main scripts/install.sh bash

@@ -68,9 +68,10 @@ impl LocalSshConfig {
         private_key: String,
         fingerprint: String,
         known_hosts: String,
+        allow_root: bool,
     ) -> Result<Self, AppError> {
         if user.trim().is_empty()
-            || user == "root"
+            || (user.trim() == "root" && !allow_root)
             || private_key.trim().is_empty()
             || fingerprint.trim().is_empty()
             || known_hosts.trim().is_empty()
@@ -104,7 +105,16 @@ impl LocalSshConfig {
         let fingerprint = std::env::var("LITEPOD_LOCAL_SSH_FINGERPRINT").map_err(|_| missing())?;
         let private_key = std::fs::read_to_string(private_key_path).map_err(|_| missing())?;
         let known_hosts = std::fs::read_to_string(known_hosts_path).map_err(|_| missing())?;
-        Self::new(host, port, user, private_key, fingerprint, known_hosts)
+        let allow_root = std::env::var("LITEPOD_ALLOW_ROOT_CONSOLE").as_deref() == Ok("true");
+        Self::new(
+            host,
+            port,
+            user,
+            private_key,
+            fingerprint,
+            known_hosts,
+            allow_root,
+        )
     }
 }
 
@@ -408,8 +418,8 @@ mod tests {
     }
 
     #[test]
-    fn local_ssh_configuration_rejects_root_and_missing_material() {
-        let config = |user: &str, key: &str| {
+    fn local_ssh_configuration_requires_explicit_root_and_key_material() {
+        let config = |user: &str, key: &str, allow_root: bool| {
             LocalSshConfig::new(
                 "host.containers.internal".into(),
                 22,
@@ -417,12 +427,15 @@ mod tests {
                 key.into(),
                 "SHA256:pinned".into(),
                 "host.containers.internal ssh-ed25519 AAAA".into(),
+                allow_root,
             )
         };
-        assert!(config("root", "private").is_err());
-        assert!(config("installer", "").is_err());
+        assert!(config("root", "private", false).is_err());
+        assert!(config("root", "private", true).is_ok());
+        assert!(config("root", "", true).is_err());
+        assert!(config("installer", "", false).is_err());
         assert_eq!(
-            config("installer", "private").unwrap().target.user,
+            config("installer", "private", false).unwrap().target.user,
             "installer"
         );
     }
