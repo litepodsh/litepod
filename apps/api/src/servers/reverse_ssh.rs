@@ -218,6 +218,9 @@ async fn serve(listener: TcpListener, db: SqlitePool, keys: Vec<PrivateKey>) {
         let Ok(permit) = handshakes.clone().try_acquire_owned() else {
             continue;
         };
+        // run_stream bypasses russh’s listener: disable Nagle here so small
+        // forwarded requests need not wait for an ACK on the outer tunnel.
+        let _ = stream.set_nodelay(true);
         let (ready, connected) = tokio::sync::oneshot::channel();
         let handler = Tunnel {
             db: db.clone(),
@@ -418,10 +421,15 @@ impl server::Handler for Tunnel {
                 if !matches!(sqlx::query_scalar::<_,i64>("SELECT 1 FROM servers WHERE id = ? AND reverse_ssh = 1 AND ssh_port = ?")
                     .bind(&id).bind(i64::from(port)).fetch_optional(&db).await, Ok(Some(1))) { break; }
                 let Some((mut socket, peer)) = socket else { continue };
+                let _ = socket.set_nodelay(true);
                 let handle = handle.clone();
                 channels.spawn(async move {
                     if let Ok(channel) = handle.channel_open_forwarded_tcpip(LOCAL, port, LOCAL, u32::from(peer.port())).await {
-                        let _ = tokio::io::copy_bidirectional(&mut socket, &mut channel.into_stream()).await;
+                        // Match russh’s 32 KiB packet size without waiting for a full buffer.
+                        const PACKET: usize = 32 * 1024;
+                        let _ = tokio::io::copy_bidirectional_with_sizes(
+                            &mut socket, &mut channel.into_stream(), PACKET, PACKET,
+                        ).await;
                     }
                 });
             }
@@ -664,6 +672,18 @@ mod tests {
             remote.write_all(b"world").await.unwrap();
             stream.read_exact(&mut bytes).await.unwrap();
             assert_eq!(&bytes, b"world");
+            // Mix small messages with transfers spanning multiple SSH packets.
+            for size in [1, 131_073, 17] {
+                let payload = vec![42; size];
+                let mut received = vec![0; size];
+                tokio::try_join!(stream.write_all(&payload), remote.read_exact(&mut received))
+                    .unwrap();
+                assert_eq!(received, payload);
+                received.fill(0);
+                tokio::try_join!(remote.write_all(&payload), stream.read_exact(&mut received))
+                    .unwrap();
+                assert_eq!(received, payload);
+            }
             // A second SSH server behind the tunnel exercises Litepod's normal key scan.
             let inner = tokio::spawn(serve(
                 destination,
