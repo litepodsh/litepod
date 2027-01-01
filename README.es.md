@@ -57,7 +57,9 @@ Conecta tu propio agente (Claude, Cursor, …) a `/api/v1/organizations/{organiz
   - **`repositories`** — lista y busca los repositorios que ven los proveedores Git de la organización (privados incluidos), o las ramas de uno con `git_url`.
   - **`url`** — lee una página HTTPS pública como texto (un README, un `compose.yml`); una dirección de repositorio o archivo de github.com devuelve el README o el archivo en crudo. Las respuestas tienen tamaño limitado, se marcan como datos no confiables y se rechazan las direcciones internas.
   - **`web_search`** — busca en la web con el proveedor que la organización configuró en los ajustes del asistente: una instancia de SearXNG propia o una clave de Brave Search API. Apagada hasta que un owner agregue una; la clave se cifra y no se vuelve a mostrar (solo se puede desactivar o eliminar). Los resultados se marcan como datos no confiables. Por MCP solo aparece cuando un owner la configuró y la activó: por defecto se usa la búsqueda web de tu propio agente.
-  - **`wait_deployment`** — espera hasta 55 segundos a que una aplicación no tenga despliegues en cola ni en curso, y devuelve su estado final, el error y sus dominios con la salud de la ruta.
+  - **`wait`** — hace una pausa fija de 1 a 60 segundos sin consultar los logs. Por ejemplo, llama a `get` con `{"resource":"wait","timeout_seconds":30}`.
+  - **`wait_deployment`** — llama a `get` con `{"resource":"wait_deployment","application":"api"}`. Responde en cuanto no quedan despliegues en cola ni en curso, con el estado, el error y los dominios. Si devuelve `finished: false`, repite la llamada. Puedes fijar el límite con `timeout_seconds` (1 a 60).
+  - **`deployments`** — muestra las últimas 10 ejecuciones con su duración en milisegundos y el valor de `recommended_wait_seconds` que usa `wait_deployment` por defecto. Se calcula con la mediana de los despliegues exitosos de esa aplicación, redondeada hacia arriba y limitada a entre 30 y 55 segundos. Sin historial útil se usan 45 segundos.
 - **`exec`** cambia. Todas las acciones se ejecutan al instante y devuelven su resultado: iniciar y detener, definir o borrar variables de entorno, redesplegar, reiniciar, volver a un despliegue anterior, editar el compose o el origen, agregar, editar o borrar dominios, actualizar los ajustes de una aplicación, crear, renombrar o borrar proyectos y aplicaciones (vacías o Compose).
   - **Iconos** — `create_project`, `create_application`, `update_project` y `update_application` aceptan el nombre de un icono de Lucide (`icon`), una imagen HTTPS pública que Litepod descarga y conserva (`icon_url`, con direcciones internas rechazadas), la imagen en la llamada (`icon_base64`) o una `upload_url` de un solo uso (`icon_upload`). Se recomienda PNG, WebP o SVG cuadrado de 512x512, hasta 2 MiB. Sin ninguno, un proyecto o aplicación nuevos reciben un icono al azar de la lista.
   - **`deploy_static_site`** — una sola llamada para un sitio estático completo: proyecto (existente o nuevo), aplicación, subida, despliegue y un dominio HTTPS opcional. El agente recibe una `upload_url` de un solo uso y sube el sitio (hasta 10 MB) con `curl -T site.zip <upload_url>`.
@@ -68,7 +70,7 @@ Conecta tu propio agente (Claude, Cursor, …) a `/api/v1/organizations/{organiz
 
   - **`deploy_compose`** — una sola llamada para una aplicación Compose a partir de un archivo que escribe el agente: proyecto (existente o nuevo), el compose, un `.env` opcional y el despliegue.
 
-  Tras iniciar un despliegue, el agente llama a `wait_deployment` hasta que el despliegue termina y avisa.
+  Tras iniciar un despliegue, el agente usa `get wait_deployment` para seguir el progreso sin consultar los logs repetidamente.
 
 ## Capturas
 

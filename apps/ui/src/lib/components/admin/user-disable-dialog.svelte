@@ -2,6 +2,7 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { setAdminUserDisabled, type UserWithOrgs } from '#lib/clients/admin-users-client.js';
+	import ReactivationRequest from './reactivation-request.svelte';
 	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 
@@ -58,6 +59,7 @@
 					: ''}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
+		{#if user}<ReactivationRequest {user} />{/if}
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel disabled={busy}>{t('organizations.common.cancel')}</AlertDialog.Cancel>
 			<Button

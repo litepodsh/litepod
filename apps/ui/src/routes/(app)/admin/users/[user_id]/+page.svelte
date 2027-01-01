@@ -9,6 +9,7 @@
 	import AdminSortHeader from '#lib/components/admin/admin-sort-header.svelte';
 	import { createAdminTableSort } from '#lib/components/admin/admin-table-sort.svelte.js';
 	import UserDisableDialog from '#lib/components/admin/user-disable-dialog.svelte';
+	import ReactivationRequest from '#lib/components/admin/reactivation-request.svelte';
 	import SecurityEventsTable from '#lib/components/admin/security-events-table.svelte';
 	import UserMcpConnections from '#lib/components/admin/user-mcp-connections.svelte';
 	import {
@@ -74,7 +75,8 @@
 	}
 
 	function applyDisabled(_userId: string, disabled: boolean) {
-		if (user) user = { ...user, disabled };
+		if (user)
+			user = { ...user, disabled, reactivation_requested_at: null, reactivation_message: null };
 	}
 </script>
 
@@ -124,6 +126,8 @@
 				{/if}
 			</div>
 		</header>
+
+		<ReactivationRequest {user} />
 
 		<dl class="grid gap-3 rounded-md border p-4 text-sm sm:grid-cols-2">
 			<div>

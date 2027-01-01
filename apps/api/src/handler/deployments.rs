@@ -724,15 +724,41 @@ fn authorize_certificate_assignment(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+pub struct DomainWrite<T> {
+    #[serde(flatten)]
+    domain: T,
+    git_compose_service: Option<String>,
+}
+
+impl<T> DomainWrite<T> {
+    fn authorized(self, app: &AppScope) -> Result<(T, Option<String>), AppError> {
+        if self.git_compose_service.is_some()
+            && !app.permissions.allows(
+                Permission::AppUpdate,
+                Target::Environment {
+                    project_id: &app.project_id,
+                    environment_id: &app.environment_id,
+                },
+            )
+        {
+            return Err(AppError::InsufficientPermissions);
+        }
+        Ok((self.domain, self.git_compose_service))
+    }
+}
+
 pub async fn create_domain_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppDomainsManage>,
-    Json(request): Json<CreateDomainRequest>,
+    Json(request): Json<DomainWrite<CreateDomainRequest>>,
 ) -> Result<impl IntoResponse, AppError> {
+    let (request, service) = request.authorized(&app)?;
     authorize_certificate_assignment(app.user.is_sysadmin, &request.certificate, None)?;
     let application_id = app.application_id;
     Ok(created(
-        deployment::domains::create(&state, &application_id, request).await?,
+        deployment::domains::create_routed(&state, &application_id, request, service.as_deref())
+            .await?,
     ))
 }
 
@@ -751,8 +777,9 @@ pub async fn update_domain_handler(
     RequireApp(app, _): RequireApp<perm::AppDomainsManage>,
     // The extractor covers the leading segments.
     Path((_, _, _, _, domain_id)): Path<DomainPath>,
-    Json(request): Json<UpdateDomainRequest>,
+    Json(request): Json<DomainWrite<UpdateDomainRequest>>,
 ) -> Result<impl IntoResponse, AppError> {
+    let (request, service) = request.authorized(&app)?;
     let current = deployment::domains::get(&state, &app.application_id, &domain_id).await?;
     authorize_certificate_assignment(
         app.user.is_sysadmin,
@@ -760,11 +787,12 @@ pub async fn update_domain_handler(
         current.certificate_id.as_deref(),
     )?;
     let application_id = app.application_id;
-    Ok(ok(deployment::domains::update(
+    Ok(ok(deployment::domains::update_routed(
         &state,
         &application_id,
         &domain_id,
         request,
+        service.as_deref(),
     )
     .await?))
 }
@@ -780,16 +808,24 @@ pub async fn delete_domain_handler(
     Ok(ok(()))
 }
 
-pub async fn upload_artifact_handler(
-    State(state): State<SharedState>,
-    RequireApp(app, _): RequireApp<perm::AppUpdate>,
-    mut multipart: Multipart,
-) -> Result<impl IntoResponse, AppError> {
-    let application_id = app.application_id;
+pub(crate) fn artifact_body_limit() -> axum::extract::DefaultBodyLimit {
+    // Reserve space for multipart headers and boundaries, not extra file bytes.
+    axum::extract::DefaultBodyLimit::max(MAX_ARTIFACT_BYTES + 1024 * 1024)
+}
+
+fn artifact_upload_error(error: axum::extract::multipart::MultipartError) -> AppError {
+    if error.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
+        AppError::ValidationError("Artifact exceeds the 100 MiB upload limit".into())
+    } else {
+        AppError::ValidationError(format!("Invalid multipart upload: {error}"))
+    }
+}
+
+async fn read_artifact(mut multipart: Multipart) -> Result<(String, axum::body::Bytes), AppError> {
     let field = multipart
         .next_field()
         .await
-        .map_err(|e| AppError::ValidationError(format!("Invalid multipart upload: {e}")))?
+        .map_err(artifact_upload_error)?
         .ok_or_else(|| AppError::ValidationError("Choose one artifact to upload".into()))?;
     if field.name() != Some("artifact") {
         return Err(AppError::ValidationError(
@@ -797,10 +833,7 @@ pub async fn upload_artifact_handler(
         ));
     }
     let filename = field.file_name().unwrap_or("application").to_owned();
-    let bytes = field
-        .bytes()
-        .await
-        .map_err(|e| AppError::ValidationError(format!("Could not read upload: {e}")))?;
+    let bytes = field.bytes().await.map_err(artifact_upload_error)?;
     if bytes.len() > MAX_ARTIFACT_BYTES {
         return Err(AppError::ValidationError(
             "Artifact exceeds the 100 MiB upload limit".into(),
@@ -809,15 +842,24 @@ pub async fn upload_artifact_handler(
     if multipart
         .next_field()
         .await
-        .map_err(|e| AppError::ValidationError(format!("Invalid multipart upload: {e}")))?
+        .map_err(artifact_upload_error)?
         .is_some()
     {
         return Err(AppError::ValidationError(
             "Upload exactly one artifact".into(),
         ));
     }
+    Ok((filename, bytes))
+}
+
+pub async fn upload_artifact_handler(
+    State(state): State<SharedState>,
+    RequireApp(app, _): RequireApp<perm::AppUpdate>,
+    multipart: Multipart,
+) -> Result<impl IntoResponse, AppError> {
+    let (filename, bytes) = read_artifact(multipart).await?;
     Ok(created(
-        deployment::save_artifact(&state, &application_id, filename, bytes.to_vec()).await?,
+        deployment::save_artifact(&state, &app.application_id, filename, bytes.to_vec()).await?,
     ))
 }
 
@@ -1133,6 +1175,23 @@ pub async fn rollback_deployment_run_handler(
     .await
     .ok();
     Ok(Json(serde_json::json!({ "error": null, "data": job })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct ComposeRetentionRequest {
+    compose_retention: i32,
+}
+
+pub async fn set_compose_retention_handler(
+    State(state): State<SharedState>,
+    RequireApp(app, _): RequireApp<perm::AppUpdate>,
+    Json(request): Json<ComposeRetentionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    deployment::compose_retention::set(&state, &app.application_id, request.compose_retention)
+        .await?;
+    Ok(ok(
+        deployment::source::get(&state, &app.application_id).await?
+    ))
 }
 
 pub async fn set_clean_build_handler(
@@ -2198,6 +2257,70 @@ pub async fn get_stats_handler(
 mod tests {
     use super::{AppError, StreamAccessCache, logs_argv, missing_podman_resource, parse_log_line};
     use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn artifact_upload_limits() {
+        use axum::{Router, body::Body, http::Request, routing::post};
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route(
+                "/artifact",
+                post(|form| async move {
+                    super::read_artifact(form)
+                        .await
+                        .map(|(_, bytes)| bytes.len().to_string())
+                })
+                .layer(super::artifact_body_limit()),
+            )
+            .route("/other", post(|_: axum::body::Bytes| async {}));
+        const MIB: usize = 1024 * 1024;
+        for (path, field, size, status, expected) in [
+            ("/artifact", "artifact", MIB, 200, "1048576"),
+            ("/artifact", "artifact", 5 * MIB, 200, "5242880"),
+            ("/artifact", "artifact", 100 * MIB, 200, "104857600"),
+            ("/artifact", "artifact", 100 * MIB + 1, 422, "100 MiB"),
+            ("/artifact", "artifact", 101 * MIB, 422, "100 MiB"),
+            ("/artifact", "wrong", 1, 422, "must be named artifact"),
+            ("/other", "artifact", 3 * MIB, 413, ""),
+        ] {
+            let mut body = format!("--abc\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"app\"\r\n\r\n").into_bytes();
+            body.resize(body.len() + size, 0);
+            body.extend_from_slice(b"\r\n--abc--\r\n");
+            let request = Request::post(path)
+                .header("content-type", "multipart/form-data; boundary=abc")
+                .body(Body::from(body))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status, "{path} {size}");
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&bytes).contains(expected),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn git_compose_domain_write_preserves_certificate_fields() {
+        let request: super::DomainWrite<super::CreateDomainRequest> =
+            serde_json::from_value(serde_json::json!({
+                "host":"api.example.com", "port":8080, "git_compose_service":"backend",
+                "certificate_provider":"letsencrypt", "https":true
+            }))
+            .unwrap();
+        assert_eq!(request.git_compose_service.as_deref(), Some("backend"));
+        assert_eq!(
+            request.domain.certificate.certificate_provider.as_deref(),
+            Some("letsencrypt")
+        );
+        let legacy: super::DomainWrite<super::UpdateDomainRequest> =
+            serde_json::from_str(r#"{"port":3000}"#).unwrap();
+        assert!(legacy.git_compose_service.is_none());
+        assert_eq!(legacy.domain.port, Some(3000));
+    }
 
     #[test]
     fn recognizes_every_wording_podman_uses_for_a_resource_it_cannot_find() {

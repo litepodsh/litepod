@@ -349,10 +349,9 @@ pub(crate) async fn domain_endpoint(
     else {
         return Ok(None);
     };
-    let route = crate::deployment::compose::proxy_routes::list(state, &domain.application_id)
-        .await?
-        .into_iter()
-        .find(|route| route.domain_id == domain.id);
+    let route =
+        crate::deployment::compose::proxy_routes::get(state, &domain.application_id, &domain.id)
+            .await?;
     match route {
         Some(route) => {
             runtime_endpoints::get_for_service(

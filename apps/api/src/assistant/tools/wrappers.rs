@@ -44,15 +44,14 @@ impl ToolRunContext {
 #[allow(dead_code)] // wired by the rig service in the next migration step.
 pub fn wrap(def: ToolDefinition) -> DynamicTool {
     let name = def.function.name.to_owned();
-    DynamicTool::new(
+    DynamicTool::new_with_context(
         name.clone(),
         def.function.description,
         def.function.parameters,
         move |context: &mut ToolContext, arguments: serde_json::Value| {
             let run_context = context
-                .require::<ToolRunContext>()
-                .map(Clone::clone)
-                .map_err(|error| ToolExecutionError::other(error.to_string()));
+                .scope::<ToolRunContext>()
+                .ok_or_else(|| ToolExecutionError::other("Missing authenticated tool scope"));
             let name = name.clone();
 
             Box::pin(async move {
@@ -68,17 +67,31 @@ pub fn wrap(def: ToolDefinition) -> DynamicTool {
                     &arguments,
                 )
                 .await;
-                Ok(ToolOutput::text(to_output(context, outcome)))
+                Ok(ToolOutput::text(to_output(context, outcome)?))
             })
         },
     )
 }
 
-#[allow(dead_code)] // reached through `wrap` once the rig service is active.
-fn to_output(context: &mut ToolContext, outcome: ToolOutcome) -> String {
-    context.insert_result(outcome.action);
-    context.insert_result(outcome.choices);
-    tools::truncate(outcome.result)
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ToolMetadata {
+    pub action: Option<crate::assistant::actions::ActionDto>,
+    pub choices: Vec<String>,
+}
+impl rig::tool::ContextValue for ToolMetadata {
+    const KEY: &'static str = "litepod.tool_metadata";
+}
+fn to_output(
+    context: &mut ToolContext,
+    outcome: ToolOutcome,
+) -> Result<String, ToolExecutionError> {
+    context
+        .insert_result(ToolMetadata {
+            action: outcome.action,
+            choices: outcome.choices,
+        })
+        .map_err(|err| ToolExecutionError::other(err.to_string()))?;
+    Ok(tools::truncate(outcome.result))
 }
 
 #[cfg(test)]
@@ -114,8 +127,7 @@ mod tests {
     #[tokio::test]
     async fn wrapped_tool_receives_host_only_turn_context() {
         let (state, path) = test_state().await;
-        let mut context = ToolContext::new();
-        context.insert(ToolRunContext::new(
+        let mut context = ToolContext::new().with_scope(std::sync::Arc::new(ToolRunContext::new(
             state.clone(),
             "organization-a".into(),
             "conversation-a".into(),
@@ -127,7 +139,7 @@ mod tests {
                 token_id: None,
                 token_name: None,
             },
-        ));
+        )));
         let tools = ToolSet::from_dynamic_tools(
             crate::assistant::tools::definitions()
                 .into_iter()

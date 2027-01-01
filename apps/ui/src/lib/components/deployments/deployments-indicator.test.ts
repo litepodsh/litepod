@@ -5,6 +5,21 @@ import { allowed } from '#lib/state/permissions.svelte.js';
 import { api } from '#lib/clients/base-client.js';
 import DeploymentsIndicator from './deployments-indicator.svelte';
 
+// The widget carousel needs browser APIs that jsdom lacks, one of them at import time.
+vi.hoisted(() => {
+	class Observer {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	}
+	Object.assign(window, {
+		matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+		IntersectionObserver: Observer,
+		ResizeObserver: Observer,
+	});
+	Object.assign(globalThis, { IntersectionObserver: Observer, ResizeObserver: Observer });
+});
+
 vi.mock('#lib/clients/project-client.js', () => ({
 	getDeploymentActivity: vi.fn(),
 	listDeploymentQueue: async () => [],
@@ -48,6 +63,10 @@ it('shows a quiet day and refreshes both outcomes on the existing queue stream',
 	expect(link.querySelector('strong')?.textContent?.trim()).toBe('28');
 	expect(link.querySelectorAll('[aria-hidden=true] > span > span.bg-destructive')).toHaveLength(1);
 	expect(link.querySelectorAll('[aria-hidden=true] > span > span.bg-success')).toHaveLength(4);
+	const successes = link.querySelectorAll<HTMLElement>('.bg-success');
+	expect(successes[0].style.maskImage).toContain('data:image/svg+xml');
+	expect(successes[3].style.maskImage).toBe('');
+	expect(link.querySelector<HTMLElement>('.bg-destructive')!.style.maskImage).toBe('');
 	unmount();
 	expect(events.close).toHaveBeenCalled();
 });
@@ -79,6 +98,15 @@ it('loads only the selected widget, switches with arrows and restores it after r
 	expect(screen.getByText('25%')).toBeTruthy();
 	expect(screen.getByText('75%')).toBeTruthy();
 	expect(screen.getByText('—')).toBeTruthy();
+	const meters = screen.getByRole('link').querySelectorAll('.segments');
+	const ram = meters[1].querySelectorAll<HTMLElement>('.bg-chart-3');
+	expect(ram).toHaveLength(19);
+	expect(ram[0].style.maskImage).toContain('data:image/svg+xml');
+	expect(ram[13].style.maskImage).toContain('data:image/svg+xml');
+	expect(ram[13].style.maskImage).not.toBe(ram[0].style.maskImage);
+	expect(ram[14].style.maskImage).toBe('');
+	expect(ram[18].style.maskImage).toBe('');
+	expect(meters[2].querySelector('.bg-warning')).toBeNull();
 	expect(screen.getByRole('link').getAttribute('href')).toBe('/organizations/org/servers/remote');
 	await fireEvent.keyDown(server, { key: 'ArrowRight' });
 	await screen.findByText(/142 ms/);

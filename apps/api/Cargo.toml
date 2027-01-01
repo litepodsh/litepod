@@ -94,8 +94,8 @@ rust-s3 = { version = "0.38", default-features = false, features = ["tokio-rustl
 redis = { version = "1.6", features = ["tokio-comp", "connection-manager"] }
 portable-pty = "0.9.0"
 # Depend on the two Rig crates we use, without locking optional vector stores and local inference.
-rig = { package = "rig-core", version = "=0.42.0" }
-rig-agent = "=0.42.0"
+rig = { package = "rig-core", version = "=0.43.0" }
+rig-agent = "=0.43.0"
 openidconnect = "4"
 hickory-resolver = "0.26"
 samael = { version = "0.0.22", optional = true }

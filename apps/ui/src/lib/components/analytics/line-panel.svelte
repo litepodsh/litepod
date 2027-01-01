@@ -163,8 +163,8 @@
 				{#each series as s, index (s.label)}
 					<g class={s.color}>
 						{#if index === 0}
+							<ChartDither id="{uid}-dots" area />
 							<defs>
-								<ChartDither id="{uid}-dots" area />
 								<linearGradient id="{uid}-fade" x1="0" y1="0" x2="0" y2="1">
 									<stop stop-color="white" />
 									<stop offset="1" stop-color="white" stop-opacity=".12" />

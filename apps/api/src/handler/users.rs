@@ -355,6 +355,14 @@ async fn apply_disabled(
     )
     .await;
 
+    // Like the welcome email, only Litepod Cloud writes to its users.
+    if state.is_cloud && !disabled {
+        tokio::spawn(crate::users::reactivation::notify_enabled(
+            state.clone(),
+            user_id.to_owned(),
+        ));
+    }
+
     Ok(())
 }
 

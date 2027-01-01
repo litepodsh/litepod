@@ -463,7 +463,7 @@ pub struct CreateDomainRequest {
     pub server_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct UpdateDomainRequest {
     #[serde(flatten)]
     pub certificate: crate::deployment::certificates::CertificateRequest,
@@ -521,6 +521,8 @@ pub struct SourceConfigDto {
     pub container_port: Option<i64>,
     /// Redeploy on every push to `git_branch`. Requires a GitHub App provider.
     pub auto_deploy: bool,
+    /// Previous production Compose projects to keep running (-1 for all).
+    pub compose_retention: i32,
     /// Comma-separated path prefixes. When set, a push only triggers auto-deploy
     /// if it touched a file under one of these paths (monorepo scoping). `None`
     /// or empty means any push to `git_branch` redeploys, as before.

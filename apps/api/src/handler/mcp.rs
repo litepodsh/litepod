@@ -214,7 +214,7 @@ async fn call(state: &SharedState, org: &OrgScope, params: &Value) -> Result<Val
 
     let is_error = serde_json::from_str::<Value>(&outcome.result)
         .ok()
-        .is_some_and(|result| result.get("error").is_some());
+        .is_some_and(|result| !result["error"].is_null());
     Ok(protocol::tool_result(
         tools::truncate(outcome.result),
         is_error,
@@ -346,6 +346,72 @@ mod tests {
         assert_eq!(reply["result"]["isError"], false, "{reply}");
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("organization-a-project"), "{text}");
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn fixed_wait_requires_a_bounded_duration_and_needs_no_application() {
+        let (router, path) = router("editor", true).await;
+        let wait = async |seconds: Value| {
+            let params = json!({ "name": "get", "arguments": { "resource": "wait", "timeout_seconds": seconds } });
+            let (_, reply) = send(&router, "organization-a", call(1, "tools/call", params)).await;
+            reply["result"].clone()
+        };
+        for invalid in [Value::Null, json!(0), json!(1.5), json!(61)] {
+            assert_eq!(wait(invalid).await["isError"], true);
+        }
+        let start = std::time::Instant::now();
+        assert_eq!(wait(json!(1)).await["isError"], false);
+        assert!(start.elapsed() >= std::time::Duration::from_secs(1));
+        crate::testing::cleanup_database(&path);
+    }
+
+    #[tokio::test]
+    async fn deployment_wait_uses_the_apps_successful_runs_unless_overridden() {
+        let (state, path) = crate::testing::test_state().await;
+        let org = crate::testing::granted("organization-a", "editor", 2);
+        let (project, environment, app) =
+            crate::testing::seed_application(&state, "organization-a").await;
+        let read = async |resource: &str, timeout: Option<u64>| {
+            let mut arguments = json!({ "resource": resource, "application": app });
+            if let Some(seconds) = timeout {
+                arguments["timeout_seconds"] = json!(seconds);
+            }
+            let params = json!({ "name": "get", "arguments": arguments });
+            let result = super::call(&state, &org, &params).await.unwrap();
+            assert_eq!(result["isError"], false, "{result}");
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(read("wait_deployment", None).await["timeout_seconds"], 45);
+        sqlx::query(
+            "INSERT INTO application_deployment_runs (id, application_id, source_type, build_method, status, started_at, finished_at, triggered_by) VALUES
+             ('a', ?1, 'git', 'docker', 'succeeded', 0, 32000, 'manual_deploy'),
+             ('b', ?1, 'git', 'docker', 'succeeded', 0, 41001, 'manual_deploy'),
+             ('c', ?1, 'git', 'docker', 'succeeded', 0, 190000, 'manual_deploy'),
+             ('d', ?1, 'git', 'docker', 'failed', 0, 500, 'manual_deploy'),
+             ('e', ?1, 'git', 'docker', 'succeeded', 0, 100, 'manual_stop'),
+             ('f', ?1, 'git', 'docker', 'building', 1, NULL, 'manual_deploy')",
+        ).bind(&app).execute(&state.db).await.unwrap();
+        assert_eq!(
+            read("deployments", None).await["recommended_wait_seconds"],
+            42
+        );
+        assert_eq!(read("wait_deployment", None).await["timeout_seconds"], 42);
+        let idle = read("wait_deployment", Some(60)).await;
+        assert_eq!(idle["timeout_seconds"], 60);
+        assert_eq!(idle["finished"], true);
+
+        sqlx::query("UPDATE application_deployment_runs SET status = 'canceled' WHERE id = 'c'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(read("wait_deployment", None).await["timeout_seconds"], 37);
+
+        sqlx::query(
+            "INSERT INTO deployment_jobs (id, application_id, project_id, environment_id, organization_id, run_id, source_type, source_snapshot, build_method, build_snapshot, status, queued_at)
+             VALUES ('job', ?1, ?2, ?3, 'organization-a', 'f', 'git', '{}', 'docker', '{}', 'queued', 1)",
+        ).bind(&app).bind(project).bind(environment).execute(&state.db).await.unwrap();
+        assert_eq!(read("wait_deployment", Some(1)).await["finished"], false);
         crate::testing::cleanup_database(&path);
     }
 

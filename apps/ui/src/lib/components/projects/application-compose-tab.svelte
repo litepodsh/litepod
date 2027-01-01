@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { useNameWarning } from '#lib/hooks/use-name-warning.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -34,7 +35,7 @@
 		hasRootVolumesBlock,
 	} from '#lib/utils/compose-volumes.js';
 	import { hasDeprecatedComposeVersion } from '#lib/utils/compose-version.js';
-	import { findReservedServices } from '#lib/utils/compose-reserved-services.js';
+	import { findReservedServices, findServices } from '#lib/utils/compose-reserved-services.js';
 	import { deployLabel } from '#lib/utils/deploy-label.js';
 	import { toast, toastError } from '#lib/utils/toast.js';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -112,7 +113,9 @@
 	let undeclaredVolumes = $derived(extractUndeclaredVolumes(content));
 	let hasVolumesBlock = $derived(hasRootVolumesBlock(content));
 	let deprecatedVersion = $derived(hasDeprecatedComposeVersion(content));
-	let reservedServices = $derived(findReservedServices(content));
+	const conflicts = $derived(findReservedServices(content));
+	const showWarning = useNameWarning(() => (conflicts.length ? content : ''));
+	const reservedServices = $derived(showWarning() ? conflicts : []);
 	// Swapping a bind for a named volume is only half the fix — the name also has
 	// to be declared at the root, and the block may not exist yet.
 	let volumeDeclaration = $derived.by(() => {
@@ -128,23 +131,7 @@
 	});
 	let creatableVariables = $derived(missingVariables.filter((variable) => variable.creatable));
 
-	let availableServices = $derived.by(() => {
-		const lines = (content || '').split('\n');
-		const services: string[] = [];
-		let inServices = false;
-		for (const line of lines) {
-			if (line.trim().startsWith('services:')) {
-				inServices = true;
-				continue;
-			}
-			if (inServices) {
-				const match = line.trim().match(/^([\w-]+):/);
-				if (match && line.startsWith('  ')) services.push(match[1]);
-				else if (line.trim() !== '' && !line.startsWith(' ')) inServices = false;
-			}
-		}
-		return services;
-	});
+	let availableServices = $derived(findServices(content).map((service) => service.name));
 	let serviceItems = $derived<SearchableDropdownItem[]>(
 		availableServices.map((service) => ({
 			value: service,
@@ -475,14 +462,11 @@
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={busy || reservedServices.length > 0}
+					disabled={busy || conflicts.length > 0}
 					onclick={handleSave}>{t('projects.application_compose.save')}</Button>
 				<Button
 					size="sm"
-					disabled={busy ||
-						!content.trim() ||
-						deprecatedVersion.found ||
-						reservedServices.length > 0}
+					disabled={busy || !content.trim() || deprecatedVersion.found || conflicts.length > 0}
 					onclick={handleDeploy}>
 					<RocketIcon class="size-4" />
 					{deployLabel(running)}

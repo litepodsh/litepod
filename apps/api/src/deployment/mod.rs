@@ -3,6 +3,7 @@ pub mod boot;
 pub mod caddy_admin;
 pub mod certificates;
 pub mod compose;
+pub mod compose_retention;
 pub mod compose_standalone;
 pub mod deploy_hook;
 pub mod dns_validation;

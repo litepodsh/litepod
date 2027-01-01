@@ -14,6 +14,7 @@ pub const RESOURCES: &[&str] = &[
     "applications",
     "environment",
     "deployments",
+    "wait",
     "wait_deployment",
     "deployment_logs",
     "containers",

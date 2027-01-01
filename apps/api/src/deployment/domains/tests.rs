@@ -2618,3 +2618,115 @@ async fn a_grpc_domain_is_stored_and_kept_across_updates() {
     assert!(!is_grpc(&state, &created.id).await.unwrap());
     cleanup(path);
 }
+
+#[tokio::test]
+async fn git_compose_domain_routes_follow_the_active_release() {
+    let (mut state, path) = test_state(false).await;
+    let data = path.with_extension("data");
+    Arc::get_mut(&mut state).unwrap().data_dir = data.clone();
+    let app = "application-1";
+    sqlx::query("UPDATE applications SET deploy_type='git', build_method='compose', compose_public_service='web', compose_file_path='infra/compose.yml', container_port=3000 WHERE id=?")
+        .bind(app).execute(&state.db).await.unwrap();
+    let repo = crate::deployment::git::repo_dir(&state, app);
+    std::fs::create_dir_all(repo.join("infra")).unwrap();
+    std::fs::write(
+        repo.join("infra/compose.yml"),
+        "services: {web: {expose: [3000]}, backend: {expose: [8080]}}",
+    )
+    .unwrap();
+    let web = create(
+        &state,
+        app,
+        path_request("app.example.com", None, 3000, Some(true)),
+    )
+    .await
+    .unwrap();
+    let source = crate::deployment::source::get(&state, app).await.unwrap();
+    let catalog = crate::deployment::git::compose::catalog(&state, app, &source)
+        .await
+        .unwrap()
+        .unwrap();
+    let backend = catalog
+        .services
+        .iter()
+        .find(|s| s.name == "backend")
+        .unwrap();
+    assert_eq!(backend.suggested_internal_ports, [8080]);
+    assert_eq!(read_stale(&state).await, 0);
+    let request = || path_request("api.example.com", None, 8080, Some(true));
+    assert!(matches!(
+        create_routed(&state, app, request(), Some("API")).await,
+        Err(AppError::ValidationError(message)) if message.contains("reserved")
+    ));
+    assert!(
+        create_routed(&state, app, request(), Some("missing"))
+            .await
+            .is_err()
+    );
+    // Over MCP nobody names the service: the port picks it, not the public one.
+    let service = async |domain_id, host, port| {
+        crate::deployment::git::compose::service_for_domain(&state, app, domain_id, host, port)
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        service(None, "api.example.com", 8080).await.as_deref(),
+        Some("backend")
+    );
+    assert_eq!(
+        service(None, "api.example.com", 9999).await.as_deref(),
+        Some("web")
+    );
+    assert_eq!(service(None, "localhost", 8080).await, None);
+    let api = create_routed(&state, app, request(), Some("backend"))
+        .await
+        .unwrap();
+    assert_eq!(
+        service(Some(&api.id), "api.example.com", 9999)
+            .await
+            .as_deref(),
+        Some("backend")
+    );
+    assert_eq!(list(&state, app).await.unwrap().len(), 2);
+    assert_eq!(read_stale(&state).await, 1);
+    mark_running(&state, "app-release-abc-public").await;
+    assert_eq!(
+        caddy_target(&state, app, &web).await.unwrap(),
+        Some(("app-release-abc-public".into(), 3000))
+    );
+    assert_eq!(
+        caddy_target(&state, app, &api).await.unwrap(),
+        Some(("app-release-abc-svc-backend".into(), 8080))
+    );
+    mark_running(&state, "app-release-def-public").await;
+    assert_eq!(
+        caddy_target(&state, app, &api).await.unwrap(),
+        Some(("app-release-def-svc-backend".into(), 8080))
+    );
+    assert!(
+        update_routed(
+            &state,
+            app,
+            &api.id,
+            path_update(None, None),
+            Some("missing")
+        )
+        .await
+        .is_err()
+    );
+    // The test Caddy is unreachable. Both the port and the service must roll back.
+    let mut change = path_update(None, None);
+    change.port = Some(3000);
+    assert!(
+        update_routed(&state, app, &api.id, change, Some("web"))
+            .await
+            .is_err()
+    );
+    assert_eq!(get(&state, app, &api.id).await.unwrap().port, 8080);
+    assert_eq!(
+        caddy_target(&state, app, &api).await.unwrap(),
+        Some(("app-release-def-svc-backend".into(), 8080))
+    );
+    std::fs::remove_dir_all(data).unwrap();
+    cleanup(path);
+}

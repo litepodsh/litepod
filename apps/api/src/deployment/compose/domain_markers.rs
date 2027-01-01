@@ -66,7 +66,7 @@ fn parse_port(text: &str) -> Option<u16> {
     text.parse::<u16>().ok().filter(|port| *port > 0)
 }
 
-fn valid_service(name: &str) -> bool {
+pub(crate) fn valid_service(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()

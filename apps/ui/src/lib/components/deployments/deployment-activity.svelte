@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { DeploymentHour } from '#lib/clients/project-client.js';
+	import { cellMask } from '#lib/components/custom/chart-dither.svelte';
 	import { t } from '#lib/i18n/index.svelte.js';
 
 	let { hours }: { hours: DeploymentHour[] } = $props();
@@ -32,6 +33,9 @@
 		<span class="flex flex-1 flex-col-reverse gap-0.5">
 			{#each { length: rows } as _, row (row)}
 				<span
+					style:mask-image={row < successes
+						? cellMask(row, successes)
+						: cellMask(row - successes, errors)}
 					class="flex-1 w-full rounded-[2px] {row < successes
 						? 'bg-success'
 						: row < successes + errors

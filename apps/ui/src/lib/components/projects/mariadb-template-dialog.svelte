@@ -1,6 +1,8 @@
 <script lang="ts">
+	import DeploymentNameInput, { applicationNameError } from './deployment-name-input.svelte';
 	import { randomTemplatePassword } from '#lib/utils/env-secret-markers.js';
 	import {
+		type TemplateFormProps,
 		optionalNumber,
 		validateTemplateName,
 		validatePublicPort,
@@ -19,7 +21,6 @@
 		type MariaDbTemplateCreated,
 		type MariaDbTemplateInput,
 		type MariaDbTemplatePreview,
-		type ServerSummaryDto,
 	} from '#lib/clients/project-client.js';
 	import { maskConnectionStringPassword } from '#lib/utils/connection-string.js';
 	import { toastError } from '#lib/utils/toast.js';
@@ -30,23 +31,16 @@
 		organizationId,
 		projectId,
 		environmentId,
+		takenNames,
 		servers = [],
 		serverId,
 		onCreated,
 		onBack,
 		onCancel,
-	}: {
-		organizationId: string;
-		projectId: string;
-		environmentId: string;
-		servers?: ServerSummaryDto[];
-		serverId: string;
-		onCreated: (created: MariaDbTemplateCreated) => Promise<void>;
-		onBack: () => void;
-		onCancel: () => void;
-	} = $props();
+	}: TemplateFormProps<MariaDbTemplateCreated> = $props();
 	let step = $state<'configure' | 'review'>('configure');
 	let applicationName = $state(suggestedResourceName('mariadb'));
+	const nameError = $derived(applicationNameError(applicationName, takenNames));
 	let description = $state('');
 	let dockerImage = $state('mariadb:12.3');
 	let databaseName = $state('mariadb');
@@ -96,7 +90,7 @@
 		};
 	}
 	function validateConfiguration() {
-		if (!validateTemplateName(applicationName)) return false;
+		if (nameError || !validateTemplateName(applicationName)) return false;
 		if (!validatePublicPort(publicAccess, hostPort)) return false;
 		return validateRuntimeLimits(runtimeCpuCores, runtimeMemoryMib);
 	}
@@ -153,7 +147,8 @@
 		<div class="grid min-h-0 flex-1 gap-5 overflow-y-auto pr-1">
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="grid gap-2">
-					<Label for="mariadb-name">{t('projects.projects.name')}</Label><Input
+					<Label for="mariadb-name">{t('projects.projects.name')}</Label><DeploymentNameInput
+						error={nameError}
 						id="mariadb-name"
 						bind:value={applicationName}
 						placeholder="mariadb-main"
@@ -282,7 +277,7 @@
 				>{t('projects.template_common.back')}</Button
 			><Button type="button" variant="outline" onclick={onCancel}
 				>{t('projects.projects.cancel')}</Button
-			><Button type="submit" disabled={previewing}
+			><Button type="submit" disabled={previewing || !!nameError}
 				>{previewing
 					? t('projects.template_common.preparing')
 					: t('projects.template_common.review_configuration')}</Button

@@ -289,9 +289,18 @@ pub async fn get_catalog_primary_port(
         return Ok(None);
     };
     let port: Option<i64> = row.try_get(0).map_err(|error| error.to_string())?;
-    Ok(port
+    let port = port
         .and_then(|value| u16::try_from(value).ok())
-        .filter(|value| *value > 0))
+        .filter(|value| *value > 0);
+    if port.is_some() {
+        return Ok(port);
+    }
+    // A Compose app the assistant or MCP created only stores `catalog_ports`.
+    Ok(get_catalog_ports(state, application_id)
+        .await?
+        .into_iter()
+        .find(|port| port.primary)
+        .map(|port| port.container))
 }
 
 /// Stores every `[[ports]]` entry and the URL-related flags of the catalog

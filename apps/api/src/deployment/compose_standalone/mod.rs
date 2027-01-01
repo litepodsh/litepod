@@ -22,8 +22,8 @@ pub(crate) use pipeline::run;
 pub use pipeline::{enqueue, enqueue_rollback};
 
 pub(crate) use overrides::{
-    host_network_dial_host, prepare_remote_compose, service_exposes_port, service_for_port,
-    service_uses_host_network, services_for_port,
+    host_network_dial_host, prepare_remote_compose, service_container_ports, service_exposes_port,
+    service_for_port, service_uses_host_network, services_for_port,
 };
 
-pub(crate) use process::{project_containers, teardown_project};
+pub(crate) use process::{checked_project_containers, project_containers, teardown_project};

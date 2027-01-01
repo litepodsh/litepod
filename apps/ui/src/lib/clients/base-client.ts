@@ -16,12 +16,21 @@ export class ApiError extends Error {
 	status: number;
 	/** Machine-readable reason beside the message, when the API gives one. */
 	code?: string;
-	constructor(message: string, status: number, captchaRequired?: boolean, code?: string) {
+	/** Details some coded errors carry. */
+	data?: unknown;
+	constructor(
+		message: string,
+		status: number,
+		captchaRequired?: boolean,
+		code?: string,
+		data?: unknown,
+	) {
 		super(message);
 		this.name = 'ApiError';
 		this.status = status;
 		this.captchaRequired = captchaRequired;
 		this.code = code;
+		this.data = data;
 	}
 }
 
@@ -42,16 +51,15 @@ function redirectToTwoFactorSetup() {
 
 async function handleResponse<T>(res: Response): Promise<ApiResponse<T>> {
 	// Session expired / not authenticated — bounce to the login route.
-	// The reset page gets 401 for an expired link and shows its own message.
+	// The login page (wrong credentials) and the reset page (expired link) get 401
+	// too, and show their own message from the error below.
 	if (
 		res.status === 401 &&
 		typeof window !== 'undefined' &&
-		window.location.pathname !== '/reset-password'
+		!['/login', '/reset-password'].includes(window.location.pathname)
 	) {
-		if (window.location.pathname !== '/login') {
-			const next = `${window.location.pathname}${window.location.search}`;
-			window.location.assign(`/login?next=${encodeURIComponent(next)}`);
-		}
+		const next = `${window.location.pathname}${window.location.search}`;
+		window.location.assign(`/login?next=${encodeURIComponent(next)}`);
 		throw new Error('Session expired. Please log in again.');
 	}
 
@@ -72,6 +80,7 @@ async function handleResponse<T>(res: Response): Promise<ApiResponse<T>> {
 			res.status,
 			body.captcha_required,
 			body.code,
+			body.data,
 		);
 	}
 	return body;

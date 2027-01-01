@@ -58,10 +58,23 @@ pub enum AppError {
     /// Initial setup carries the wrong (or no) install token, so the first
     /// administrator cannot be claimed by just anyone who reaches the endpoint.
     SetupTokenInvalid,
+    /// The account's owner signed in correctly, but a SysAdmin disabled the account.
+    AccountDisabled {
+        /// Lets them ask for reactivation once, when this instance takes requests.
+        request_token: Option<String>,
+        /// They already asked during this lockout.
+        requested: bool,
+    },
+    /// The address belongs to a domain that may not open accounts here.
+    EmailNotAllowed,
 }
 
 /// Machine-readable marker the UI keys on to send the user to 2FA setup.
 pub const TWO_FACTOR_REQUIRED_CODE: &str = "two_factor_required";
+/// The UI shows the disabled-account screen instead of a login error.
+pub const ACCOUNT_DISABLED_CODE: &str = "account_disabled";
+/// The UI shows its own translated message.
+pub const EMAIL_NOT_ALLOWED_CODE: &str = "email_not_allowed";
 
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -110,6 +123,11 @@ impl std::fmt::Display for AppError {
             AppError::InternalError(msg) => write!(f, "Internal error: {}", msg),
             AppError::TurnstileFailed => write!(f, "Captcha verification failed"),
             AppError::SetupTokenInvalid => write!(f, "Invalid setup token"),
+            AppError::AccountDisabled { .. } => write!(f, "This account is disabled"),
+            AppError::EmailNotAllowed => write!(
+                f,
+                "This email provider is not allowed. Use a different address."
+            ),
         }
     }
 }
@@ -151,21 +169,37 @@ impl IntoResponse for AppError {
             AppError::SsoRequired => StatusCode::FORBIDDEN,
             AppError::TwoFactorRequired => StatusCode::FORBIDDEN,
             AppError::SetupTokenInvalid => StatusCode::FORBIDDEN,
+            AppError::AccountDisabled { .. } => StatusCode::FORBIDDEN,
+            AppError::EmailNotAllowed => StatusCode::UNPROCESSABLE_ENTITY,
         };
 
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = %self, "request failed with an internal server error");
         }
 
-        // The one error with a `code` beside the message: a 403 the UI must
-        // tell apart from "you may not see this".
-        if matches!(self, AppError::TwoFactorRequired) {
+        // Errors with a `code` beside the message: the UI does more with these
+        // than print them.
+        let coded = match &self {
+            AppError::TwoFactorRequired => {
+                Some((TWO_FACTOR_REQUIRED_CODE, serde_json::Value::Null))
+            }
+            AppError::AccountDisabled {
+                request_token,
+                requested,
+            } => Some((
+                ACCOUNT_DISABLED_CODE,
+                serde_json::json!({ "request_token": request_token, "requested": requested }),
+            )),
+            AppError::EmailNotAllowed => Some((EMAIL_NOT_ALLOWED_CODE, serde_json::Value::Null)),
+            _ => None,
+        };
+        if let Some((code, data)) = coded {
             return (
                 status,
                 Json(serde_json::json!({
                     "error": self.to_string(),
-                    "data": null,
-                    "code": TWO_FACTOR_REQUIRED_CODE,
+                    "data": data,
+                    "code": code,
                 })),
             )
                 .into_response();

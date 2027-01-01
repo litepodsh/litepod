@@ -5,62 +5,221 @@ use std::{
 
 use tokio::process::Command;
 
-use crate::{dtos::deployment::SourceConfigDto, state::state::SharedState};
+use crate::{
+    dtos::{
+        deployment::{ComposeProxyRouteDto, SourceConfigDto},
+        response::AppError,
+    },
+    state::state::SharedState,
+};
 
 use super::super::{decrypted_environment, domains, managed_volumes};
 
-fn service_exists(content: &str, service: &str) -> Result<bool, String> {
-    let value: serde_yaml::Value =
-        serde_yaml::from_str(content).map_err(|error| format!("Invalid Compose file: {error}"))?;
-    let services = value
-        .get("services")
-        .and_then(serde_yaml::Value::as_mapping)
-        .ok_or_else(|| "Invalid Compose file: expected a services mapping".to_string())?;
-    Ok(services.contains_key(serde_yaml::Value::String(service.to_string())))
+use super::super::compose::{
+    catalog::{ComposeCatalog, ComposeServiceCatalog},
+    domain_markers::{RouteTarget, valid_service},
+    ingress::IngressOverride,
+    proxy_routes,
+};
+
+impl SourceConfigDto {
+    pub(crate) fn is_git_compose(&self) -> bool {
+        self.deploy_type == "git" && self.build_method == "compose"
+    }
 }
 
-fn override_yaml(service: &str, alias: &str, network: &str, container_name: &str) -> String {
-    format!(
-        "services:\n  {service}:\n    container_name: {container_name}\n    networks:\n      litepod_proxy:\n        aliases:\n          - {alias}\nnetworks:\n  litepod_proxy:\n    external: true\n    name: {network}\n"
-    )
-}
-
-fn remote_override_yaml(
-    service: &str,
-    container_name: &str,
-    host_port: u16,
-    container_port: u16,
-) -> String {
-    let host_port = if host_port == 0 {
-        String::new()
-    } else {
-        host_port.to_string()
+async fn read_checkout(repo: &Path, path: &str) -> Result<Option<String>, String> {
+    validate_compose_path(path)?;
+    let file = match tokio::fs::canonicalize(repo.join(path)).await {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not locate Compose file: {error}")),
     };
-    let mut document = serde_yaml::Mapping::new();
-    let mut services = serde_yaml::Mapping::new();
-    let mut config = serde_yaml::Mapping::new();
-    config.insert(
-        serde_yaml::Value::String("container_name".into()),
-        serde_yaml::Value::String(container_name.into()),
-    );
-    config.insert(
-        serde_yaml::Value::String("ports".into()),
-        serde_yaml::Value::Sequence(vec![serde_yaml::Value::String(format!(
-            "127.0.0.1:{host_port}:{container_port}/tcp"
-        ))]),
-    );
-    services.insert(
-        serde_yaml::Value::String(service.into()),
-        serde_yaml::Value::Mapping(config),
-    );
-    document.insert(
-        serde_yaml::Value::String("services".into()),
-        serde_yaml::Value::Mapping(services),
-    );
-    serde_yaml::to_string(&document).unwrap_or_default()
+    let root = tokio::fs::canonicalize(repo)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !file.starts_with(root) {
+        return Err("Compose file path must stay inside the repository".into());
+    }
+    tokio::fs::read_to_string(file)
+        .await
+        .map(Some)
+        .map_err(|e| format!("Could not read Compose file {path}: {e}"))
 }
 
-fn safe_repo_path(repo_root: &str, configured_path: &str) -> Result<String, String> {
+pub(crate) async fn catalog(
+    state: &SharedState,
+    app: &str,
+    source: &SourceConfigDto,
+) -> Result<Option<ComposeCatalog>, AppError> {
+    let Some(path) = source.compose_file_path.as_deref() else {
+        return Ok(None);
+    };
+    let Some(content) = read_checkout(&super::repo_dir(state, app), path)
+        .await
+        .map_err(AppError::ValidationError)?
+    else {
+        return Ok(None);
+    };
+    let services = service_map(&content).map_err(AppError::ValidationError)?;
+    let services = services
+        .iter()
+        .filter_map(|(name, config)| {
+            let name = name.as_str().filter(|name| valid_service(name))?;
+            Some(ComposeServiceCatalog {
+                name: name.into(),
+                suggested_internal_ports: super::super::compose_standalone::service_container_ports(
+                    config,
+                ),
+                direct_exposures: Vec::new(),
+                host_network: false,
+            })
+        })
+        .collect();
+    Ok(Some(ComposeCatalog { services }))
+}
+
+/// The service a domain on `port` belongs to when nobody named one, as over MCP:
+/// the one exposing the port, then the one it already routes to, then the public
+/// one. `None` when the application or the host takes no service.
+pub(crate) async fn service_for_domain(
+    state: &SharedState,
+    app: &str,
+    domain_id: Option<&str>,
+    host: &str,
+    port: i64,
+) -> Result<Option<String>, AppError> {
+    let source = super::super::source::get(state, app).await?;
+    if !source.is_git_compose() || domains::is_local(host) {
+        return Ok(None);
+    }
+    let exposing = catalog(state, app, &source).await?.and_then(|catalog| {
+        let port = u16::try_from(port).ok()?;
+        catalog
+            .services
+            .into_iter()
+            .find(|service| service.suggested_internal_ports.contains(&port))
+    });
+    if let Some(service) = exposing {
+        return Ok(Some(service.name));
+    }
+    let current = match domain_id {
+        Some(id) => proxy_routes::get(state, app, id).await?,
+        None => None,
+    };
+    Ok(current
+        .map(|route| route.service)
+        .or(source.compose_public_service))
+}
+
+fn service_map(content: &str) -> Result<serde_yaml::Mapping, String> {
+    let mut document: serde_yaml::Value =
+        serde_yaml::from_str(content).map_err(|e| format!("Invalid Compose file: {e}"))?;
+    document.apply_merge().map_err(|e| e.to_string())?;
+    document
+        .get_mut("services")
+        .and_then(serde_yaml::Value::as_mapping_mut)
+        .map(std::mem::take)
+        .ok_or_else(|| "Invalid Compose file: expected a services mapping".into())
+}
+
+/// Redeclaring a `default` network the file already has would fail the merge
+/// when its value is null, and is not needed.
+fn declares_default_network(content: &str) -> bool {
+    serde_yaml::from_str::<serde_yaml::Value>(content).is_ok_and(|document| {
+        document
+            .get("networks")
+            .and_then(serde_yaml::Value::as_mapping)
+            .is_some_and(|networks| networks.contains_key("default"))
+    })
+}
+
+pub(crate) fn container_for_service(
+    public_container: &str,
+    public_service: &str,
+    service: &str,
+) -> String {
+    if service == public_service {
+        public_container.to_owned()
+    } else {
+        let runtime = public_container
+            .strip_suffix("-public")
+            .unwrap_or(public_container);
+        format!("{runtime}-svc-{service}")
+    }
+}
+
+struct GitRoutes {
+    public_container: String,
+    targets: Vec<(String, String, i64)>,
+    yaml: String,
+}
+
+impl GitRoutes {
+    fn build<'a>(
+        runtime: &str,
+        public: &RouteTarget,
+        domains: impl IntoIterator<Item = &'a str>,
+        routes: &[ComposeProxyRouteDto],
+        content: &str,
+        network: Option<&str>,
+        publish: bool,
+    ) -> Result<Self, String> {
+        let services = &service_map(content)?;
+        let public_container = format!("{runtime}-public");
+        let mut ingress = IngressOverride::new(network);
+        if !declares_default_network(content) {
+            ingress.declare_default_network();
+        }
+        let mut targets = Vec::new();
+        let mut remote_ports = std::collections::HashMap::new();
+        let mut attach = |service: &str, port: u16| -> Result<String, String> {
+            if !valid_service(service) || !services.contains_key(service) {
+                return Err(format!("Compose service '{service}' was not found"));
+            }
+            if network.is_none()
+                && remote_ports
+                    .insert(port, service.to_owned())
+                    .is_some_and(|old| old != service)
+            {
+                return Err(format!(
+                    "Remote Compose services cannot share container port {port}"
+                ));
+            }
+            let container = container_for_service(&public_container, &public.service, service);
+            let alias = if service == public.service {
+                runtime
+            } else {
+                &container
+            };
+            let config = ingress.service(service, container.clone(), network.map(|_| alias));
+            if network.is_some() {
+                config.preserve_networks(&services[service]["networks"]);
+            }
+            if publish {
+                config.publish(0, port);
+            }
+            Ok(container)
+        };
+        attach(&public.service, public.port)?;
+        for id in domains {
+            let (service, port) = routes
+                .iter()
+                .find(|route| route.domain_id == id)
+                .map(|route| (route.service.as_str(), route.container_port))
+                .unwrap_or((&public.service, public.port));
+            let container = attach(service, port)?;
+            targets.push((id.to_owned(), container, i64::from(port)));
+        }
+        Ok(Self {
+            public_container,
+            targets,
+            yaml: ingress.render()?,
+        })
+    }
+}
+
+fn validate_compose_path(configured_path: &str) -> Result<(), String> {
     let path = Path::new(configured_path);
     if path.as_os_str().is_empty()
         || path
@@ -69,7 +228,7 @@ fn safe_repo_path(repo_root: &str, configured_path: &str) -> Result<String, Stri
     {
         return Err("Compose file path must stay inside the repository".into());
     }
-    Ok(format!("{repo_root}/{configured_path}"))
+    Ok(())
 }
 
 pub(super) fn remote_generated_path(
@@ -77,14 +236,8 @@ pub(super) fn remote_generated_path(
     compose_path: &str,
     filename: &str,
 ) -> Result<String, String> {
+    validate_compose_path(compose_path)?;
     let path = Path::new(compose_path);
-    if path.as_os_str().is_empty()
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::CurDir | Component::Normal(_)))
-    {
-        return Err("Compose file path must stay inside the repository".into());
-    }
     let parent = path
         .parent()
         .unwrap_or_else(|| Path::new(""))
@@ -212,46 +365,12 @@ async fn compose_command(
     }
 }
 
-fn local_override_yaml(
-    service: &str,
-    alias: &str,
-    network: &str,
-    container_name: &str,
-    dev_port: Option<u16>,
-) -> Result<String, String> {
-    let base = override_yaml(service, alias, network, container_name);
-    let Some(port) = dev_port else {
-        return Ok(base);
-    };
-    let mut document: serde_yaml::Value =
-        serde_yaml::from_str(&base).map_err(|error| error.to_string())?;
-    document["services"][service]["ports"] =
-        serde_yaml::Value::Sequence(vec![format!("127.0.0.1::{port}/tcp").into()]);
-    serde_yaml::to_string(&document).map_err(|error| error.to_string())
-}
-
 async fn project_containers(
     runtime: &crate::servers::runtime::ServerRuntime,
     project: &str,
 ) -> Result<Vec<String>, String> {
-    let output = runtime
-        .podman(&[
-            "ps".into(),
-            "--all".into(),
-            "--filter".into(),
-            format!("label=io.podman.compose.project={project}").into(),
-            "--format".into(),
-            "{{.Names}}".into(),
-        ])
-        .await
-        .map_err(|error| error.to_string())?;
-    let containers = output
-        .stdout
-        .lines()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
+    let containers =
+        crate::deployment::compose_standalone::checked_project_containers(runtime, project).await?;
     if containers.is_empty() {
         return Err("Compose created no containers".into());
     }
@@ -275,10 +394,9 @@ async fn finish_candidate(
 async fn run_remote(
     state: &SharedState,
     application_id: &str,
-    source: &SourceConfigDto,
+    routes: &GitRoutes,
     repo: &Path,
     compose_path: &str,
-    service: &str,
     content: &str,
     rollout: &crate::deployment::rollout::Rollout,
 ) -> Result<(), String> {
@@ -292,13 +410,6 @@ async fn run_remote(
     let runtime = crate::servers::runtime::ServerRuntime::for_application(state, application_id)
         .await
         .map_err(|error| error.to_string())?;
-    let container_port = u16::try_from(
-        source
-            .container_port
-            .ok_or_else(|| "Compose container port is missing".to_string())?,
-    )
-    .map_err(|_| "Compose container port must be between 1 and 65535".to_string())?;
-    let public_container_name = format!("{}-public", rollout.name);
     let workspace = runtime
         .ensure_workspace(application_id)
         .await
@@ -309,12 +420,11 @@ async fn run_remote(
     // no longer needed once litepod recorded the commit, so exclude .git before
     // transferring the build context.
     let _ = std::fs::remove_dir_all(repo.join(".git"));
-    let remote_repo = runtime
+    runtime
         .upload_workspace_tree(application_id, repo, "repo")
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "Remote Git Compose workspace was not created".to_string())?;
-    let _ = safe_repo_path(&remote_repo, compose_path)?;
 
     let sanitized = super::super::compose_standalone::prepare_remote_compose(content)?;
     let compose_parent = Path::new(compose_path)
@@ -329,12 +439,9 @@ async fn run_remote(
     let override_path = repo
         .join(compose_parent)
         .join("litepod.git.remote.override.yml");
-    tokio::fs::write(
-        &override_path,
-        remote_override_yaml(service, &public_container_name, 0, container_port),
-    )
-    .await
-    .map_err(|error| format!("Could not write remote Git ingress override: {error}"))?;
+    tokio::fs::write(&override_path, &routes.yaml)
+        .await
+        .map_err(|error| format!("Could not write remote Git ingress override: {error}"))?;
     // Empty when this application is linked to no database resource, in which
     // case no third file is uploaded and the command below is unchanged.
     let networks_override =
@@ -451,27 +558,14 @@ async fn run_remote(
             .podman(&up)
             .await
             .map_err(|error| format!("Remote Podman Compose failed: {error}"))?;
-        let targets = domains::list(state, application_id)
-            .await
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter(|domain| !domain.is_local)
-            .map(|domain| {
-                (
-                    domain.id,
-                    public_container_name.clone(),
-                    container_port as i64,
-                )
-            })
-            .collect::<Vec<_>>();
         let containers = project_containers(&runtime, project).await?;
         rollout
             .promote(
                 state,
                 application_id,
                 &runtime,
-                &public_container_name,
-                &targets,
+                &routes.public_container,
+                &routes.targets,
                 &containers,
             )
             .await
@@ -495,19 +589,18 @@ pub async fn run(
         .compose_public_service
         .as_deref()
         .ok_or_else(|| "Compose public service is missing".to_string())?;
-    let content = std::fs::read_to_string(repo.join(compose_path))
-        .map_err(|error| format!("Could not read Compose file {compose_path}: {error}"))?;
+    let content = read_checkout(repo, compose_path)
+        .await?
+        .ok_or_else(|| format!("Compose file {compose_path} was not found"))?;
     // The repository is tenant input like the editor, checked on every deploy
     // (the first one included). A webhook carries no user, so never privileged.
     crate::deployment::compose::validate_tenant_compose(&content, false)?;
-    if !service_exists(&content, service)? {
-        return Err(format!("Compose service '{service}' was not found"));
-    }
-    for managed_service in managed_volumes::attached_compose_services(state, application_id)
+    let services = service_map(&content)?;
+    let managed_services = managed_volumes::attached_compose_services(state, application_id)
         .await
-        .map_err(|error| error.to_string())?
-    {
-        if !service_exists(&content, &managed_service)? {
+        .map_err(|error| error.to_string())?;
+    for managed_service in managed_services {
+        if !services.contains_key(managed_service.as_str()) {
             return Err(format!(
                 "Managed volume service '{managed_service}' was not found"
             ));
@@ -536,34 +629,46 @@ pub async fn run(
             .await
             .map_err(|error| error.to_string())?;
     }
+    let public = RouteTarget {
+        service: service.to_owned(),
+        port: source
+            .container_port
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|port| *port > 0)
+            .ok_or("Compose container port must be between 1 and 65535")?,
+    };
+    let domains = domains::list(state, application_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let saved = proxy_routes::list(state, application_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let routes = GitRoutes::build(
+        &rollout.name,
+        &public,
+        domains
+            .iter()
+            .filter(|domain| !domain.is_local)
+            .map(|domain| domain.id.as_str()),
+        &saved,
+        &content,
+        (!runtime.is_remote()).then_some(&state.podman_network),
+        runtime.is_remote() || state.dev_mode,
+    )?;
     if runtime.is_remote() {
         return run_remote(
             state,
             application_id,
-            source,
+            &routes,
             repo,
             compose_path,
-            service,
             &content,
             &rollout,
         )
         .await;
     }
-    let alias = &rollout.name;
-    let public_container_name = format!("{alias}-public");
-    std::fs::write(
-        repo.join("litepod.compose.override.yml"),
-        local_override_yaml(
-            service,
-            alias,
-            &state.podman_network,
-            &public_container_name,
-            state
-                .dev_mode
-                .then_some(source.container_port.unwrap_or(80) as u16),
-        )?,
-    )
-    .map_err(|error| format!("Could not prepare Compose override: {error}"))?;
+    std::fs::write(repo.join("litepod.compose.override.yml"), &routes.yaml)
+        .map_err(|error| format!("Could not prepare Compose override: {error}"))?;
     let managed_override_path = repo.join("litepod.managed-volumes.override.yml");
     let managed_override = managed_volumes::compose_override(state, application_id)
         .await
@@ -606,27 +711,14 @@ pub async fn run(
             &rollout.project,
         )
         .await?;
-        let targets = domains::list(state, application_id)
-            .await
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter(|domain| !domain.is_local)
-            .map(|domain| {
-                (
-                    domain.id,
-                    public_container_name.clone(),
-                    source.container_port.unwrap_or(80),
-                )
-            })
-            .collect::<Vec<_>>();
         let containers = project_containers(&runtime, &rollout.project).await?;
         rollout
             .promote(
                 state,
                 application_id,
                 &runtime,
-                &public_container_name,
-                &targets,
+                &routes.public_container,
+                &routes.targets,
                 &containers,
             )
             .await
@@ -762,43 +854,113 @@ pub async fn remove(
 mod tests {
     use super::*;
     #[test]
-    fn replacement_overrides_use_isolated_names_and_ephemeral_loopback_ports() {
-        let remote = remote_override_yaml("web", "app-release-123456abcdef-public", 0, 3000);
-        assert!(remote.contains("127.0.0.1::3000/tcp"));
-        assert!(remote.contains("app-release-123456abcdef-public"));
-        let local = local_override_yaml(
-            "web",
-            "app-release-123456abcdef",
-            "proxy",
-            "app-release-123456abcdef-public",
-            Some(3000),
+    fn git_routes_preserve_public_and_isolate_other_services() {
+        let public = RouteTarget {
+            service: "web".into(),
+            port: 3000,
+        };
+        let routes = ["api-1", "api-2"].map(|id| ComposeProxyRouteDto {
+            domain_id: id.into(),
+            application_id: "app".into(),
+            service: "backend".into(),
+            container_port: 8080,
+        });
+        let content = "services:\n  web: {}\n  backend: {}\n  db: {}\n";
+        let build = |content: &str, network| {
+            GitRoutes::build(
+                "app-release-123456abcdef",
+                &public,
+                ["web-1", "api-1", "api-2"],
+                &routes,
+                content,
+                network,
+                true,
+            )
+        };
+        let listed = build(
+            "services: {web: {}, backend: {networks: [internal]}}",
+            Some("proxy"),
         )
         .unwrap();
-        assert!(local.contains("127.0.0.1::3000/tcp"));
-        assert!(local.contains("app-release-123456abcdef-public"));
-        assert!(local.contains("name: proxy"));
-    }
-
-    #[test]
-    fn compose_file_must_name_the_public_service() {
-        assert!(service_exists("services:\n  web: {}\n", "web").unwrap());
-        assert!(!service_exists("services:\n  worker: {}\n", "web").unwrap());
-        assert!(service_exists("services: [bad]", "web").is_err());
-    }
-
-    #[test]
-    fn remote_override_publishes_only_the_selected_loopback_service() {
-        let override_file = remote_override_yaml("web", "litepod-app-public", 42_123, 3000);
-        assert!(override_file.contains("127.0.0.1:42123:3000/tcp"));
-        assert!(override_file.contains("container_name: litepod-app-public"));
-        assert!(!override_file.contains("litepod_proxy"));
-        assert!(!override_file.contains("0.0.0.0"));
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&listed.yaml).unwrap();
+        assert_eq!(yaml["services"]["backend"]["networks"][0], "litepod_proxy");
+        let local = build(content, Some("proxy")).unwrap();
+        assert_eq!(
+            local.targets[0],
+            (
+                "web-1".into(),
+                "app-release-123456abcdef-public".into(),
+                3000
+            )
+        );
+        assert_eq!(
+            local.targets[1],
+            (
+                "api-1".into(),
+                "app-release-123456abcdef-svc-backend".into(),
+                8080
+            )
+        );
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&local.yaml).unwrap();
+        assert_eq!(yaml["networks"]["litepod_proxy"]["name"], "proxy");
+        // podman-compose 1.3 rejects a service network missing at the top level.
+        assert!(yaml["networks"]["default"].is_mapping());
+        let declared = build(&format!("{content}networks:\n  default:\n"), Some("proxy")).unwrap();
+        let yaml_declared: serde_yaml::Value = serde_yaml::from_str(&declared.yaml).unwrap();
+        assert!(yaml_declared["networks"].get("default").is_none());
+        assert!(yaml["services"].get("db").is_none());
+        assert!(yaml["services"]["backend"]["networks"]["default"].is_mapping());
+        assert!(yaml["services"]["backend"]["ports"].is_sequence());
+        assert_eq!(
+            yaml["services"]["backend"]["container_name"],
+            local.targets[1].1
+        );
+        assert_eq!(
+            yaml["services"]["web"]["networks"]["litepod_proxy"]["aliases"][0],
+            "app-release-123456abcdef"
+        );
+        let remote = build(content, None).unwrap();
+        assert_eq!(remote.targets, local.targets);
+        assert!(!remote.yaml.contains("litepod_proxy"));
+        assert_eq!(remote.yaml.matches("127.0.0.1::8080/tcp").count(), 1);
+        assert!(remote.yaml.contains("127.0.0.1::3000/tcp"));
+        assert!(build("services: {web: {}}", None).is_err());
+        assert!(build("services: {backend: {}}", None).is_err());
+        assert!(build("services: [bad]", None).is_err());
+        let same_port = RouteTarget {
+            service: "web".into(),
+            port: 8080,
+        };
+        assert!(
+            GitRoutes::build(
+                "candidate",
+                &same_port,
+                ["api-1"],
+                &routes,
+                content,
+                None,
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            GitRoutes::build(
+                "candidate",
+                &same_port,
+                ["api-1"],
+                &routes,
+                content,
+                Some("proxy"),
+                false
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn remote_compose_path_rejects_traversal() {
-        assert!(safe_repo_path(".local/share/litepod/apps/a/repo", "./compose.yml").is_ok());
-        assert!(safe_repo_path(".local/share/litepod/apps/a/repo", "../compose.yml").is_err());
+        assert!(validate_compose_path("./compose.yml").is_ok());
+        assert!(validate_compose_path("../compose.yml").is_err());
         assert_eq!(
             remote_generated_path(
                 ".local/share/litepod/apps/a",

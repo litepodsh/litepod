@@ -42,6 +42,7 @@ export type ArtifactDto = {
 };
 export type DomainProtocol = 'http' | 'grpc';
 export type DomainInput = CertificateInput & {
+	git_compose_service?: string;
 	host: string;
 	/** `/api` style prefix; empty is the host's root. */
 	path?: string | null;
@@ -173,11 +174,16 @@ export async function randomSslipHost(
 	return response.data!.host;
 }
 
+export type ComposeServiceOption = {
+	name: string;
+	suggested_internal_ports: number[];
+	image?: string;
+};
 export type ComposeContent = {
 	content: string;
 	port_mappings: PortMapping[];
 	catalog?: {
-		services: { name: string; suggested_internal_ports: number[] }[];
+		services: ComposeServiceOption[];
 	} | null;
 };
 
@@ -288,6 +294,7 @@ export type SourceConfigDto = {
 	registry_username?: string | null;
 	registry_password?: string | null;
 	auto_deploy: boolean;
+	compose_retention: number;
 	/** Comma-separated path prefixes. When set, a push only triggers auto-deploy if it
 	 * touched a file under one of these paths (monorepo scoping). `null`/empty means any
 	 * push to `git_branch` redeploys. */
@@ -2869,6 +2876,23 @@ export async function setRuntimeLimits(
 			'source/runtime-limits',
 		),
 		{ method: 'PATCH', body: JSON.stringify(limits) },
+	);
+	return response.data!;
+}
+
+export async function setComposeRetention(
+	organizationId: string,
+	projectId: string,
+	environmentId: string,
+	applicationId: string,
+	keep: number,
+): Promise<SourceConfigDto> {
+	const response = await api<SourceConfigDto>(
+		deploymentPath(organizationId, projectId, environmentId, applicationId, 'source/compose-retention'),
+		{
+			method: 'PATCH',
+			body: JSON.stringify({ compose_retention: keep }),
+		},
 	);
 	return response.data!;
 }

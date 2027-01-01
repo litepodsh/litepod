@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ServerIcon from '@lucide/svelte/icons/server';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import {
 		compactNumber,
 		formatLatency,
@@ -8,7 +9,10 @@
 	import { getServerMetricsHistory, totalSeries } from '#lib/clients/container-metrics-client.js';
 	import { listServers } from '#lib/clients/server-client.js';
 	import { getDeploymentActivity } from '#lib/clients/project-client.js';
+	import { cellMask } from '#lib/components/custom/chart-dither.svelte';
 	import DeploymentActivity from '#lib/components/deployments/deployment-activity.svelte';
+	import * as Carousel from '#lib/components/ui/carousel/index.js';
+	import type { CarouselAPI } from '#lib/components/ui/carousel/context.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { allowed } from '#lib/state/permissions.svelte.js';
 	import { pollWhileVisible } from '#lib/utils/poll.js';
@@ -56,6 +60,27 @@
 			/* Keep the selection in memory. */
 		}
 	}
+
+	let carousel = $state.raw<CarouselAPI>();
+
+	function showSelected(jump: boolean) {
+		const index = choices.indexOf(selected);
+		// Embla registers added slides after a tick; its reInit event calls this again.
+		if (!carousel || index >= carousel.scrollSnapList().length) return;
+		if (index !== carousel.selectedScrollSnap()) carousel.scrollTo(index, jump);
+	}
+
+	function connect(api: CarouselAPI | undefined) {
+		carousel = api;
+		api?.on('select', () => {
+			const widget = choices[api.selectedScrollSnap()];
+			if (widget && widget !== selected) select(widget);
+		});
+		api?.on('reInit', () => showSelected(true));
+		showSelected(true);
+	}
+
+	$effect(() => showSelected(prefersReducedMotion.current));
 
 	function move(event: KeyboardEvent, index: number) {
 		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -113,17 +138,32 @@
 		};
 	}
 
-	let data = $state.raw<Awaited<ReturnType<typeof load>>>();
+	type Data = Awaited<ReturnType<typeof load>>;
+	let results = $state.raw<Partial<Record<Widget, Data>>>({});
 	$effect(() => {
-		void selected;
-		data = undefined;
+		void orgId;
+		results = {};
 	});
+
+	// Neighbours load on hover so a drag reveals their content instead of a placeholder.
+	function preload() {
+		const org = orgId;
+		for (const widget of choices) {
+			if (widget === selected || widget in results) continue;
+			void load(widget)
+				.catch(() => null)
+				.then((result) => {
+					if (org === orgId && !(widget in results)) results = { ...results, [widget]: result };
+				});
+		}
+	}
+
 	const base = $derived(`/organizations/${encodeURIComponent(orgId)}`);
-	const href = $derived(
-		data?.widget === 'servers' && selected === 'servers'
+	function href(widget: Widget, data: Data | undefined) {
+		return data?.widget === 'servers'
 			? `${base}/servers/${encodeURIComponent(data.server.id)}`
-			: `${base}/${selected}`,
-	);
+			: `${base}/${widget}`;
+	}
 	const uid = $props.id();
 
 	$effect(() => {
@@ -135,7 +175,7 @@
 			if (busy) return;
 			busy = true;
 			const result = await load(widget).catch(() => null);
-			if (!stale) data = result;
+			if (!stale) results = { ...results, [widget]: result };
 			busy = false;
 		}
 		void refresh();
@@ -148,24 +188,29 @@
 </script>
 
 {#snippet meter(label: string, value: number | null, color: string, hint?: string)}
+	{@const count = Math.ceil((value ?? 0) / 4)}
+	{@const solid = Math.ceil(count / 4)}
 	<span class="grid grid-cols-[2.5rem_1fr_2.5rem] items-center gap-1" title={hint}>
 		<span>{label}</span>
 		<span class="segments h-3 bg-sidebar-foreground/10" aria-hidden="true">
-			<span class="block h-full {color}" style:width="{value ?? 0}%"></span>
+			<span class="flex h-full" style:clip-path="inset(0 {100 - (value ?? 0)}% 0 0)">
+				{#each { length: count } as _, i (i)}
+					<span class="w-[4%] {color}" style:mask-image={cellMask(i, count - solid + 1)}></span>
+				{/each}
+			</span>
 		</span>
 		<span class="text-end font-medium text-foreground">{value === null ? '—' : value + '%'}</span>
 	</span>
 {/snippet}
 
-<div
-	class="mx-1 rounded-xl border border-sidebar-border bg-card text-xs tabular-nums text-muted-foreground">
+{#snippet card(widget: Widget, data: Data | undefined)}
 	<a
-		{href}
+		href={href(widget, data)}
 		onclick={onNavigate}
-		title={t(labels[selected])}
-		class="flex min-h-29 flex-col justify-between gap-2.5 rounded-xl px-3 pt-3 pb-1 transition-colors hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring">
-		{#if !data || data.widget !== selected}
-			<strong class="text-sm text-foreground">{t(labels[selected])}</strong>
+		title={t(labels[widget])}
+		class="flex h-full min-h-29 touch-pan-y flex-col justify-between gap-2.5 rounded-xl px-3 pt-3 pb-1 transition-colors select-none hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sidebar-ring active:cursor-grabbing">
+		{#if !data}
+			<strong class="text-sm text-foreground">{t(labels[widget])}</strong>
 			<span class="my-auto" role="status"
 				>{data === null ? t('common.home.unavailable') : t('common.common.loading')}</span>
 		{:else if data.widget === 'deployment-queue'}
@@ -221,7 +266,21 @@
 			</span>
 		{/if}
 	</a>
-	<div role="group" aria-label={t('menu.sidebar.widget')} class="flex justify-center pb-1">
+{/snippet}
+
+<Carousel.Root
+	setApi={connect}
+	aria-label={t('menu.sidebar.widget')}
+	onpointerenter={preload}
+	class="mx-1 rounded-xl border border-sidebar-border bg-card text-xs tabular-nums text-muted-foreground">
+	<Carousel.Content>
+		{#each choices as widget (widget)}
+			<Carousel.Item inert={widget !== selected} aria-hidden={widget !== selected}>
+				{@render card(widget, results[widget])}
+			</Carousel.Item>
+		{/each}
+	</Carousel.Content>
+	<div class="flex justify-center pb-1">
 		{#each choices as widget, i (widget)}
 			<button
 				type="button"
@@ -238,7 +297,7 @@
 			</button>
 		{/each}
 	</div>
-</div>
+</Carousel.Root>
 
 <style>
 	.segments {

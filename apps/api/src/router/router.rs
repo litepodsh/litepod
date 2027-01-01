@@ -61,6 +61,7 @@ const METRICS_ALLOWED_PATHS: &[&str] = &["/api/v1/{*path}", "/deploy/{*path}", "
     auth::login_passkey_handler,
     auth::passkey_signin_options_handler,
     auth::passkey_signin_handler,
+    auth::reactivation_request_handler,
     auth::password_reset_request_handler,
     auth::password_reset_confirm_handler,
     auth::logout_handler,
@@ -319,6 +320,11 @@ pub fn create_router(state: SharedState) -> Router {
             post(auth::passkey_signin_options_handler),
         )
         .route("/api/v1/auth/passkey", post(auth::passkey_signin_handler))
+        // A disabled account has no session; its refused sign-in issues the token.
+        .route(
+            "/api/v1/auth/reactivation-request",
+            post(auth::reactivation_request_handler),
+        )
         .route(
             "/api/v1/auth/password-reset/request",
             post(auth::password_reset_request_handler),
@@ -969,6 +975,10 @@ pub fn create_router(state: SharedState) -> Router {
             get(deployments::get_source_handler).put(deployments::save_source_handler),
         )
         .route(
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/source/compose-retention",
+            axum::routing::patch(deployments::set_compose_retention_handler),
+        )
+        .route(
             "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/source/clean-build",
             axum::routing::patch(deployments::set_clean_build_handler),
         )
@@ -1085,8 +1095,9 @@ pub fn create_router(state: SharedState) -> Router {
         )
         .route(
             "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/artifact",
-            get(deployments::download_artifact_handler)
-                .post(deployments::upload_artifact_handler)
+            post(deployments::upload_artifact_handler)
+                .layer(deployments::artifact_body_limit())
+                .get(deployments::download_artifact_handler)
                 .delete(deployments::delete_artifact_handler),
         )
         .route(

@@ -171,7 +171,7 @@ clean data="false":
 # applications, generated compose files, assistant uploads). Irreversible, dev only.
 clean-all:
     @echo "Stopping compose and removing its volumes..."
-    @podman compose -f podman-compose.yml down -v || true
+    @podman compose -f podman-compose.yml down -v
     @echo "Removing build artifacts..."
     @rm -rf ui/node_modules ui/.svelte-kit api/target
     @echo "Removing local api state (data, applications, compose, assistant_uploads)..."

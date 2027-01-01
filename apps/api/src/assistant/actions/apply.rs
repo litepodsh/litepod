@@ -270,6 +270,18 @@ pub(super) async fn apply_compose_file(
         .map_err(|error| AppError::InternalError(error.to_string()))?;
 
     let store = ComposeFileStore::new(&state.data_dir, &stored.application_id);
+    // The assistant only replaces the file; the Ports section stays as saved.
+    let mappings = store
+        .read_port_mappings()
+        .await
+        .map_err(AppError::InternalError)?;
+    crate::servers::port_conflicts::reject_new(
+        state,
+        &stored.application_id,
+        &arguments.compose,
+        &mappings,
+    )
+    .await?;
     store
         .write_content(&arguments.compose)
         .await
@@ -350,7 +362,8 @@ async fn write_compose(
 }
 
 /// The compose service a domain on `port` must be routed to, or `None` when
-/// the application is not a compose one. A compose application only serves a
+/// the application is not a compose one. A Git Compose one gets its service with
+/// the domain itself, see `git::compose::service_for_domain`. A compose application only serves a
 /// host through a route naming a service and its container port; a domain
 /// without one has no upstream and the browser gets a certificate error.
 async fn compose_route_target(
@@ -359,7 +372,7 @@ async fn compose_route_target(
     port: i64,
 ) -> Result<Option<(String, u16)>, AppError> {
     let source = deployment::source::get(state, application_id).await?;
-    if source.build_method != "compose" {
+    if source.build_method != "compose" || source.is_git_compose() {
         return Ok(None);
     }
     let Ok(port) = u16::try_from(port) else {
@@ -586,7 +599,15 @@ pub(super) async fn apply_add_domain(
         return Err(AppError::InternalError("the action lost its port".into()));
     };
 
-    let domain = deployment::domains::create(
+    let git_service = deployment::git::compose::service_for_domain(
+        state,
+        &stored.application_id,
+        None,
+        &host,
+        port,
+    )
+    .await?;
+    let domain = deployment::domains::create_routed(
         state,
         &stored.application_id,
         crate::dtos::deployment::CreateDomainRequest {
@@ -600,6 +621,7 @@ pub(super) async fn apply_add_domain(
             server_id: None,
             protocol: arguments.protocol,
         },
+        git_service.as_deref(),
     )
     .await?;
     if let Some((service, container_port)) =
@@ -632,7 +654,23 @@ pub(super) async fn apply_update_domain(
         return Err(AppError::InternalError("the action lost its domain".into()));
     };
 
-    let domain = deployment::domains::update(
+    // A Git Compose domain keeps its route's port, so a new port needs its route.
+    let git_service = match arguments.port {
+        Some(port) => {
+            let current =
+                deployment::domains::get(state, &stored.application_id, &domain_id).await?;
+            deployment::git::compose::service_for_domain(
+                state,
+                &stored.application_id,
+                Some(&domain_id),
+                arguments.host.as_deref().unwrap_or(&current.host),
+                port,
+            )
+            .await?
+        }
+        None => None,
+    };
+    let domain = deployment::domains::update_routed(
         state,
         &stored.application_id,
         &domain_id,
@@ -647,6 +685,7 @@ pub(super) async fn apply_update_domain(
             server_id: None,
             protocol: arguments.protocol,
         },
+        git_service.as_deref(),
     )
     .await?;
 

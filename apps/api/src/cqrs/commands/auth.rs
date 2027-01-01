@@ -219,13 +219,19 @@ pub async fn login(
         return Err(AppError::InvalidCredentials);
     };
 
-    if !user::is_active(&user_row) {
+    let disabled = user::is_disabled(&user_row);
+    if !user::is_active(&user_row) && !disabled {
         security::verify_password_dummy(password.as_bytes());
         return Err(AppError::InvalidCredentials);
     }
 
     if !security::verify_password(&user_row.hashed_password, password.as_bytes()) {
         return Err(AppError::InvalidCredentials);
+    }
+
+    // Only after the password verified, for the same reason as SSO below.
+    if disabled {
+        return Err(crate::users::reactivation::refusal(state, &user_row).await);
     }
 
     // Checked only after the password verified, so the refusal never tells a
@@ -352,6 +358,9 @@ async fn finish_challenge(
     let user_row = user::get_user_by_id(state, user_id)
         .await
         .ok_or(AppError::InvalidCredentials)?;
+    if user::is_disabled(&user_row) {
+        return Err(crate::users::reactivation::refusal(state, &user_row).await);
+    }
     if !user::is_active(&user_row) {
         return Err(AppError::InvalidCredentials);
     }

@@ -48,3 +48,28 @@ describe('two-factor requirement', () => {
 		expect(assign).not.toHaveBeenCalled();
 	});
 });
+
+describe('unauthenticated responses', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('passes a refused sign-in to the login page, with its captcha flag', async () => {
+		respondWith(401, { error: 'Invalid credentials', captcha_required: true });
+		const assign = fakeWindow('/login');
+
+		await expect(api('/api/v1/auth/login')).rejects.toMatchObject({
+			name: 'ApiError',
+			status: 401,
+			message: 'Invalid credentials',
+			captchaRequired: true,
+		});
+		expect(assign).not.toHaveBeenCalled();
+	});
+
+	it('sends an expired session anywhere else to sign in', async () => {
+		respondWith(401, { error: 'Invalid credentials', data: null });
+		const assign = fakeWindow('/projects', '?q=1');
+
+		await expect(api('/api/v1/projects')).rejects.toThrow('Session expired');
+		expect(assign).toHaveBeenCalledWith(`/login?next=${encodeURIComponent('/projects?q=1')}`);
+	});
+});

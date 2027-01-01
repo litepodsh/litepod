@@ -46,6 +46,7 @@
 	import ApplicationBootPolicyCard from '#lib/components/projects/application-boot-policy-card.svelte';
 	import ApplicationBuildServerCard from '#lib/components/projects/application-build-server-card.svelte';
 	import ApplicationMoveCard from '#lib/components/projects/application-move-card.svelte';
+	import ComposeRetentionCard from '#lib/components/projects/compose-retention-card.svelte';
 	import ApplicationPreviewsCard from '#lib/components/projects/application-previews-card.svelte';
 	import ApplicationMaintenanceCard from '#lib/components/projects/application-maintenance-card.svelte';
 	import ApplicationErrorPageCard from '#lib/components/projects/application-error-page-card.svelte';
@@ -139,6 +140,7 @@
 		addBasicAuthUser,
 		deleteBasicAuthUser,
 		type ComposeProxyRoute,
+		type ComposeServiceOption,
 		type DomainMarkersDto,
 		type ApplicationDto,
 		type BasicAuthConfigDto,
@@ -355,7 +357,15 @@
 	let composeContent = $state('');
 	let composePortMappings = $state<PortMapping[]>([]);
 	let composeServiceStatuses = $state<ComposeServiceStatus[]>([]);
-	let composeServices = $state<{ name: string; suggested_internal_ports: number[] }[]>([]);
+	let composeServices = $state<ComposeServiceOption[]>([]);
+	const gitDefault = $derived(
+		source?.deploy_type === 'git' &&
+			source.build_method === 'compose' &&
+			source.compose_public_service &&
+			source.container_port
+			? { service: source.compose_public_service, container_port: source.container_port }
+			: null,
+	);
 	let composeProxyRoutes = $state<ComposeProxyRoute[]>([]);
 	let domainMarkers = $state<DomainMarkersDto | null>(null);
 	let refreshingTab = $state(false);
@@ -664,13 +674,16 @@
 			if (application?.server?.kind === 'ssh') {
 				domainServer = await getServer(organizationId, application.server.id).catch(() => null);
 			} else domainServer = null;
-			if (source?.deploy_type === 'compose') {
-				composeProxyRoutes = await listComposeProxyRoutes(
+			if (gitDefault) {
+				const data = await composeContentGet(
 					organizationId,
 					projectId,
 					environment!.id,
 					applicationId,
 				);
+				composeServices = data.catalog?.services ?? [
+					{ name: gitDefault.service, suggested_internal_ports: [gitDefault.container_port] },
+				];
 			}
 		},
 		environment: refreshEnvironmentVariables,
@@ -695,7 +708,7 @@
 	// `deployment` always refreshes on entry, so warming it would be wasted.
 	function prefetchTab(value: string) {
 		if (value === 'deployment' || !isDeferredTab(value) || !environment || !organizationId) return;
-		if (loading) return;
+		if (loading || (value === 'domains' && gitDefault)) return;
 		deferredTabs.load(value).catch(() => {});
 	}
 
@@ -705,6 +718,8 @@
 	// of skeleton just to swap those bits in is worse than briefly stale data.
 	async function enterDomainsTab() {
 		if (!environment || !organizationId || loading) return;
+		// A Git deploy can change the service catalog while this page stays open.
+		if (gitDefault) return refreshTab('domains');
 		try {
 			await deferredTabs.load('domains');
 		} catch (caught) {
@@ -907,15 +922,6 @@
 				if (runtimeNamesResult.status === 'fulfilled') {
 					runtimeVariableNames = runtimeNamesResult.value.map((variable) => variable.name);
 				}
-			}
-			if (
-				nextSource.deploy_type === 'git' &&
-				nextSource.build_method === 'compose' &&
-				nextSource.compose_public_service
-			) {
-				composeServices = [
-					{ name: nextSource.compose_public_service, suggested_internal_ports: [] },
-				];
 			}
 			setPageBreadcrumbs([
 				{ label: t('projects.common.projects'), href: '/projects', icon: FolderKanbanIcon },
@@ -1497,6 +1503,14 @@
 			environment.id,
 			applicationId,
 		);
+		if (source?.deploy_type === 'compose' || gitDefault) {
+			composeProxyRoutes = await listComposeProxyRoutes(
+				organizationId,
+				projectId,
+				environment.id,
+				applicationId,
+			);
+		}
 		await refreshDomainMarkers();
 	}
 
@@ -2662,6 +2676,17 @@
 						onCreateRuntimeVariables={handleCreateRuntimeVariables}
 						{templateDocsUrl} />
 					{#if environment && organizationId}
+						{#if !application.preview_of && (source.deploy_type === 'compose' || (source.deploy_type === 'git' && source.build_method === 'compose'))}
+							{#key applicationId}
+								<ComposeRetentionCard
+									{organizationId}
+									{projectId}
+									environmentId={environment.id}
+									{applicationId}
+									bind:value={source.compose_retention}
+									canWrite={allowed('app.update', { projectId, environmentId: environment.id })} />
+							{/key}
+						{/if}
 						{#if !application.preview_of && source.deploy_type === 'git'}
 							<div class="mt-6">
 								<ApplicationPreviewsCard
@@ -2940,7 +2965,8 @@
 						onValidateHostDns={validateHostDnsFor}
 						onDeploy={deploy}
 						onRandomSslipHost={suggestRandomSslipHost}
-						composeServices={source?.deploy_type === 'compose' ? composeServices : []}
+						composeServices={source?.deploy_type === 'compose' || gitDefault ? composeServices : []}
+						{gitDefault}
 						composeRoutes={composeProxyRoutes}
 						{domainMarkers}
 						onSaveComposeRoute={saveComposeDomainRoute} />{:else if activeTab === 'environment'}<ApplicationEnvironmentTab
@@ -2996,7 +3022,9 @@
 						{managedVolumes}
 						isCompose={source?.deploy_type === 'compose' ||
 							(source?.deploy_type === 'git' && source?.build_method === 'compose')}
-						composeServices={composeServices.map((service) => service.name)}
+						composeServices={gitDefault
+							? [gitDefault.service]
+							: composeServices.map((service) => service.name)}
 						{busy}
 						loading={refreshingTab}
 						onRefresh={refreshVolumeState}
@@ -3108,6 +3136,7 @@
 	applicationName={application?.name ?? ''}
 	ondeploy={runComposeDeploy} />
 <ApplicationFormDialog
+	applications={environment?.applications}
 	bind:open={editApplicationOpen}
 	{application}
 	onSubmit={handleEditApplication}

@@ -8,6 +8,7 @@ pub mod helper;
 pub mod ingress;
 pub mod model;
 pub mod monitor;
+pub mod port_conflicts;
 pub mod ports;
 pub mod registries;
 pub mod replica;

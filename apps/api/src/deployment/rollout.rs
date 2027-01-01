@@ -125,26 +125,27 @@ impl Rollout {
             .await
             .map_err(|e| e.to_string())?;
         // Listing first distinguishes an absent container from a broken Podman/SSH connection.
-        let mut args = vec![
-            "ps".into(),
-            "--all".into(),
-            "--format".into(),
-            "{{.Names}}".into(),
-        ];
-        if compose {
-            args.extend([
-                "--filter".into(),
-                format!("label=io.podman.compose.project={previous_project}").into(),
-            ]);
-        }
-        let output = runtime.podman(&args).await.map_err(|e| e.to_string())?;
-        let names = output
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|name| !name.is_empty() && (compose || *name == previous_name))
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
+        let names = if compose {
+            super::compose_standalone::checked_project_containers(runtime, &previous_project)
+                .await?
+        } else {
+            let output = runtime
+                .podman(&[
+                    "ps".into(),
+                    "--all".into(),
+                    "--format".into(),
+                    "{{.Names}}".into(),
+                ])
+                .await
+                .map_err(|e| e.to_string())?;
+            output
+                .stdout
+                .lines()
+                .map(str::trim)
+                .filter(|name| !name.is_empty() && *name == previous_name)
+                .map(str::to_owned)
+                .collect()
+        };
         let previous_containers = inspect(runtime, &names).await?;
         let previous_exists = !previous_containers.is_empty();
         let name = if previous_exists {
@@ -197,7 +198,16 @@ impl Rollout {
             return;
         }
         if self.compose {
-            super::compose_standalone::teardown_project(runtime, &self.project).await;
+            // A canceled worker must not interrupt cleanup after claiming the guard.
+            let runtime = runtime.clone();
+            let project = self.project.clone();
+            if let Err(error) = tokio::spawn(async move {
+                super::compose_standalone::teardown_project(&runtime, &project).await;
+            })
+            .await
+            {
+                tracing::warn!(%error, "Compose candidate cleanup task failed");
+            }
         } else {
             let _ = runtime
                 .podman(&[
@@ -299,10 +309,17 @@ impl Rollout {
         let targets = targets.to_vec();
         tokio::spawn(async move {
             let result = rollout.switch(&state, &app, &runtime, &deployment_name, &targets, ports).await;
-            if result.is_ok() && rollout.previous_exists {
-                if rollout.compose {
-                    super::compose_standalone::teardown_project(&runtime, &rollout.previous_project).await;
-                } else if let Err(error) = runtime.podman(&["stop".into(), "--time".into(), "30".into(), rollout.previous_name.clone().into()]).await {
+            if result.is_ok() && rollout.compose {
+                // Reconcile outstanding cleanup even if the previous runtime is gone.
+                super::compose_retention::after_promotion(
+                    &state,
+                    &app,
+                    &runtime,
+                    &rollout.project,
+                    rollout.previous_exists.then_some(rollout.previous_project.as_str()),
+                ).await;
+            } else if result.is_ok() && rollout.previous_exists {
+                if let Err(error) = runtime.podman(&["stop".into(), "--time".into(), "30".into(), rollout.previous_name.clone().into()]).await {
                     tracing::warn!(application_id = app, %error, "previous release could not be stopped after promotion");
                 } else if let Err(error) = runtime.podman(&["rm".into(), "--ignore".into(), rollout.previous_name.clone().into()]).await {
                     tracing::warn!(application_id = app, %error, "previous release cleanup failed after promotion");

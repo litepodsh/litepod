@@ -13,6 +13,17 @@ shell = "Permitir una terminal en los contenedores donde tengas permiso de ejecu
 title = "Conectar Litepod CLI"
 warning = "Usa únicamente un código que acabas de solicitar en tu propia terminal. Si alguien te envió el código, rechaza la solicitud."
 
+[disabled]
+contact_administrator = "Contacta a tu administrador para que la vuelva a habilitar."
+description = "Un administrador deshabilitó esta cuenta, por eso no puedes iniciar sesión."
+message = "Mensaje para el administrador (opcional)"
+message_placeholder = "Cuéntanos por qué se debería volver a habilitar la cuenta."
+request = "Solicitar reactivación"
+request_failed = "No se pudo enviar la solicitud. Inténtalo de nuevo."
+requested = "Tu solicitud de reactivación fue enviada. Podrás iniciar sesión cuando un administrador la apruebe."
+sending = "Enviando…"
+title = "Tu cuenta está deshabilitada"
+
 [forgot_password]
 back_to_sign_in = "Volver a iniciar sesión"
 check_email = "Revisa tu correo"
@@ -107,6 +118,7 @@ create_administrator = "Crear administrador"
 create_first_administrator = "Crear el primer administrador"
 create_your_account_organization = "Crea tu cuenta y organización"
 email = "Correo electrónico"
+email_not_allowed = "Este proveedor de correo no está permitido. Usa otra dirección."
 go_to_login = "Ir a iniciar sesión"
 hide_confirmation = "Ocultar confirmación de contraseña"
 invalid_email = "Dirección de correo no válida"
