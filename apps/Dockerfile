@@ -3,7 +3,7 @@
 # Default arch; podman build sets --platform=linux/{amd64,arm64} and
 # --build-arg TARGETARCH=... in lock-step. TARGETARCH selects which
 # api-builder-<arch> stage the `api-builder` alias resolves to, so the arm64
-# path never instantiates the Rust toolchain stage at all.
+# path never instantiates the API toolchain stage.
 ARG TARGETARCH=amd64
 # Set to "prebuilt" to COPY $PREBUILT_API on amd64 too instead of compiling
 # (the release workflow builds on the runner, where its cargo cache lives).
@@ -97,6 +97,27 @@ WORKDIR /app
 # TARGETARCH fails here with "no such stage", before anything is built.
 FROM api-builder-${TARGETARCH} AS api-builder
 
+# Build the relay natively on the builder, even when the API is prebuilt.
+FROM --platform=$BUILDPLATFORM docker.io/rust:1-slim-trixie AS relay-builder
+ARG TARGETARCH
+WORKDIR /relay
+COPY relay/Cargo.toml relay/Cargo.lock ./
+COPY relay/src/ ./src/
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) cpu=x86_64; gcc=gcc-x86-64-linux-gnu ;; \
+      arm64) cpu=aarch64; gcc=gcc-aarch64-linux-gnu ;; \
+      *) exit 1 ;; \
+    esac; \
+    target="$cpu-unknown-linux-gnu"; \
+    if [ "$(dpkg --print-architecture)" != "$TARGETARCH" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends "$gcc" "libc6-dev-${TARGETARCH}-cross"; \
+      rustup target add "$target"; \
+    fi; \
+    cargo build --locked --release --target "$target" --config "target.$target.linker=\"$cpu-linux-gnu-gcc\""; \
+    cp "target/$target/release/litepod-relay" /litepod-relay
+
 # ---- runtime ----
 # Trixie, not Bookworm: Bookworm ships Podman 4.3.1, which has no `compose`
 # subcommand (added in 4.7). The API shells out to `podman ... compose ...`.
@@ -119,6 +140,7 @@ RUN mkdir -p /etc/containers/registries.conf.d \
         > /etc/containers/registries.conf.d/99-litepod-default-registry.conf
 
 WORKDIR /app
+COPY --from=relay-builder /litepod-relay /usr/local/bin/litepod-relay
 COPY --from=api-builder /app/api-binary /app/api
 # Operator CLI (`podman exec litepod-api litepod-api <command>`, see docs).
 RUN ln -s /app/api /usr/local/bin/litepod-api

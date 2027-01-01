@@ -251,6 +251,10 @@ jobs:
           label="$(podman image inspect --format '{{ index .Labels "org.opencontainers.image.version" }}' "${IMAGE}")"
           [[ "${label}" == "${VERSION}" ]] || { echo "version label mismatch: expected ${VERSION}, got ${label:-<missing>}" >&2; exit 1; }
           run() { podman run --rm --platform="linux/${ARCH}" "$@"; }
+          # No arguments: expect the relay's usage error, not a loader failure.
+          status=0
+          usage="$(run --entrypoint /usr/local/bin/litepod-relay "${IMAGE}" 2>&1)" || status=$?
+          [[ "$status" == 1 && "$usage" == *"panel WG_BIND"* ]] || { echo "$usage" >&2; exit 1; }
           run --entrypoint /bin/sh "${IMAGE}" -c 'test -x /usr/bin/podman'
           run --entrypoint /bin/sh "${IMAGE}" -c 'dpkg --compare-versions "$(dpkg-query -W podman | cut -f2)" ge 4.7'
           run --entrypoint /bin/sh "${IMAGE}" -c 'test -x /usr/bin/podman-compose && dpkg-query -W podman-compose'
