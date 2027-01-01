@@ -370,6 +370,29 @@ pub(super) async fn compose_cmd(
             prepare_remote_compose(&tokio::fs::read_to_string(&base_file).await.map_err(
                 |error| format!("Could not read Compose file for remote deployment: {error}"),
             )?)?;
+        let tcp = crate::servers::tcp_relays::targets(state, application_id).await?;
+        if !tcp.is_empty() {
+            let doc: serde_yaml::Value =
+                serde_yaml::from_str(&remote_content).map_err(|e| e.to_string())?;
+            for (service, port) in &tcp {
+                if !services
+                    .iter()
+                    .any(|s| s.name == *service && !s.host_network)
+                    || remote_endpoints
+                        .iter()
+                        .any(|(s, _, p)| s == service && p == port)
+                {
+                    continue;
+                }
+                let mut config = doc["services"][service.as_str()].clone();
+                if let Some(map) = config.as_mapping_mut() {
+                    map.remove("expose");
+                }
+                if !super::overrides::service_container_ports(&config).contains(port) {
+                    remote_endpoints.push((service.as_str(), 0, *port));
+                }
+            }
+        }
         let remote_base_path = generated_dir.join("litepod.remote.compose.yml");
         tokio::fs::write(&remote_base_path, remote_content)
             .await

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RelayPorts from './relay-ports.svelte';
 	import { useNameWarning } from '#lib/hooks/use-name-warning.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -49,6 +50,8 @@
 	let {
 		busy = false,
 		composeContent = '',
+		relayScope,
+		applicationId = '',
 		composePortMappings = [],
 		runtimeVariableNames = [],
 		onSave,
@@ -64,6 +67,8 @@
 	}: {
 		busy?: boolean;
 		composeContent?: string;
+		relayScope?: [string, string, string];
+		applicationId?: string;
 		composePortMappings?: PortMapping[];
 		runtimeVariableNames?: string[];
 		onSave: (content: string, portMappings: PortMapping[]) => Promise<ComposeContent>;
@@ -774,6 +779,9 @@
 						</div>
 					{/each}
 				</div>
+			{/if}
+			{#if applicationId}
+				<RelayPorts {relayScope} {applicationId} services={availableServices} />
 			{/if}
 		</section>
 	{/if}

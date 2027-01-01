@@ -70,6 +70,8 @@
 		onLoadRepositories,
 		onRotateDeployHook,
 		composeContent = '',
+		relayScope,
+		applicationId = '',
 		composePortMappings = [],
 		composeStatus = [],
 		runtimeVariableNames = [],
@@ -107,6 +109,8 @@
 		onLoadRepositories: (providerId: string) => Promise<GitRepositoryDto[]>;
 		onRotateDeployHook: () => Promise<void>;
 		composeContent?: string;
+		relayScope?: [string, string, string];
+		applicationId?: string;
 		composePortMappings?: PortMapping[];
 		composeStatus?: ComposeServiceStatus[];
 		runtimeVariableNames?: string[];
@@ -995,6 +999,8 @@
 		{:else if deployType === 'compose'}
 			<div class="mt-5">
 				<ApplicationComposeTab
+					{relayScope}
+					{applicationId}
 					{busy}
 					{composeContent}
 					{composePortMappings}

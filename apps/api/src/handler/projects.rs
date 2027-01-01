@@ -479,6 +479,14 @@ pub async fn get_application_handler(
     .await?))
 }
 
+pub async fn tcp_status_handler(
+    RequireApp(app, _): RequireApp<perm::AppRead>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(
+        crate::servers::tcp_relays::status(&app.application_id).await
+    ))
+}
+
 pub async fn sample_resource_baseline_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppRead>,

@@ -68,6 +68,7 @@ pub struct SecretFile(PathBuf);
 /// A supervised local SSH forwarding process. The identity and known-hosts
 /// files intentionally remain owned for the entire child lifetime.
 pub struct SshRelay {
+    pub(super) denied: std::sync::Arc<std::sync::atomic::AtomicBool>,
     child: tokio::process::Child,
     _identity: SecretFile,
     _known_hosts: SecretFile,
@@ -1135,10 +1136,29 @@ impl SshExecutor {
             ],
         );
         let mut command = Command::new(&argv[0]);
-        command.args(&argv[1..]).kill_on_drop(true);
+        command
+            .args(&argv[1..])
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
         let mut child = command.spawn().map_err(|error| {
             AppError::InternalError(format!("Could not start SSH relay: {error}"))
         })?;
+        let denied = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Some(stderr) = child.stderr.take() {
+            let flag = denied.clone();
+            tokio::spawn(async move {
+                use tokio::io::AsyncBufReadExt;
+                let mut lines = tokio::io::BufReader::new(stderr).split(10);
+                while let Ok(Some(line)) = lines.next_segment().await {
+                    let message = String::from_utf8_lossy(&line);
+                    if message.contains("open failed: administratively prohibited") {
+                        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    } else {
+                        tracing::debug!("SSH relay: {message}");
+                    }
+                }
+            });
+        }
         // ExitOnForwardFailure makes a bad key, unavailable remote socket, or
         // local bind collision fail promptly. A living child after this short
         // window is the supervision boundary; later health/reconcile calls
@@ -1154,6 +1174,7 @@ impl SshExecutor {
                 "Could not wait for SSH relay: {error}"
             ))),
             Err(_) => Ok(SshRelay {
+                denied,
                 child,
                 _identity: identity,
                 _known_hosts: known_hosts,

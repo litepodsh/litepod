@@ -2628,6 +2628,8 @@
 						engine={application.template_kind ?? ''} />
 				{:else if activeTab === 'general' && source}
 					<ApplicationGeneralTab
+						relayScope={environment ? [organizationId, projectId, environment.id] : undefined}
+						{applicationId}
 						{deployment}
 						{source}
 						providers={gitProviders}

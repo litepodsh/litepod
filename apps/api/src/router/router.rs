@@ -951,6 +951,10 @@ pub fn create_router(state: SharedState) -> Router {
                 .delete(projects::delete_application_handler),
         )
         .route(
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/tcp-relays",
+            get(projects::tcp_status_handler),
+        )
+        .route(
             "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/terminal-sessions",
             get(crate::handler::terminal_sessions::list_application_sessions_handler),
         )

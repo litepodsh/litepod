@@ -1694,6 +1694,18 @@ export async function rotateMongoDbPassword(
 	return response.data!;
 }
 
+export async function getTcpRelays(scope: [string, string, string], app: string) {
+	const response = await api<
+		{
+			port: number;
+			service: string;
+			target: number;
+			minimum: number | null;
+			status: 'denied' | 'inactive' | 'listening';
+		}[]
+	>(applicationPath(...scope, app) + '/tcp-relays');
+	return response.data ?? [];
+}
 export async function getApplication(
 	organizationId: string,
 	projectId: string,
@@ -2888,7 +2900,13 @@ export async function setComposeRetention(
 	keep: number,
 ): Promise<SourceConfigDto> {
 	const response = await api<SourceConfigDto>(
-		deploymentPath(organizationId, projectId, environmentId, applicationId, 'source/compose-retention'),
+		deploymentPath(
+			organizationId,
+			projectId,
+			environmentId,
+			applicationId,
+			'source/compose-retention',
+		),
 		{
 			method: 'PATCH',
 			body: JSON.stringify({ compose_retention: keep }),

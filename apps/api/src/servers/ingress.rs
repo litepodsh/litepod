@@ -132,7 +132,26 @@ async fn relay_endpoint(
     ))
 }
 
-async fn ensure_relay(
+pub(super) async fn listener_status(port: u16) -> &'static str {
+    let mut live = RELAYS.lock().await;
+    let Some(entry) = live.get_mut(&port) else {
+        return "inactive";
+    };
+    if !entry.relay.is_running().unwrap_or(false) {
+        return "inactive";
+    }
+    if entry
+        .relay
+        .denied
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        "denied"
+    } else {
+        "listening"
+    }
+}
+
+pub(super) async fn ensure_relay(
     server: &repository::ServerRecord,
     relay_port: u16,
     remote_port: u16,
@@ -885,6 +904,7 @@ async fn reconcile_private_relays(
 }
 
 pub fn spawn_relay_supervisor(state: SharedState) {
+    super::tcp_relays::spawn(state.clone());
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
