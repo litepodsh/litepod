@@ -8,8 +8,11 @@ vi.mock('#lib/clients/auth-client.js', () => ({
 }));
 vi.mock('#lib/clients/base-client.js', () => ({ api: vi.fn() }));
 
-afterEach(() => {
+afterEach(async () => {
 	cleanup();
+	// Bits UI schedules PIN input events at 0, 10 and 50 ms. Keep jsdom alive
+	// until they finish so they don't use Node's Event after teardown.
+	await new Promise<void>((resolve) => setTimeout(resolve, 60));
 	vi.unstubAllGlobals();
 	vi.clearAllMocks();
 });
