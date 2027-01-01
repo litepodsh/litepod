@@ -975,6 +975,10 @@ pub fn create_router(state: SharedState) -> Router {
             get(deployments::get_source_handler).put(deployments::save_source_handler),
         )
         .route(
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/source/compose-retention",
+            axum::routing::patch(deployments::set_compose_retention_handler),
+        )
+        .route(
             "/api/v1/organizations/{organization_id}/projects/{project_id}/environments/{environment_id}/applications/{application_id}/source/clean-build",
             axum::routing::patch(deployments::set_clean_build_handler),
         )

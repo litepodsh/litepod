@@ -369,24 +369,8 @@ async fn project_containers(
     runtime: &crate::servers::runtime::ServerRuntime,
     project: &str,
 ) -> Result<Vec<String>, String> {
-    let output = runtime
-        .podman(&[
-            "ps".into(),
-            "--all".into(),
-            "--filter".into(),
-            format!("label=io.podman.compose.project={project}").into(),
-            "--format".into(),
-            "{{.Names}}".into(),
-        ])
-        .await
-        .map_err(|error| error.to_string())?;
-    let containers = output
-        .stdout
-        .lines()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
+    let containers =
+        crate::deployment::compose_standalone::checked_project_containers(runtime, project).await?;
     if containers.is_empty() {
         return Err("Compose created no containers".into());
     }

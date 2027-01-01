@@ -26,4 +26,4 @@ pub(crate) use overrides::{
     service_for_port, service_uses_host_network, services_for_port,
 };
 
-pub(crate) use process::{project_containers, teardown_project};
+pub(crate) use process::{checked_project_containers, project_containers, teardown_project};

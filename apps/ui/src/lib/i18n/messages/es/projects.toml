@@ -1735,3 +1735,13 @@ text_type = "Texto"
 upload = "Subir"
 upload_failed = "No se pudo subir el archivo"
 uploaded_toast = "Se subió {path}"
+
+[compose_retention]
+title = "Versiones anteriores de producción"
+description = "Tras cada despliegue exitoso, mantén en ejecución estas versiones anteriores de Compose. Consumen recursos y no reciben tráfico público. No afecta a las vistas previas, al historial ni a las imágenes."
+none = "Ninguna (0)"
+last = "Las últimas…"
+all = "Todas"
+count = "Número de versiones"
+save = "Guardar"
+error = "No se pudo guardar la retención"

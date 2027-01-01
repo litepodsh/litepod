@@ -41,13 +41,14 @@ fn row_to_dto(row: &sqlx::sqlite::SqliteRow) -> Result<SourceConfigDto, AppError
         source_archive_bytes: None,
         runtime_cpu_cores: row.try_get(23)?,
         runtime_memory_mib: row.try_get(24)?,
+        compose_retention: row.try_get(25)?,
     })
 }
 
 pub async fn get(state: &SharedState, application_id: &str) -> Result<SourceConfigDto, AppError> {
     let conn = crate::git::repositories::db::get_conn(state).await;
     let row = sqlx::query(
-        "SELECT deploy_type, build_method, git_provider_id, git_url, git_branch, dockerfile_path, compose_file_path, compose_public_service, container_port, railpack_project_path, auto_deploy, build_cpu_cores, build_memory_mib, clean_build, build_swap_mib, git_credentials_password_encrypted, watch_paths, railpack_start_command, image_url, registry_username, registry_password_encrypted, restart_policy, source_upload, runtime_cpu_cores, runtime_memory_mib FROM applications WHERE id = ?1",
+        "SELECT deploy_type, build_method, git_provider_id, git_url, git_branch, dockerfile_path, compose_file_path, compose_public_service, container_port, railpack_project_path, auto_deploy, build_cpu_cores, build_memory_mib, clean_build, build_swap_mib, git_credentials_password_encrypted, watch_paths, railpack_start_command, image_url, registry_username, registry_password_encrypted, restart_policy, source_upload, runtime_cpu_cores, runtime_memory_mib, compose_retention FROM applications WHERE id = ?1",
     )
     .bind(application_id)
     .fetch_optional(&conn)
@@ -706,6 +707,26 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
         }
+    }
+
+    #[tokio::test]
+    async fn compose_retention_persists_and_validates() {
+        use crate::deployment::compose_retention::set;
+        let (state, path) = test_state().await;
+        let app = "application-1";
+        assert_eq!(get(&state, app).await.unwrap().compose_retention, 0);
+        assert!(set(&state, app, 1).await.is_err());
+        sqlx::query("UPDATE applications SET deploy_type = 'git', build_method = 'compose'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        for keep in [-1, 2, 0] {
+            set(&state, app, keep).await.unwrap();
+            assert_eq!(get(&state, app).await.unwrap().compose_retention, keep);
+        }
+        assert!(set(&state, app, -2).await.is_err());
+        drop(state);
+        cleanup(path);
     }
 
     fn git_request() -> UpdateSourceRequest {

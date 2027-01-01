@@ -1735,3 +1735,13 @@ text_type = "Text"
 upload = "Upload"
 upload_failed = "Could not upload file"
 uploaded_toast = "Uploaded {path}"
+
+[compose_retention]
+title = "Previous production releases"
+description = "After each successful deployment, keep these previous Compose releases running. They use resources but receive no public traffic. Previews, history and images are unaffected."
+none = "None (0)"
+last = "Last…"
+all = "All"
+count = "Number of releases"
+save = "Save"
+error = "Could not save retention"

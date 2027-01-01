@@ -503,6 +503,7 @@
 				deployType === 'git' && buildMethod === 'railpack'
 					? railpackStartCommand.trim() || null
 					: source.railpack_start_command,
+			compose_retention: source?.compose_retention ?? 0,
 			auto_deploy:
 				deployType === 'git' && gitSource === 'repository' && canAutoDeploy && autoDeploy,
 			watch_paths:

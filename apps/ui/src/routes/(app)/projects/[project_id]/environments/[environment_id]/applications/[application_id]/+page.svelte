@@ -46,6 +46,7 @@
 	import ApplicationBootPolicyCard from '#lib/components/projects/application-boot-policy-card.svelte';
 	import ApplicationBuildServerCard from '#lib/components/projects/application-build-server-card.svelte';
 	import ApplicationMoveCard from '#lib/components/projects/application-move-card.svelte';
+	import ComposeRetentionCard from '#lib/components/projects/compose-retention-card.svelte';
 	import ApplicationPreviewsCard from '#lib/components/projects/application-previews-card.svelte';
 	import ApplicationMaintenanceCard from '#lib/components/projects/application-maintenance-card.svelte';
 	import ApplicationErrorPageCard from '#lib/components/projects/application-error-page-card.svelte';
@@ -2675,6 +2676,17 @@
 						onCreateRuntimeVariables={handleCreateRuntimeVariables}
 						{templateDocsUrl} />
 					{#if environment && organizationId}
+						{#if !application.preview_of && (source.deploy_type === 'compose' || (source.deploy_type === 'git' && source.build_method === 'compose'))}
+							{#key applicationId}
+								<ComposeRetentionCard
+									{organizationId}
+									{projectId}
+									environmentId={environment.id}
+									{applicationId}
+									bind:value={source.compose_retention}
+									canWrite={allowed('app.update', { projectId, environmentId: environment.id })} />
+							{/key}
+						{/if}
 						{#if !application.preview_of && source.deploy_type === 'git'}
 							<div class="mt-6">
 								<ApplicationPreviewsCard

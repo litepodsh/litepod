@@ -1177,6 +1177,23 @@ pub async fn rollback_deployment_run_handler(
     Ok(Json(serde_json::json!({ "error": null, "data": job })))
 }
 
+#[derive(serde::Deserialize)]
+pub struct ComposeRetentionRequest {
+    compose_retention: i32,
+}
+
+pub async fn set_compose_retention_handler(
+    State(state): State<SharedState>,
+    RequireApp(app, _): RequireApp<perm::AppUpdate>,
+    Json(request): Json<ComposeRetentionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    deployment::compose_retention::set(&state, &app.application_id, request.compose_retention)
+        .await?;
+    Ok(ok(
+        deployment::source::get(&state, &app.application_id).await?
+    ))
+}
+
 pub async fn set_clean_build_handler(
     State(state): State<SharedState>,
     RequireApp(app, _): RequireApp<perm::AppUpdate>,

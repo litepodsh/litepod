@@ -238,34 +238,50 @@ pub(super) async fn spawn_remote_compose(
 const PROJECT_LABELS: [&str; 2] = ["io.podman.compose.project", "com.docker.compose.project"];
 
 /// `podman <kind> ls|ps` names (or ids) carrying either provider's project label.
-async fn project_resources(
-    runtime: &crate::servers::runtime::ServerRuntime,
+async fn project_resources<F: Future<Output = Result<String, String>>>(
+    run: &impl Fn(Vec<OsString>) -> F,
     command: &[&str],
     format: &str,
     project: &str,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
     for key in PROJECT_LABELS {
-        let mut args: Vec<std::ffi::OsString> = command.iter().map(Into::into).collect();
+        let mut args: Vec<OsString> = command.iter().map(Into::into).collect();
         args.extend([
             "--filter".into(),
             format!("label={key}={project}").into(),
             "--format".into(),
             format.into(),
         ]);
-        if let Ok(output) = runtime.podman(&args).await {
-            found.extend(
-                output
-                    .stdout
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty() && !found.iter().any(|seen| seen == line))
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>(),
-            );
+        let output = run(args)
+            .await
+            .map_err(|e| format!("Listing {project} by {key}: {e}"))?;
+        for line in output.lines().map(str::trim) {
+            if !line.is_empty() && !found.iter().any(|seen| seen == line) {
+                found.push(line.to_owned());
+            }
         }
     }
-    found
+    Ok(found)
+}
+
+pub(crate) async fn checked_project_containers(
+    runtime: &crate::servers::runtime::ServerRuntime,
+    project: &str,
+) -> Result<Vec<String>, String> {
+    project_resources(
+        &|args| async move {
+            runtime
+                .podman(&args)
+                .await
+                .map(|o| o.stdout)
+                .map_err(|e| e.to_string())
+        },
+        &["ps", "--all"],
+        "{{.Names}}",
+        project,
+    )
+    .await
 }
 
 /// The project's containers, running or not, by name.
@@ -273,7 +289,12 @@ pub(crate) async fn project_containers(
     runtime: &crate::servers::runtime::ServerRuntime,
     project: &str,
 ) -> Vec<String> {
-    project_resources(runtime, &["ps", "--all"], "{{.Names}}", project).await
+    checked_project_containers(runtime, project)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error);
+            Vec::new()
+        })
 }
 
 /// Best-effort forced teardown of one app's whole Compose project - its pod(s),
@@ -288,34 +309,71 @@ pub(crate) async fn project_containers(
 /// the application's serving project.
 ///
 /// Named volumes are deliberately never touched: the database data has to
-/// survive the recreate. Every step ignores its own failure - a missing pod or
-/// network just means there was nothing to clean.
+/// survive the recreate. Retry after dependents have been removed; never use
+/// --depend or force a network removal across project boundaries.
 pub(crate) async fn teardown_project(
     runtime: &crate::servers::runtime::ServerRuntime,
     project: &str,
-) {
-    for pod in project_resources(runtime, &["pod", "ps"], "{{.Name}}", project).await {
-        let _ = runtime
-            .podman(&[
-                "pod".into(),
-                "rm".into(),
-                "--force".into(),
-                "--ignore".into(),
-                pod.into(),
-            ])
-            .await;
+) -> bool {
+    cleanup(project, |args| async move {
+        runtime
+            .podman(&args)
+            .await
+            .map(|o| o.stdout)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+async fn cleanup<F: Future<Output = Result<String, String>>>(
+    project: &str,
+    run: impl Fn(Vec<OsString>) -> F,
+) -> bool {
+    let mut complete = true;
+    for (list, format, remove) in [
+        (
+            &["pod", "ps"][..],
+            "{{.Name}}",
+            &["pod", "rm", "--force", "--ignore"][..],
+        ),
+        (
+            &["ps", "--all", "--no-trunc"],
+            "{{.ID}}",
+            &["rm", "--force", "--ignore"],
+        ),
+        (&["network", "ls"], "{{.Name}}", &["network", "rm"]),
+    ] {
+        for attempt in 0..3 {
+            let resources = match project_resources(&run, list, format, project).await {
+                Ok(found) if found.is_empty() => break,
+                Ok(found) => found,
+                Err(error) => {
+                    tracing::warn!(project, ?list, %error, "Compose cleanup lookup failed");
+                    if attempt == 2 {
+                        complete = false;
+                    }
+                    continue;
+                }
+            };
+            if attempt == 2 {
+                complete = false;
+                tracing::warn!(
+                    project,
+                    ?resources,
+                    "Compose resources remain after cleanup"
+                );
+                break;
+            }
+            for id in resources {
+                let mut args: Vec<OsString> = remove.iter().map(Into::into).collect();
+                args.push(id.clone().into());
+                if let Err(error) = run(args).await {
+                    tracing::warn!(project, %id, %error, "Compose resource removal failed");
+                }
+            }
+        }
     }
-    for id in project_resources(runtime, &["ps", "--all"], "{{.ID}}", project).await {
-        let _ = runtime
-            .podman(&["rm".into(), "--force".into(), "--ignore".into(), id.into()])
-            .await;
-    }
-    for network in project_resources(runtime, &["network", "ls"], "{{.Name}}", project).await {
-        // No force: a network still serving another container must survive.
-        let _ = runtime
-            .podman(&["network".into(), "rm".into(), network.into()])
-            .await;
-    }
+    complete
 }
 
 pub(super) async fn upload_remote_compose_file(
@@ -333,4 +391,66 @@ pub(super) async fn upload_remote_compose_file(
         .await
         .map_err(|error| error.to_string())?;
     Ok(format!("{workspace}/{name}"))
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    #[tokio::test]
+    async fn cleanup_retries_only_the_target_project_without_volumes() {
+        for project in ["app-abc-compose", "app-abc-compose-release-0123456789ab"] {
+            let attempts = &std::cell::Cell::new(0);
+            cleanup(project, |args| async move {
+                let cmd = args.join(std::ffi::OsStr::new(" "));
+                let cmd = cmd.to_str().unwrap();
+                if cmd == "rm --force --ignore deadbeef" {
+                    attempts.set(attempts.get() + 1);
+                    if attempts.get() == 1 {
+                        return Err("busy".into());
+                    }
+                } else {
+                    assert!(
+                        cmd.starts_with("ps ")
+                            || cmd.starts_with("pod ps ")
+                            || cmd.starts_with("network ls ")
+                    );
+                    assert!(cmd.contains(&format!(".project={project} --format")));
+                    if cmd.starts_with("ps ") && attempts.get() < 2 {
+                        return Ok("deadbeef\n".into());
+                    }
+                }
+                Ok(String::new())
+            })
+            .await;
+            assert_eq!(attempts.get(), 2);
+        }
+    }
+    #[tokio::test]
+    async fn docker_only_project_is_visible_and_lookup_errors_are_not_absence() {
+        let names = project_resources(
+            &|args| async move {
+                Ok(if args[3] == "label=com.docker.compose.project=test" {
+                    "web\n".into()
+                } else {
+                    String::new()
+                })
+            },
+            &["ps", "--all"],
+            "{{.Names}}",
+            "test",
+        )
+        .await
+        .unwrap();
+        assert_eq!(names, ["web"]);
+        assert!(
+            project_resources(
+                &|_| async { Err("offline".into()) },
+                &["ps"],
+                "{{.Names}}",
+                "test"
+            )
+            .await
+            .is_err()
+        );
+    }
 }
