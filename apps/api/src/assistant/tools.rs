@@ -215,8 +215,8 @@ const RESOURCE_HELP: &[(&str, &str)] = &[
     (
         "instance_update",
         "`instance_update` (sysadmins only: checks right now whether a newer Litepod release is published for this \
-        instance's channel. Returns `current_version`, `latest_version`, `update_available`, `can_install`, the check's \
-        `note` and whether a backup runs before updating. Install it with `exec` `update_instance`)",
+        instance's channel. Returns `current_version`, `latest_version`, `update_available`, `changes` (what \
+        moves, from which version to which: Litepod, Caddy, Dragonfly), `can_install`, the check's `note` and whether a backup runs before updating. Install it with `exec` `update_instance`)",
     ),
     (
         "template",
@@ -337,8 +337,8 @@ const ACTION_HELP: &[(&str, &str)] = &[
         "update_instance",
         "`update_instance` (sysadmins only, only over an MCP connection: installs the Litepod update \
         `get instance_update` found; needs `version`, its `latest_version`. Read `get instance_update` first, tell \
-        the user the version it goes to and have them agree before the call. When backup before update is on, the \
-        backup runs first. The panel restarts while it installs; takes no `application`)",
+        the user every version change in its `changes` and have them agree before the call. When backup before \
+        update is on, the backup runs first. The panel restarts while it installs; takes no `application`)",
     ),
     (
         "create_project",

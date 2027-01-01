@@ -550,7 +550,7 @@ impl ActionTarget {
 
 /// What the panel renders. The value is never echoed back: an action card has
 /// to be readable over someone's shoulder.
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct ActionDto {
     pub id: String,
     pub tool: String,

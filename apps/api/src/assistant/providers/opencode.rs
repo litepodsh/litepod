@@ -13,31 +13,10 @@ pub fn build(
     session: &str,
     model: &str,
 ) -> Result<CompletionModelBox, AppError> {
-    let transport = SessionTransport::new(super::http_client()?, session);
-    let key = config.api_key.clone().unwrap_or_default();
+    let transport = SessionTransport(super::http_client_with_session(Some(session))?);
     match endpoint_family_for(true, model) {
-        EndpointFamily::ChatCompletions => {
-            let client = rig::providers::openai::CompletionsClient::builder()
-                .api_key(key)
-                .base_url(&config.base_url)
-                .http_client(transport)
-                .build()
-                .map_err(|error| AppError::ValidationError(error.to_string()))?;
-            Ok(rig_agent::agent::ModelHandle::new(
-                rig::providers::openai::CompletionModel::new(client, model),
-            ))
-        }
-        EndpointFamily::Messages => {
-            let client = rig::providers::anthropic::Client::builder()
-                .api_key(key)
-                .base_url(&config.base_url)
-                .http_client(transport)
-                .build()
-                .map_err(|error| AppError::ValidationError(error.to_string()))?;
-            Ok(rig_agent::agent::ModelHandle::new(
-                rig::providers::anthropic::completion::CompletionModel::with_model(client, model),
-            ))
-        }
+        EndpointFamily::ChatCompletions => Ok(super::openai::build(config, model, transport)),
+        EndpointFamily::Messages => Ok(super::anthropic::build(config, model, transport)),
         EndpointFamily::Responses | EndpointFamily::Unsupported => Err(AppError::ValidationError(
             format!("`{model}` uses an endpoint unsupported by this build"),
         )),

@@ -142,8 +142,8 @@ mod tests {
                 assert_eq!(content.len(), 1);
                 match &content[0] {
                     AssistantContent::ToolCall(call) => {
-                        assert_eq!(call.id.as_str(), "call-1");
-                        assert_eq!(call.function.name, "get");
+                        assert_eq!(call.id.wire(), "call-1");
+                        assert_eq!(call.function.name.as_str(), "get");
                         assert_eq!(
                             call.function.arguments,
                             serde_json::json!({ "path": "/apps" })
@@ -166,8 +166,8 @@ mod tests {
                         content,
                         ..
                     }) => {
-                        assert_eq!(call.as_str(), "call-1");
-                        assert_eq!(name, "get");
+                        assert_eq!(call.wire(), "call-1");
+                        assert_eq!(name.as_str(), "get");
                         assert_eq!(content.len(), 1);
                         match &content[0] {
                             ToolResultContent::Text(text) => {
@@ -294,6 +294,11 @@ fn row_to_message(
     tool_name: Option<&str>,
     tool_arguments: Option<&str>,
 ) -> rig::message::Message {
+    // Old rows can omit the tool name. Rig now requires a nonempty name.
+    let replay_name = || {
+        rig::message::ToolName::new(tool_name.unwrap_or_default())
+            .unwrap_or_else(|_| rig::message::ToolName::new("unknown").expect("nonempty fallback"))
+    };
     match role {
         // A tool_call row lives in the same `assistant_messages` table but
         // represents an assistant turn whose only payload is the model-emitted
@@ -306,12 +311,12 @@ fn row_to_message(
                 .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
                 .unwrap_or_else(|| serde_json::json!({}));
             let id = tool_call_id.unwrap_or("call");
-            let function_name = tool_name.unwrap_or("").to_owned();
+            let function_name = replay_name();
             rig::message::Message::Assistant {
                 id: None,
                 content: vec![rig::message::AssistantContent::ToolCall(
                     rig::message::ToolCall::new(
-                        rig::message::ToolCallId::new_or_mint(id),
+                        rig::message::CallId::from_wire(id),
                         rig::message::ToolFunction {
                             name: function_name,
                             arguments,
@@ -322,16 +327,14 @@ fn row_to_message(
         }
         // A tool result goes back into the transcript as a user message
         // carrying one `UserContent::ToolResult`. Both the call id and the
-        // tool name are required by rig; fall back to the empty-string
-        // canonical sentinels when they are missing rather than failing.
+        // tool name are required by rig.
         "tool" => {
-            let call = rig::message::ToolCallId::new_or_mint(tool_call_id.unwrap_or(""));
-            let name = tool_name.unwrap_or("").to_owned();
+            let call = rig::message::CallId::from_wire(tool_call_id.unwrap_or(""));
+            let name = replay_name();
             rig::message::Message::User {
                 content: vec![rig::message::UserContent::ToolResult(
                     rig::message::ToolResult {
                         call,
-                        provider: None,
                         name,
                         content: vec![rig::message::ToolResultContent::Text(rig::message::Text {
                             text: content.to_owned(),

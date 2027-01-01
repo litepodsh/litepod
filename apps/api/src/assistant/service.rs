@@ -9,7 +9,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use rig_agent::streaming::StreamingPrompt;
 
 use crate::{
     assistant::{
@@ -136,13 +135,13 @@ pub async fn run_contextual_turn(
         .max_tokens(crate::assistant::config::ANTHROPIC_MAX_TOKENS.into())
         .dynamic_tools(tools)
         .build();
-    let mut tool_context = rig_agent::tool::ToolContext::new();
-    tool_context.insert(ToolRunContext::new(
-        context.state.clone(),
-        context.organization_id,
-        context.conversation_id.clone(),
-        context.actor.clone(),
-    ));
+    let tool_context =
+        rig_agent::tool::ToolContext::new().with_scope(std::sync::Arc::new(ToolRunContext::new(
+            context.state.clone(),
+            context.organization_id,
+            context.conversation_id.clone(),
+            context.actor.clone(),
+        )));
 
     // The HTTP flow persisted this user message before reaching us. Drop its
     // final replayed row so Rig sees it exactly once as the runner prompt.
@@ -160,7 +159,7 @@ pub async fn run_contextual_turn(
     }
     let session_id = context.conversation_id.clone();
     let mut stream = agent
-        .stream_prompt(rig::message::Message::user(message))
+        .prompt(rig::message::Message::user(message))
         .history(history)
         .tool_context(tool_context)
         .max_turns(crate::assistant::config::MAX_STEPS as usize)
@@ -172,7 +171,7 @@ pub async fn run_contextual_turn(
             session_id,
             context.event_tx,
         ))
-        .await;
+        .stream();
     let mut output = String::new();
     while let Some(item) = stream.next().await {
         match item {
