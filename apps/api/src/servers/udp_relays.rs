@@ -53,10 +53,7 @@ fn config(value: &str) -> Option<Vec<Tunnel>> {
 }
 static ACTIVE: LazyLock<Mutex<HashSet<u16>>> = LazyLock::new(Default::default);
 pub(super) fn status(app: &str) -> Vec<serde_json::Value> {
-    let groups = std::env::var("LITEPOD_UDP_RELAYS")
-        .ok()
-        .and_then(|v| config(&v))
-        .unwrap_or_default();
+    let groups = RULES.get().and_then(|v| config(v)).unwrap_or_default();
     let active = ACTIVE.lock().unwrap();
     groups.into_iter().flat_map(|t|t.grants).filter(|(_,g)|g.app==app).map(|(port,g)|serde_json::json!({"protocol":"udp","port":port,"target":g.container,"service":g.service,"minimum":null,"status":if active.contains(&port){"listening"}else{"inactive"}})).collect()
 }
@@ -171,12 +168,36 @@ impl Tunnel {
         }
     }
 }
+// Snapshot once so status reflects the running supervisor, not pending edits.
+static RULES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn startup_rules(explicit: Option<String>, stack: Option<&std::path::Path>) -> Option<String> {
+    let raw = explicit.or_else(|| {
+        let path = stack?.with_file_name("udp-relays.conf");
+        match std::fs::read_to_string(path) {
+            Ok(value) => Some(value),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                tracing::warn!(error = %e, "Cannot read udp-relays.conf");
+                None
+            }
+        }
+    })?;
+    (!raw.trim().is_empty()).then(|| raw.trim().to_owned())
+}
+
 pub(super) fn spawn(state: SharedState) {
-    let Ok(value) = std::env::var("LITEPOD_UDP_RELAYS") else {
+    let Some(value) = startup_rules(
+        std::env::var_os("LITEPOD_UDP_RELAYS").map(|v| v.to_string_lossy().into_owned()),
+        state.stack_env_file.as_deref(),
+    ) else {
         return;
     };
     let Some(groups) = config(&value) else {
-        tracing::error!("Invalid LITEPOD_UDP_RELAYS");
+        tracing::error!("Invalid UDP relay configuration");
+        return;
+    };
+    if RULES.set(value).is_err() {
         return;
     };
     for group in groups {
@@ -202,6 +223,25 @@ pub(super) fn spawn(state: SharedState) {
         });
     }
 }
+#[test]
+fn updater_stack_opt_in() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let env = dir.join(".env");
+    let file = dir.join("udp-relays.conf");
+    let load = || startup_rules(None, Some(&env));
+    assert_eq!(load(), None);
+    let rule = "s@192.0.2.1:51821=9002:a:b:80";
+    std::fs::write(&file, format!("{rule}\n")).unwrap();
+    assert_eq!(load().as_deref(), Some(rule));
+    assert!(config(&load().unwrap()).is_some());
+    assert_eq!(startup_rules(Some(String::new()), Some(&env)), None);
+    std::fs::write(&file, "invalid").unwrap();
+    assert!(config(&load().unwrap()).is_none());
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
 #[test]
 fn ordered_unique_ports() {
     let rule = "s@192.0.2.1:51820=9002:a:b:80,9001:a:c:53";

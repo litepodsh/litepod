@@ -4,7 +4,9 @@ Hasta 64 servicios por túnel IPv4 sin TUN ni cambios de rutas. Usa el mismo bin
 
 ## Supervisor de la API (opcional)
 
-Tras los pasos 1 y 2, configura en la API y reiníciala:
+En instalaciones con el directorio del stack montado y `stack_env_file` configurado, la API nueva lee al arrancar `udp-relays.conf` junto al `.env`. Guarda solo el valor de las reglas, en una línea sin comillas ni prefijo. Sin archivo no se activa. Para desactivar, retira el archivo y reinicia. El updater conserva el montaje: no hace falta reinstalar. Esto no publica puertos del host ni instala el agente. En redes bridge aún falta exponer el transporte de forma independiente del contenedor de la API.
+
+Alternativa: tras los pasos 1 y 2, configura esta variable en la API y reiníciala. Tiene prioridad sobre el archivo, incluso vacía (desactiva):
 
     LITEPOD_UDP_RELAYS="server-id@192.0.2.10:51820=29000:app-id:game:9000,29001:app-id:chat:9001"
 
