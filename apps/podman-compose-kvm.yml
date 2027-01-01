@@ -1,0 +1,5 @@
+# Optional rootful Linux override. Incus itself does not need API device access.
+services:
+  app:
+    devices:
+      - /dev/kvm:/dev/kvm:rw

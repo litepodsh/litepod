@@ -1,4 +1,5 @@
 <script lang="ts">
+	import VmManager from '#lib/components/custom/vm-manager.svelte';
 	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -151,6 +152,22 @@
 								? t('servers.card.vcpu', { count: server.facts.capacity.cpu_cores })
 								: null,
 						],
+						['cpu_model', server.facts.cpu_model],
+						['cpu_physical_cores', server.facts.cpu_physical_cores?.toString()],
+						['cpu_threads', server.facts.cpu_threads?.toString()],
+						['cpu_virtualization', server.facts.cpu_virtualization],
+						[
+							'kvm_access',
+							server.facts.kvm_access == null
+								? null
+								: t(
+										server.facts.kvm_access
+											? 'servers.card.kvm_rw'
+											: 'servers.card.kvm_unavailable',
+									),
+						],
+						['incus_version', server.facts.incus_version],
+						['iommu_groups', server.facts.iommu_groups?.toString()],
 						['memory', gib(server.facts.capacity.memory_bytes)],
 						[
 							'disk',
@@ -404,6 +421,15 @@
 					class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
 					{server.last_error.message}
 				</p>
+			{/if}
+			{#if server.kind === 'local' && server.state === 'ready' && isSysadmin}
+				{#if server.facts.incus_version}
+					{#key organizationId}<VmManager org={organizationId} />{/key}
+				{:else}
+					<p class="rounded-lg border p-4 text-sm text-muted-foreground">
+						{t('servers.card.vm_no_incus')}
+					</p>
+				{/if}
 			{/if}
 			{#if isRemote && canManage && server.facts.helper?.outdated}
 				<ServerHelperNotice {organizationId} {server} onUpdated={() => void run('health')} />

@@ -1,0 +1,10 @@
+[Socket]
+ListenStream=/run/litepod-host/runner.sock
+Accept=yes
+SocketMode=0600
+DirectoryMode=0755
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

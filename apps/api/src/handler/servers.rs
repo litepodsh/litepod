@@ -76,6 +76,97 @@ fn local_memory_bytes() -> Option<u64> {
     None
 }
 
+// Optional host snapshot. Never mount the administrative Incus socket here.
+fn incus_snapshot(path: &str) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    if file
+        .metadata()
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?
+        .as_secs()
+        > 120
+    {
+        return None;
+    }
+    let mut data = String::new();
+    use std::io::Read;
+    file.take(65).read_to_string(&mut data).ok()?;
+    let version = data.trim();
+    (data.len() <= 64
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c)))
+    .then(|| version.to_owned())
+}
+
+fn visible_iommu_groups(path: &str) -> Option<usize> {
+    let mut count = 0;
+    for entry in std::fs::read_dir(path).ok()? {
+        if entry.ok()?.file_name().to_str()?.parse::<u32>().is_ok() {
+            count += 1;
+        }
+    }
+    Some(count)
+}
+
+fn cpu_topology(info: &str) -> (Option<usize>, Option<usize>) {
+    let mut cores = std::collections::HashSet::new();
+    let mut threads = 0;
+    let mut complete = true;
+    for block in info.split("\n\n") {
+        let mut socket = None;
+        let mut core = None;
+        let mut processor = false;
+        for (key, value) in block.lines().filter_map(|line| line.split_once(':')) {
+            match key.trim() {
+                "processor" => processor = value.trim().parse::<u32>().is_ok(),
+                "physical id" => socket = value.trim().parse::<u32>().ok(),
+                "core id" => core = value.trim().parse::<u32>().ok(),
+                _ => {}
+            }
+        }
+        if !processor {
+            continue;
+        }
+        threads += 1;
+        if let (Some(socket), Some(core)) = (socket, core) {
+            cores.insert((socket, core));
+        } else {
+            complete = false;
+        }
+    }
+    (
+        (complete && threads > 0).then_some(cores.len()),
+        (threads > 0).then_some(threads),
+    )
+}
+
+fn cpu_identity(info: &str) -> (Option<String>, Option<&'static str>) {
+    let mut model = None;
+    let mut extension = None;
+    for line in info.lines().take_while(|line| !line.is_empty()) {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key.trim() {
+            "model name" if !value.trim().is_empty() => model = Some(value.trim().to_owned()),
+            "flags" => {
+                extension = value.split_whitespace().find_map(|flag| match flag {
+                    "svm" => Some("AMD-V"),
+                    "vmx" => Some("Intel VT-x"),
+                    _ => None,
+                });
+            }
+            _ => {}
+        }
+    }
+    (model, extension)
+}
+
 fn dto_with_count(
     state: &SharedState,
     server: ServerRecord,
@@ -89,6 +180,14 @@ fn dto_with_count(
             .map(|count| count.get() as f64);
         facts.memory_bytes = local_memory_bytes();
     }
+    let local_linux = is_local && !state.is_cloud && cfg!(target_os = "linux");
+    let info = if local_linux {
+        std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let (cpu_model, cpu_virtualization) = cpu_identity(&info);
+    let (cpu_physical_cores, cpu_threads) = cpu_topology(&info);
     let helper = crate::dtos::server::helper_dto(server.ingress_mode, &server.kind, &facts);
     ServerDto {
         id: server.id,
@@ -113,6 +212,25 @@ fn dto_with_count(
             os: facts.os,
             version: facts.version,
             architecture: facts.architecture,
+            cpu_model,
+            cpu_physical_cores,
+            cpu_threads,
+            cpu_virtualization,
+            incus_version: local_linux
+                .then(|| incus_snapshot("/run/litepod-host/incus-version"))
+                .flatten(),
+            kvm_access: local_linux.then(|| {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/kvm")
+                    .is_ok()
+            }),
+            iommu_groups: if local_linux {
+                visible_iommu_groups("/sys/kernel/iommu_groups")
+            } else {
+                None
+            },
             podman_version: facts.podman_version,
             caddy_version: facts.caddy_version,
             swap_bytes: facts.swap_bytes,
@@ -364,6 +482,329 @@ pub async fn delete_registry_credential_handler(
     .await
     .ok();
     Ok(ok(serde_json::json!({ "deleted": true })))
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+pub enum RunnerAction {
+    List {},
+    Create {
+        name: String,
+        iso: String,
+        cpu: u8,
+        memory: u8,
+        disk: u16,
+        windows: bool,
+    },
+    Start {
+        name: String,
+    },
+    Stop {
+        name: String,
+    },
+    Eject {
+        name: String,
+    },
+}
+
+fn vm_name(name: &str) -> bool {
+    (2..=32).contains(&name.len())
+        && !matches!(name, "runner" | "iso")
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+impl RunnerAction {
+    fn validate(&self) -> bool {
+        match self {
+            Self::List {} => true,
+            Self::Start { name } | Self::Stop { name } | Self::Eject { name } => vm_name(name),
+            Self::Create {
+                name,
+                iso,
+                cpu,
+                memory,
+                disk,
+                ..
+            } => {
+                vm_name(name)
+                    && (1..=16).contains(cpu)
+                    && (1..=32).contains(memory)
+                    && (8..=512).contains(disk)
+                    && (5..=100).contains(&iso.len())
+                    && iso.ends_with(".iso")
+                    && iso.as_bytes()[0].is_ascii_alphanumeric()
+                    && iso
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            }
+        }
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+pub enum IsoRequest {
+    List {},
+    Download {
+        name: String,
+        url: String,
+        sha256: String,
+    },
+    Upload {
+        name: String,
+        total: u64,
+        #[serde(default)]
+        sha256: String,
+    },
+    Chunk {
+        name: String,
+        offset: u64,
+        data: String,
+    },
+    Cancel {
+        name: String,
+    },
+}
+
+pub async fn iso_handler(
+    State(state): State<SharedState>,
+    RequireOrg(org, _): RequireOrg<perm::ServerManage>,
+    Path((_, server_id)): Path<(String, String)>,
+    Json(request): Json<IsoRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    if !org.user.is_sysadmin || state.is_cloud || server_id != "local" {
+        return Err(AppError::ResourceNotFound);
+    }
+    let server = repository::get_for_server_route(&state, &server_id, &org.organization_id)
+        .await?
+        .filter(|s| s.kind == "local" && s.state == ServerState::Ready)
+        .ok_or(AppError::ResourceNotFound)?;
+    let event = match &request {
+        IsoRequest::Download { .. } => Some("iso.download_requested"),
+        IsoRequest::Upload { .. } => Some("iso.upload_requested"),
+        IsoRequest::Cancel { .. } => Some("iso.cancel_requested"),
+        _ => None,
+    };
+    if let Some(event) = event {
+        record_connection_event(&state, &org.organization_id, &org.user, &server, event).await;
+    }
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        host_request("/run/litepod-host/iso.sock", request),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| AppError::InternalError("ISO library unavailable".into()))?;
+    Ok(ok(result))
+}
+
+#[cfg(unix)]
+async fn host_request(
+    path: &str,
+    request: impl serde::Serialize,
+) -> std::io::Result<serde_json::Value> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let mut socket = tokio::net::UnixStream::connect(path).await?;
+    let mut bytes = serde_json::to_vec(&request)?;
+    bytes.push(b'\n');
+    socket.write_all(&bytes).await?;
+    let mut reply = Vec::new();
+    BufReader::new(socket.take(1024 * 1024))
+        .read_until(b'\n', &mut reply)
+        .await?;
+    Ok(serde_json::from_slice(&reply)?)
+}
+
+#[cfg(not(unix))]
+async fn host_request(_: &str, _: impl serde::Serialize) -> std::io::Result<serde_json::Value> {
+    Err(std::io::Error::other("Requires Unix socket"))
+}
+
+pub async fn display_handler(
+    State(state): State<SharedState>,
+    RequireOrg(org, _): RequireOrg<perm::ServerTerminal>,
+    Path((_, server_id, vm)): Path<(String, String, String)>,
+    headers: axum::http::HeaderMap,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> Result<axum::response::Response, AppError> {
+    if !org.user.is_sysadmin
+        || state.is_cloud
+        || server_id != "local"
+        || !vm_name(&vm)
+        || !headers.contains_key("origin")
+        || !crate::security::middleware::csrf::websocket_origin_allowed(&state, &headers).await
+    {
+        return Err(AppError::InsufficientPermissions);
+    }
+    let server = repository::get_for_server_route(&state, &server_id, &org.organization_id)
+        .await?
+        .filter(|s| s.kind == "local" && s.state == ServerState::Ready)
+        .ok_or(AppError::ResourceNotFound)?;
+    let inventory = vm_request(RunnerAction::List {}).await?;
+    if !inventory["vms"].as_array().is_some_and(|vms| {
+        vms.iter()
+            .any(|v| v["name"] == vm && v["status"] == "Running")
+    }) {
+        return Err(AppError::ResourceNotFound);
+    }
+    record_connection_event(
+        &state,
+        &org.organization_id,
+        &org.user,
+        &server,
+        "vm.display_requested",
+    )
+    .await;
+    Ok(ws
+        .max_message_size(1024 * 1024)
+        .on_upgrade(move |socket| async move {
+            #[cfg(unix)]
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(3600),
+                display_bridge(socket, vm),
+            )
+            .await;
+            #[cfg(not(unix))]
+            drop(socket);
+        }))
+}
+
+#[cfg(unix)]
+async fn display_bridge(mut ws: axum::extract::ws::WebSocket, vm: String) -> std::io::Result<()> {
+    use axum::extract::ws::Message;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut vnc = tokio::net::UnixStream::connect(format!("/run/litepod-host/{vm}.sock")).await?;
+    let mut buffer = vec![0; 65536];
+    loop {
+        tokio::select! {
+            data = vnc.read(&mut buffer) => {
+                let n = data?;
+                if n == 0 || ws.send(Message::Binary(buffer[..n].to_vec().into())).await.is_err() { break; }
+            }
+            frame = ws.recv() => match frame {
+                Some(Ok(Message::Binary(data))) => vnc.write_all(&data).await?,
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
+                _ => break,
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn iso_protocol() {
+    let chunk =
+        serde_json::json!({"action":"chunk","name":"linux.iso","offset":524288,"data":"YWJj"});
+    let req = serde_json::from_value::<IsoRequest>(chunk.clone()).unwrap();
+    assert_eq!(serde_json::to_value(req).unwrap(), chunk);
+    assert!(serde_json::from_str::<IsoRequest>(r#"{"action":"list","path":"/"}"#).is_err());
+}
+
+pub async fn runner_vm_handler(
+    State(state): State<SharedState>,
+    RequireOrg(org, _): RequireOrg<perm::ServerManage>,
+    Path((_, server_id)): Path<(String, String)>,
+    Json(action): Json<RunnerAction>,
+) -> Result<impl IntoResponse, AppError> {
+    if !org.user.is_sysadmin || state.is_cloud || server_id != "local" {
+        return Err(AppError::ResourceNotFound);
+    }
+    let server = repository::get_for_server_route(&state, &server_id, &org.organization_id)
+        .await?
+        .filter(|s| s.kind == "local" && s.state == ServerState::Ready)
+        .ok_or(AppError::ResourceNotFound)?;
+    if !action.validate() {
+        return Err(AppError::ValidationError("Invalid VM settings".into()));
+    }
+    let event = match &action {
+        RunnerAction::List {} => None,
+        RunnerAction::Start { .. } => Some("vm.start_requested"),
+        RunnerAction::Stop { .. } => Some("vm.stop_requested"),
+        RunnerAction::Eject { .. } => Some("vm.eject_requested"),
+        RunnerAction::Create { .. } => Some("vm.create_requested"),
+    };
+    if let Some(event) = event {
+        record_connection_event(&state, &org.organization_id, &org.user, &server, event).await;
+    }
+    Ok(ok(vm_request(action).await?))
+}
+
+async fn vm_request(action: RunnerAction) -> Result<serde_json::Value, AppError> {
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        host_request("/run/litepod-host/runner.sock", action),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| AppError::InternalError("VM service unavailable".into()))?;
+    if reply.get("error").is_some() {
+        return Err(AppError::ValidationError(
+            "VM operation rejected by host".into(),
+        ));
+    }
+    if !reply["vms"].is_array() {
+        return Err(AppError::InternalError("Invalid VM inventory".into()));
+    }
+    Ok(reply)
+}
+
+#[test]
+fn vm_settings() {
+    for invalid in [
+        "iso",
+        "runner",
+        "../vm",
+        "a/../runner",
+        "bad-",
+        "-bad",
+        "",
+        "vm.sock",
+    ] {
+        assert!(!vm_name(invalid));
+    }
+    let valid = serde_json::json!({"action":"create","name":"linux-01","iso":"ubuntu.iso","cpu":2,"memory":4,"disk":32,"windows":false});
+    for (key, value) in [
+        ("cpu", 0.into()),
+        ("memory", 33.into()),
+        ("disk", 513.into()),
+        ("iso", "../secret.iso".into()),
+    ] {
+        let mut bad = valid.clone();
+        bad[key] = value;
+        assert!(
+            !serde_json::from_value::<RunnerAction>(bad)
+                .unwrap()
+                .validate()
+        );
+    }
+    let action = serde_json::from_value::<RunnerAction>(valid.clone()).unwrap();
+    assert!(action.validate());
+    assert_eq!(serde_json::to_value(action).unwrap(), valid);
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn runner_vm_protocol() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let path = format!("/tmp/lp-{}.sock", Uuid::new_v4());
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let peer = async {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let expected = b"{\"action\":\"list\"}\n";
+        let mut buf = vec![0; expected.len()];
+        client.read_exact(&mut buf).await.unwrap();
+        assert_eq!(buf, expected);
+        client.write_all(b"{\"vms\":[]}\n").await.unwrap();
+    };
+    let (_, result) = tokio::join!(peer, host_request(&path, RunnerAction::List {}));
+    assert_eq!(result.unwrap(), serde_json::json!({"vms":[]}));
+    std::fs::remove_file(path).unwrap();
 }
 
 pub async fn rename_handler(
@@ -1493,6 +1934,48 @@ pub async fn list_jobs_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incus_snapshot_checks_age_and_content() {
+        let path = std::env::temp_dir().join(format!("incus-{}", std::process::id()));
+        let name = path.to_str().unwrap();
+        let file = std::fs::File::create_new(name).unwrap();
+        std::fs::write(name, "6.0.3\n").unwrap();
+        assert_eq!(incus_snapshot(name).as_deref(), Some("6.0.3"));
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+        assert_eq!(incus_snapshot(name), None);
+        std::fs::write(name, "not installed").unwrap();
+        assert_eq!(incus_snapshot(name), None);
+        std::fs::remove_file(name).unwrap();
+    }
+
+    #[test]
+    fn iommu_missing_is_not_zero() {
+        assert_eq!(visible_iommu_groups(""), None);
+    }
+
+    #[test]
+    fn cpu_topology_counts_smt_and_separate_sockets() {
+        let info = "processor: 0\nphysical id: 0\ncore id: 0\n\n\
+                    processor: 1\nphysical id: 0\ncore id: 0\n\n\
+                    processor: 2\nphysical id: 1\ncore id: 0";
+        assert_eq!(cpu_topology(info), (Some(2), Some(3)));
+        let partial = format!("{info}\n\nprocessor: 3");
+        assert_eq!(cpu_topology(&partial), (None, Some(4)));
+        assert_eq!(cpu_topology(""), (None, None));
+    }
+
+    #[test]
+    fn cpu_identity_reports_only_advertised_extensions() {
+        let info = "model name\t: AMD Ryzen\nflags : aes svm sse\n\nprocessor : 1";
+        assert_eq!(
+            cpu_identity(info),
+            (Some("AMD Ryzen".into()), Some("AMD-V"))
+        );
+        assert_eq!(cpu_identity("flags: vmx").1, Some("Intel VT-x"));
+        assert_eq!(cpu_identity("flags: svm_lock"), (None, None));
+        assert_eq!(cpu_identity(""), (None, None));
+    }
 
     #[test]
     fn cloud_registration_requires_public_edge_and_address() {

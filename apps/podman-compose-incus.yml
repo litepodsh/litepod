@@ -1,0 +1,5 @@
+# Run incus-host.sh report every minute on the host before enabling.
+services:
+  app:
+    volumes:
+      - /run/litepod-host:/run/litepod-host:ro

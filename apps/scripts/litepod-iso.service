@@ -1,0 +1,29 @@
+# Linux: Python >= 3.9, ca-certificates y blkid (util-linux). Como root desde apps/scripts:
+# install -Dm755 litepod-iso.py /usr/local/libexec/litepod-iso.py
+# install -m644 litepod-iso.service /etc/systemd/system/
+# systemctl daemon-reload && systemctl enable --now litepod-iso.service
+# Montar /run/litepod-host:/run/litepod-host:ro solo en la API (UID 0 del host).
+# Socket 0600. Hasta 20 GiB por ISO; HTTPS directo por IPv4 pública, puerto 443.
+# El servicio reserva la biblioteca; detenerlo antes de usar la CLI de descarga.
+[Unit]
+Description=Biblioteca ISO de Litepod
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/litepod-iso.py serve
+Restart=on-failure
+StateDirectory=litepod-iso
+StateDirectoryMode=0700
+RuntimeDirectory=litepod-host
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

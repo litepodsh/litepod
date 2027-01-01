@@ -1,0 +1,8 @@
+[Service]
+ExecStartPre=+/usr/bin/python3 -I /usr/local/libexec/litepod-runner.py check %i
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=30s /var/log/incus/%i/lp-vnc.sock
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes

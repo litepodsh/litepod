@@ -39,6 +39,17 @@ assert_fails parse_channel --stable --wipe
 assert_fails parse_channel --next --stable
 assert_eq next "$(parse_channel --next)"
 assert_eq stable "$(parse_channel --wipe)"
+# Exercise dispatch without touching Podman or the filesystem.
+(
+    uname() { echo Linux; }
+    wipe_only() { echo removed; }
+    print_install_intro() { exit 91; }
+    assert_eq removed "$(main --wipe)"
+    wipe_only() { return 42; }
+    status=0
+    main --wipe || status=$?
+    assert_eq 42 "$status"
+)
 assert_eq next "$(parse_channel --next --wipe)"
 assert_eq next "$(parse_channel --wipe --next)"
 has_wipe_flag --wipe

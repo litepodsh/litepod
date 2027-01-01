@@ -70,6 +70,13 @@ export type Server = {
 		os: string | null;
 		version: string | null;
 		architecture: string | null;
+		cpu_model?: string | null;
+		cpu_physical_cores?: number | null;
+		cpu_threads?: number | null;
+		cpu_virtualization?: string | null;
+		incus_version?: string | null;
+		kvm_access?: boolean | null;
+		iommu_groups?: number | null;
 		podman_version: string | null;
 		caddy_version: string | null;
 		swap_bytes: number | null;
@@ -204,6 +211,36 @@ const base = (organizationId: string) =>
 	`/api/v1/organizations/${encodeURIComponent(organizationId)}/servers`;
 const path = (organizationId: string, id: string, suffix = '') =>
 	`${base(organizationId)}/${encodeURIComponent(id)}${suffix}`;
+
+export type VirtualMachine = {
+	name: string;
+	status: string;
+	cpu: number | null;
+	memory: number | null;
+	disk: number | null;
+	iso: string | null;
+};
+export type VmRequest =
+	| { action: 'list' }
+	| { action: 'start' | 'stop' | 'eject'; name: string }
+	| {
+			action: 'create';
+			name: string;
+			iso: string;
+			cpu: number;
+			memory: number;
+			disk: number;
+			windows: boolean;
+	  };
+
+export async function runnerVm(org: string, request: VmRequest) {
+	const { data } = await api<{ vms: VirtualMachine[] }>(path(org, 'local', '/runner-vm'), {
+		method: 'POST',
+		body: JSON.stringify(request),
+	});
+	if (!Array.isArray(data?.vms)) throw new Error('Invalid VM response');
+	return data.vms;
+}
 
 export async function listServers(organizationId: string): Promise<Server[]> {
 	return (await api<Server[]>(base(organizationId))).data ?? [];

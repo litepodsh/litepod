@@ -1,0 +1,8 @@
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/litepod-runner.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=90
+UMask=0077
+NoNewPrivileges=yes

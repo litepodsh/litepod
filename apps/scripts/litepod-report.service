@@ -1,0 +1,8 @@
+[Unit]
+Description=Actualizar versión de Incus para Litepod
+After=incus.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/libexec/litepod-incus-host report
+TimeoutStartSec=30

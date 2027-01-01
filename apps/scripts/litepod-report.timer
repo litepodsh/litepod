@@ -1,0 +1,10 @@
+[Unit]
+Description=Informe periódico de Incus para Litepod
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=60s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

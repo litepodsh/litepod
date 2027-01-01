@@ -244,7 +244,7 @@ where
         Some(id) => image_env(&podman, id).await,
         None => Vec::new(),
     };
-    let opts = build_create_opts(container, image, &info, &old_image_env)?;
+    let opts = build_create_opts(container, image, &info, &old_image_env, podman_socket)?;
 
     // 4. move the running container out of the way, then create + start
     // the replacement under the original name.
@@ -387,6 +387,7 @@ fn build_create_opts(
     image: &str,
     info: &models::InspectContainerData,
     old_image_env: &[String],
+    podman_socket: &str,
 ) -> Result<ContainerCreateOpts, ApplyError> {
     let config = info
         .config
@@ -478,6 +479,19 @@ fn build_create_opts(
             let (Some(source), Some(destination)) = (&mount.source, &mount.destination) else {
                 continue;
             };
+            // Inspect, not Compose, is the source of truth for self-updates.
+            // Never infer opt-in from the presence of host sockets.
+            const HOST: &str = "/run/litepod-host";
+            if (source == HOST || destination == HOST)
+                && !(name == "litepod-api"
+                    && podman_socket == "unix:///run/podman/podman.sock"
+                    && source == HOST
+                    && destination == HOST
+                    && mount.type_.as_deref() == Some("bind")
+                    && mount.rw == Some(false))
+            {
+                continue;
+            }
             match mount.type_.as_deref() {
                 Some("volume") => volumes.push(models::NamedVolume {
                     dest: Some(destination.clone()),
@@ -543,6 +557,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn host_mount_requires_existing_read_only_bind_on_rootful_api() {
+        use serde_json::{Value, json};
+        let root = "unix:///run/podman/podman.sock";
+        let host = "/run/litepod-host";
+        for (name, socket, source, rw, expected) in [
+            ("litepod-api", root, host, false, true),
+            ("litepod-api", root, host, true, false),
+            ("litepod-api", root, "/tmp", false, false),
+            (
+                "litepod-api",
+                "unix:///run/user/1000/podman/podman.sock",
+                host,
+                false,
+                false,
+            ),
+            ("litepod-caddy", root, host, false, false),
+        ] {
+            let info = serde_json::from_value(json!({
+                "Config": {}, "HostConfig": {}, "Mounts": [
+                    {"Type":"bind","Source":"/opt/litepod","Destination":"/etc/litepod-stack","RW":true},
+                    {"Type":"bind","Source":source,"Destination":host,"RW":rw}
+                ]
+            })).unwrap();
+            let opts = build_create_opts(name, "image:test", &info, &[], socket).unwrap();
+            let body: Value = serde_json::from_str(&opts.serialize().unwrap()).unwrap();
+            let mounts = body["mounts"].as_array().unwrap();
+            assert_eq!(mounts.len(), 1 + usize::from(expected));
+            assert_eq!(mounts[0]["options"], json!(["rw"]));
+            if expected {
+                assert_eq!(mounts[1]["options"], json!(["ro"]));
+                assert_eq!(mounts[1]["destination"], host);
+            }
+        }
+    }
+
+    #[test]
     fn caddy_updates_resume_saved_config_and_preserve_custom_config_path() {
         use serde_json::{Value, json};
         for resume in [false, true] {
@@ -559,6 +609,7 @@ mod tests {
                 "docker.io/library/caddy:2.11.4",
                 &info,
                 &[],
+                "unix:///run/podman/podman.sock",
             )
             .unwrap();
             let body: Value = serde_json::from_str(&opts.serialize().unwrap()).unwrap();
