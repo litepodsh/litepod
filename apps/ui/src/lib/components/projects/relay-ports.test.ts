@@ -23,3 +23,16 @@ it('maps HTTPS to Caddy without granting TCP access', async () => {
 	await fireEvent.input(container.querySelector('input')!, { target: { value: '8448' } });
 	expect(screen.getByText(/127.0.0.1:8448:443/).textContent).not.toContain('LITEPOD_TCP_RELAYS');
 });
+
+it('keeps UDP on the private host loopback', async () => {
+	const { container } = render(RelayPorts, { applicationId: 'app-1', services: ['game'] });
+	const [protocol, service] = container.querySelectorAll('select');
+	await fireEvent.change(protocol, { target: { value: 'udp' } });
+	await fireEvent.change(service, { target: { value: 'game' } });
+	const [port, target] = container.querySelectorAll('input');
+	await fireEvent.input(target, { target: { value: '53' } });
+	await fireEvent.input(port, { target: { value: '80' } });
+	expect(container.querySelector('pre')).toBeNull();
+	await fireEvent.input(port, { target: { value: '10053' } });
+	expect(container.querySelector('pre')?.textContent).toBe('services:\n  "game":\n    ports:\n      - "127.0.0.1:10053:53/udp"');
+});

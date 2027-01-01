@@ -4,45 +4,7 @@ use super::{repository, setup};
 use crate::{deployment::rollout, state::state::SharedState};
 use std::collections::HashMap;
 
-#[derive(Debug)]
-struct Grant {
-    app: String,
-    service: String,
-    container: u16,
-}
-
-fn parse(value: &str) -> Option<HashMap<u16, Grant>> {
-    let mut grants = HashMap::new();
-    for entry in value.split(',') {
-        let mut parts = entry.trim().split(':');
-        let public = parts.next()?.parse::<u16>().ok()?;
-        let app = parts.next()?;
-        let service = parts.next()?;
-        let container = parts.next()?.parse::<u16>().ok()?;
-        if parts.next().is_some()
-            || matches!(public,0..=1023|6001|43000..=43999)
-            || container == 0
-            || grants.contains_key(&public)
-            || [app, service].iter().any(|s| {
-                s.is_empty()
-                    || !s
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            })
-        {
-            return None;
-        }
-        grants.insert(
-            public,
-            Grant {
-                app: app.into(),
-                service: service.into(),
-                container,
-            },
-        );
-    }
-    Some(grants)
-}
+use super::relay_grants::{Grant, parse, running_server};
 
 // Prefer the private endpoint when a service also has a public mapping.
 fn published(output: &str) -> Option<u16> {
@@ -92,12 +54,12 @@ pub(crate) async fn status(app: &str) -> Vec<serde_json::Value> {
         let minimum = LIMITS.lock().unwrap().get(&port).copied().flatten();
         rows.push(serde_json::json!({"port":port,"service":g.service,"target":g.container,"status":status,"minimum":minimum}));
     }
+    rows.extend(super::udp_relays::status(app));
     rows
 }
 
 async fn reconcile(state: &SharedState, public: u16, grant: &Grant) -> Result<(), String> {
-    let server_id: Option<String> = sqlx::query_scalar("SELECT s.id FROM applications a JOIN servers s ON s.id=a.server_id JOIN application_deployments d ON d.application_id=a.id WHERE a.id=? AND d.status='running' AND s.kind='ssh' AND s.ingress_mode='private_relay'")
-        .bind(&grant.app).fetch_optional(&state.db).await.map_err(|e|e.to_string())?;
+    let server_id = running_server(state, grant).await?;
     let Some(id) = server_id else {
         remove_relay(public).await;
         return Ok(());

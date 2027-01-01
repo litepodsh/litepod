@@ -1701,6 +1701,7 @@ export async function getTcpRelays(scope: [string, string, string], app: string)
 			service: string;
 			target: number;
 			minimum: number | null;
+			protocol?: 'tcp' | 'udp';
 			status: 'denied' | 'inactive' | 'listening';
 		}[]
 	>(applicationPath(...scope, app) + '/tcp-relays');

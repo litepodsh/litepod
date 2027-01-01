@@ -905,6 +905,7 @@ async fn reconcile_private_relays(
 
 pub fn spawn_relay_supervisor(state: SharedState) {
     super::tcp_relays::spawn(state.clone());
+    super::udp_relays::spawn(state.clone());
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

@@ -54,6 +54,10 @@
 	const safe = (name: string) => /^[a-zA-Z0-9._-]+$/.test(name);
 	const snippet = $derived.by(() => {
 		if (!validPanel) return '';
+		if (mode === 'udp') {
+			if (!safe(service) || !services.includes(service) || !validPort(target)) return '';
+			return `services:\n  "${service}":\n    ports:\n      - "127.0.0.1:${port}:${target}/udp"`;
+		}
 		if (mode === 'https')
 			return `services:\n  caddy:\n    ports:\n      - "127.0.0.1:${port}:443/tcp"`;
 		if (!safe(applicationId) || !safe(service) || !services.includes(service) || !validPort(target))
@@ -66,9 +70,9 @@
 	<summary class="cursor-pointer font-medium"
 		>{t('projects.application_compose.relay_title')}</summary>
 	{#if failed}<p>{t('projects.application_compose.relay_failed')}</p>{/if}
-	{#each rows as row (row.port)}
+	{#each rows as row (`${row.protocol ?? 'tcp'}:${row.port}`)}
 		<p>
-			{row.port} → {row.service}:{row.target} · {row.status === 'denied'
+			{row.protocol === 'udp' ? 'UDP' : 'TCP'} {row.port} → {row.service}:{row.target} · {row.status === 'denied'
 				? t('projects.application_compose.relay_denied')
 				: row.status === 'listening'
 					? t('projects.application_compose.relay_listening')
@@ -84,6 +88,7 @@
 				{t('projects.application_compose.protocol')}
 				<select class="rounded-md border bg-background px-2 py-1" bind:value={mode}>
 					<option value="tcp">TCP · SSH</option>
+					<option value="udp">UDP · WireGuard (beta)</option>
 					<option value="https">HTTPS · Caddy</option>
 				</select>
 			</label>
@@ -91,7 +96,7 @@
 				{t('projects.application_compose.relay_port')}
 				<Input type="number" min={1024} max={65535} bind:value={port} />
 			</label>
-			{#if mode === 'tcp'}
+			{#if mode !== 'https'}
 				<label class="grid gap-1">
 					{t('projects.application_compose.service')}
 					<select class="rounded-md border bg-background px-2 py-1" bind:value={service}>
@@ -108,7 +113,7 @@
 			{/if}
 		</div>
 		<p class="text-muted-foreground">
-			{mode === 'tcp'
+			{mode === 'udp' ? t('projects.application_compose.relay_udp') : mode === 'tcp'
 				? t('projects.application_compose.relay_tcp')
 				: t('projects.application_compose.relay_https')}
 		</p>

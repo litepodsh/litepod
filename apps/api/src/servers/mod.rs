@@ -20,6 +20,8 @@ pub mod setup;
 pub mod ssh;
 pub mod ssh_gateway;
 pub(crate) mod tcp_relays;
+mod relay_grants;
+mod udp_relays;
 pub mod terminal;
 pub mod vulnerabilities;
 

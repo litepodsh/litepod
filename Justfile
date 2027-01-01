@@ -30,3 +30,8 @@ build-api *args:
 [positional-arguments]
 build-forge *args:
     @"{{just_executable()}}" --justfile apps/Justfile build-forge "$@"
+
+
+[positional-arguments]
+relay +args:
+    cd apps/relay && cargo "$@"
