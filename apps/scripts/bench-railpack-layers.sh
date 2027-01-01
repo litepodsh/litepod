@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run with the same rootless Podman user as Litepod. No application files or network.
 set -euo pipefail
-image=${RAILPACK_BUILDER_IMAGE:-localhost/litepod-railpack-builder:rootless-v4}
+image=${RAILPACK_BUILDER_IMAGE:-localhost/litepod-railpack-builder:rootless-v5}
 [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || {
     echo 'Requires rootless Podman' >&2
     exit 1

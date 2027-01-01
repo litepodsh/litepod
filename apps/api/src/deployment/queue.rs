@@ -452,6 +452,7 @@ async fn claim_next_once(state: &SharedState) -> Result<Option<DeploymentJobSnap
                     row.get(12),
                     row.get(13),
                     row.get::<i64, _>(14) as usize,
+                    row.get::<&str, _>(7) == "railpack",
                 );
                 if reservation.is_none() {
                     let since = pool.waiting.entry(id.into()).or_insert_with(|| {

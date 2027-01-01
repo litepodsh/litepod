@@ -36,6 +36,9 @@ buildkitd --rootless --addr "$BUILDKIT_ADDR" --root "$root" \
     --oci-worker-snapshotter=auto --oci-worker-gc >"$BUILDKIT_LOG" 2>&1 &
 BUILDKIT_PID=$!
 cleanup_buildkit() {
+    if [ -n "${MONITOR_PID:-}" ]; then
+        kill "$MONITOR_PID" 2>/dev/null || true
+    fi
     kill "$BUILDKIT_PID" 2>/dev/null || true
     wait "$BUILDKIT_PID" 2>/dev/null || true
 }
@@ -74,6 +77,21 @@ fi
 for key in $KEYS; do
     set -- "$@" --secret "id=$key,env=$key"
 done
+
+# Report sustained cgroup stalls once, without affecting buildctl's exit code.
+monitor_pressure() {
+    while sleep 15; do
+        if awk '/^full / { split($2, a, "="); high = a[2]+0 >= 10 } END { exit !high }' /sys/fs/cgroup/memory.pressure; then
+            echo 'Warning: high build memory pressure. Increase build RAM or reduce parallelism.' >&2
+            return
+        fi
+    done
+}
+MONITOR_PID=""
+if [ -r /sys/fs/cgroup/memory.pressure ]; then
+    monitor_pressure &
+    MONITOR_PID=$!
+fi
 
 echo "==> Building image $IMAGE_TAG"
 buildctl --addr "$BUILDKIT_ADDR" build \

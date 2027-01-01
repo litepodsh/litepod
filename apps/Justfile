@@ -227,7 +227,7 @@ ops-dev *args:
 
 # Build the Railpack builder image used by git deploys
 railpack-builder:
-    cd "{{justfile_directory()}}" && podman build -f Dockerfile.railpack-builder -t localhost/litepod-railpack-builder:rootless-v4 .
+    cd "{{justfile_directory()}}" && podman build -f Dockerfile.railpack-builder -t localhost/litepod-railpack-builder:rootless-v5 .
 
 # Compare BuildKit snapshotters in disposable rootless containers.
 railpack-bench:

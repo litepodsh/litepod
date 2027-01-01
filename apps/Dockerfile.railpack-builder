@@ -8,7 +8,7 @@ FROM docker.io/moby/buildkit:rootless AS buildkit
 # Debian rather than Alpine: `railpack prepare` downloads a glibc-linked mise
 # binary at runtime, which cannot execute on musl.
 FROM docker.io/library/debian:bookworm-slim
-ARG RAILPACK_VERSION=v0.31.1
+ARG RAILPACK_VERSION=v0.46.2
 
 COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl
 COPY --from=buildkit /usr/bin/buildkitd /usr/local/bin/buildkitd

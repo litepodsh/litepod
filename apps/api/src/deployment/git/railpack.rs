@@ -127,7 +127,7 @@ fn builder_image() -> String {
         .filter(|value| !value.trim().is_empty())
         // Fully qualified: Podman's short-name resolution would otherwise try a
         // remote registry for this purely local image.
-        .unwrap_or_else(|| "localhost/litepod-railpack-builder:rootless-v4".to_string())
+        .unwrap_or_else(|| "localhost/litepod-railpack-builder:rootless-v5".to_string())
 }
 
 /// Disk path to use instead of the embedded builder Dockerfile, for local
@@ -866,7 +866,7 @@ mod tests {
     fn builder_configuration_falls_back_to_the_compose_defaults() {
         assert_eq!(
             builder_image(),
-            "localhost/litepod-railpack-builder:rootless-v4"
+            "localhost/litepod-railpack-builder:rootless-v5"
         );
     }
 
