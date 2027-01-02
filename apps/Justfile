@@ -234,16 +234,31 @@ railpack-bench:
     bash scripts/bench-railpack-layers.sh
 
 # Start compose services
-compose-up:
-    podman compose -f podman-compose.yml up -d
+compose-up: (compose "up")
 
 # Run compose actions (for example: just compose down)
-compose action="up":
-    if [[ "{{action}}" == "up" ]]; then podman compose -f podman-compose.yml up -d; elif [[ "{{action}}" == "down" ]]; then podman compose -f podman-compose.yml down; else echo "Usage: just compose [up|down]" >&2; exit 2; fi
+compose $action="up":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$action" in
+        up) args=(up -d) ;;
+        down) args=(down) ;;
+        *) echo 'Usage: just compose [up|down]' >&2; exit 2 ;;
+    esac
+    # Prefer the local VM socket over SSH on macOS unless a connection was specified.
+    if [[ "$OSTYPE" == darwin* && -z "${CONTAINER_HOST:-}${CONTAINER_CONNECTION:-}" ]]; then
+        machine="${PODMAN_MACHINE_NAME:-podman-machine-default}"
+        socket="$(podman machine inspect --format '{{{{.ConnectionInfo.PodmanSocket.Path}}' "$machine")"
+        if [[ ! -S "$socket" ]]; then
+            echo "Podman socket unavailable. Try: podman machine start $machine" >&2
+            exit 1
+        fi
+        export CONTAINER_HOST="unix://$socket"
+    fi
+    exec podman compose -f podman-compose.yml "${args[@]}"
 
 # Stop compose services
-compose-down:
-    podman compose -f podman-compose.yml down
+compose-down: (compose "down")
 
 # Fix a dead/stale rootless podman API socket (compose says "connect: no such file or directory")
 podman-fix:

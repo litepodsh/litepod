@@ -1,5 +1,4 @@
 <script lang="ts">
-	import VmManager from '#lib/components/custom/vm-manager.svelte';
 	import { getErrorMessage } from '#lib/utils/error-message.js';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -424,7 +423,7 @@
 			{/if}
 			{#if server.kind === 'local' && server.state === 'ready' && isSysadmin}
 				{#if server.facts.incus_version}
-					{#key organizationId}<VmManager org={organizationId} />{/key}
+					<a class="text-sm font-medium underline" href={`/organizations/${encodeURIComponent(organizationId)}/virtual-machines`}>{t('servers.card.vm_title')} →</a>
 				{:else}
 					<p class="rounded-lg border p-4 text-sm text-muted-foreground">
 						{t('servers.card.vm_no_incus')}

@@ -1,6 +1,12 @@
 import { expect, it } from 'vitest';
 import { activeTab, orgTabs, scopeOf } from './scope-tabs';
 
+it('shows VM management only for sysadmins', () => {
+	const path = '/organizations/org1/virtual-machines';
+	expect(activeTab(path, orgTabs('org1', true))).toBe('vms');
+	expect(orgTabs('org1').some((tab) => tab.id === 'vms')).toBe(false);
+});
+
 it('detects the scope from the path', () => {
 	expect(scopeOf('/home')).toBe('org');
 	expect(scopeOf('/projects')).toBe('org');

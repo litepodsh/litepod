@@ -5,6 +5,7 @@ import RocketIcon from '@lucide/svelte/icons/rocket';
 import BoxesIcon from '@lucide/svelte/icons/boxes';
 import GlobeIcon from '@lucide/svelte/icons/globe';
 import ChartColumnIcon from '@lucide/svelte/icons/chart-column';
+import MonitorIcon from '@lucide/svelte/icons/monitor';
 import ServerIcon from '@lucide/svelte/icons/server';
 import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 import PlugIcon from '@lucide/svelte/icons/plug';
@@ -85,6 +86,16 @@ export function orgTabs(organizationId: string, isSysadmin = false, isCloud = fa
 			href: `${base}/servers`,
 			owns: [`${base}/server-groups`, `${base}/topology`],
 		},
+		...(isSysadmin
+			? [
+					{
+						id: 'vms',
+						labelKey: 'servers.card.vm_title',
+						icon: MonitorIcon,
+						href: `${base}/virtual-machines`,
+					},
+				]
+			: []),
 		{
 			id: 'tasks',
 			labelKey: 'menu.tabs.scheduled_tasks',

@@ -5,13 +5,12 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import IsoLibrary from './iso-library.svelte';
-	import VmDisplay from './vm-display.svelte';
+	let view = $state('vm');
 	let { org }: { org: string } = $props();
 	let vms = $state<VirtualMachine[]>();
 	let files = $state<string[]>([]);
 	let busy = $state(false),
-		failed = $state(false),
-		current = $state('');
+		failed = $state(false);
 	let name = $state(''),
 		iso = $state(''),
 		windows = $state(false);
@@ -41,8 +40,10 @@
 		failed = false;
 		try {
 			vms = await runnerVm(org, request);
-			if (!vms.some((vm) => vm.name === current && vm.status === 'Running')) current = '';
-			if (request.action === 'create') name = '';
+			if (request.action === 'create') {
+				name = '';
+				view = 'vm';
+			}
 		} catch {
 			failed = true;
 		} finally {
@@ -54,60 +55,75 @@
 	});
 </script>
 
-<section class="space-y-3 rounded-lg border p-4 text-sm">
-	<div class="flex flex-wrap items-center justify-between gap-2">
-		<strong>{t('servers.card.vm_title')}</strong>
-		<Button size="sm" variant="outline" disabled={busy} onclick={() => run({ action: 'list' })}
-			>{t('servers.card.vm_status')}</Button>
-	</div>
-	<div aria-live="polite">
-		{#if busy}…{:else if failed}{t(
-				vms ? 'servers.card.vm_error' : 'servers.card.vm_unavailable',
-			)}{:else if vms?.length === 0}{t('servers.card.vm_empty')}{/if}
-	</div>
-	{#each vms ?? [] as vm (vm.name)}
-		<div class="flex flex-wrap items-center gap-2 border-t pt-3">
-			<div class="min-w-0 grow break-all">
-				<strong>{vm.name}</strong> · {['Running', 'Stopped', 'Starting', 'Stopping'].includes(
-					vm.status,
-				)
-					? t('servers.card.vm_' + vm.status.toLowerCase())
-					: vm.status}
-				<p class="text-muted-foreground">
-					CPU: {vm.cpu ?? '—'} · RAM: {vm.memory ?? '—'} GiB · {t('servers.card.disk')}: {vm.disk ??
-						'—'} GiB
-				</p>
-				{#if vm.iso}ISO: {vm.iso}{/if}
-			</div>
-			{#if vm.status === 'Stopped'}
-				<Button
-					size="sm"
-					disabled={busy || failed}
-					onclick={() => run({ action: 'start', name: vm.name })}
-					>{t('servers.card.vm_start')}</Button>
-			{:else if vm.status === 'Running'}
-				<Button size="sm" disabled={current === vm.name} onclick={() => (current = vm.name)}
-					>{t('servers.card.display')}</Button>
-				<Button
-					size="sm"
-					variant="outline"
-					disabled={busy || failed}
-					onclick={() => run({ action: 'stop', name: vm.name })}
-					>{t('servers.card.vm_stop')}</Button>
-			{/if}
-			{#if vm.iso}<Button
-					size="sm"
-					variant="outline"
-					disabled={busy || failed}
-					onclick={() => run({ action: 'eject', name: vm.name })}
-					>{t('servers.card.vm_eject')}</Button
-				>{/if}
-		</div>
+<div class="flex flex-wrap gap-2">
+	{#each [['vm', 'vm_title'], ['iso', 'isos'], ['create', 'vm_create']] as [id, key]}
+		<Button
+			size="sm"
+			variant={view === id ? 'default' : 'outline'}
+			aria-pressed={view === id}
+			onclick={() => (view = id)}>{t('servers.card.' + key)}</Button>
 	{/each}
-	{#if current}{#key current}<VmDisplay {org} {current} close={() => (current = '')} />{/key}{/if}
-</section>
-<IsoLibrary {org} {onFiles} />
-{#if vms}
+</div>
+{#if view === 'vm'}
+	<section class="space-y-3 rounded-lg border p-4 text-sm">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<strong>{t('servers.card.vm_title')}</strong>
+			<Button size="sm" variant="outline" disabled={busy} onclick={() => run({ action: 'list' })}
+				>{t('servers.card.vm_status')}</Button>
+		</div>
+		<div aria-live="polite">
+			{#if busy}…{:else if failed}{t(
+					vms ? 'servers.card.vm_error' : 'servers.card.vm_unavailable',
+				)}{:else if vms?.length === 0}{t('servers.card.vm_empty')}{/if}
+		</div>
+		{#each vms ?? [] as vm (vm.name)}
+			<div class="flex flex-wrap items-center gap-2 border-t pt-3">
+				<div class="min-w-0 grow break-all">
+					<strong>{vm.name}</strong> · {['Running', 'Stopped', 'Starting', 'Stopping'].includes(
+						vm.status,
+					)
+						? t('servers.card.vm_' + vm.status.toLowerCase())
+						: vm.status}
+					<p class="text-muted-foreground">
+						CPU: {vm.cpu ?? '—'} · RAM: {vm.memory ?? '—'} GiB · {t('servers.card.disk')}: {vm.disk ??
+							'—'} GiB
+					</p>
+					{#if vm.iso}ISO: {vm.iso}{/if}
+				</div>
+				{#if vm.status === 'Stopped'}
+					<Button
+						size="sm"
+						disabled={busy || failed}
+						onclick={() => run({ action: 'start', name: vm.name })}
+						>{t('servers.card.vm_start')}</Button>
+				{:else if vm.status === 'Running'}
+					<Button
+						size="sm"
+						href={`?console=${encodeURIComponent(vm.name)}`}
+						target="_blank"
+						rel="noopener">{t('servers.card.display')}</Button>
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={busy || failed}
+						onclick={() => run({ action: 'stop', name: vm.name })}
+						>{t('servers.card.vm_stop')}</Button>
+				{/if}
+				{#if vm.iso}<Button
+						size="sm"
+						variant="outline"
+						disabled={busy || failed}
+						onclick={() => run({ action: 'eject', name: vm.name })}
+						>{t('servers.card.vm_eject')}</Button
+					>{/if}
+			</div>
+		{/each}
+	</section>
+{/if}
+<div hidden={view !== 'iso'}><IsoLibrary {org} {onFiles} /></div>
+{#if view === 'create' && !vms}<p>{failed ? t('servers.card.vm_unavailable') : '…'}</p>{/if}
+{#if view === 'create' && vms}
+	{#if failed}<p role="alert">{t('servers.card.vm_error')}</p>{/if}
 	<section class="space-y-3 rounded-lg border p-4 text-sm">
 		<strong>{t('servers.card.vm_create')}</strong>
 		{#if files.length}
